@@ -1,0 +1,64 @@
+# Local synthetic preview only. The policy and mock processes deliberately
+# share a private network namespace so the existing loopback restriction
+# remains intact. No host ports are published.
+services:
+  db:
+    image: postgres:16-bookworm
+    environment:
+      POSTGRES_DB: adtech
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${ADTECH_DB_ADMIN_PASSWORD:?run ops/preview/init-env.sh}
+      ADTECH_TRADER_PASSWORD: ${ADTECH_TRADER_PASSWORD:?missing trader password}
+      ADTECH_DELIVERY_PASSWORD: ${ADTECH_DELIVERY_PASSWORD:?missing delivery password}
+      ADTECH_BILLING_PASSWORD: ${ADTECH_BILLING_PASSWORD:?missing billing password}
+      ADTECH_RECLAIMER_PASSWORD: ${ADTECH_RECLAIMER_PASSWORD:?missing reclaimer password}
+    volumes:
+      - data:/var/lib/postgresql/data
+      - ./migrations:/migrations:ro
+      - ./ops/preview/bootstrap.sh:/docker-entrypoint-initdb.d/10-bootstrap.sh:ro
+    healthcheck:
+      # TCP only: avoid reporting ready during the temporary init server.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d adtech"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+  dsp:
+    image: adtech-preview:local
+    build: .
+    command: ["-mode", "mock-dsp", "-listen", "127.0.0.1:8081", "-price", "0.000101"]
+    restart: "no"
+  policy:
+    image: adtech-preview:local
+    network_mode: "service:dsp"
+    depends_on:
+      db:
+        condition: service_healthy
+      dsp:
+        condition: service_started
+    command: ["-mode", "policy", "-listen", "127.0.0.1:8080", "-dsp", "http://127.0.0.1:8081/bid", "-timeout", "1s"]
+    environment:
+      ADTECH_DEMO_TENANT: preview
+      ADTECH_DEMO_CAMPAIGN: c
+      ADTECH_DEMO_CONTRACT: v1
+      ADTECH_DEMO_CONFIG: cfg
+      ADTECH_DEMO_CREATIVE: creative
+      ADTECH_DEMO_KEY_ID: producer
+      ADTECH_DEMO_HMAC_HEX: ${ADTECH_HMAC_HEX:?missing HMAC key}
+      ADTECH_DEMO_TRADER_DSN: postgres://preview_trader:${ADTECH_TRADER_PASSWORD}@db:5432/adtech?sslmode=disable
+      ADTECH_DEMO_DELIVERY_DSN: postgres://preview_delivery:${ADTECH_DELIVERY_PASSWORD}@db:5432/adtech?sslmode=disable
+      ADTECH_DEMO_BILLING_DSN: postgres://preview_billing:${ADTECH_BILLING_PASSWORD}@db:5432/adtech?sslmode=disable
+    restart: "no"
+  reclaimer:
+    image: adtech-preview:local
+    depends_on:
+      db:
+        condition: service_healthy
+      dsp:
+        condition: service_started
+    entrypoint: ["/usr/local/bin/adtech-reclaimer"]
+    command: ["-tenant", "preview", "-batch", "32", "-interval", "2s"]
+    environment:
+      ADTECH_RECLAIMER_DSN: postgres://preview_reclaimer:${ADTECH_RECLAIMER_PASSWORD}@db:5432/adtech?sslmode=disable
+    restart: "no"
+volumes:
+  data:
