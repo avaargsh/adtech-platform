@@ -214,3 +214,12 @@ failed builds and historical-only preparation, proves exact ACK retries,
 observes actual backend lock contention with a publisher, rejects delayed
 ACKs after supersession, checks independent worker identities, immutable
 rows and restricted roles, and checks zero funds/financial drift.
+
+The same-digest generation acceptance additionally requires a new ACK after
+publication of identical manifest bytes, rejects confirmed legacy bindings
+without a registered-generation link, and observes that a rolled-back ACK
+never becomes readable in an independent restricted connection. A trusted
+SQL-only malformed-manifest ACK is deliberately inserted in a disposable
+fixture; canonical current readback must reject it, even when the stored
+digest matches those bytes. This is a verification of fail-closed readback,
+not proof that privileged SQL assertions are authenticated.

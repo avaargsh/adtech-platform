@@ -2,6 +2,8 @@ package demo
 
 import (
  "context"
+ "crypto/sha256"
+ "encoding/hex"
  "database/sql"
  "errors"
  "os"
@@ -101,8 +103,47 @@ func TestPostgresRuntimePreparationACK(t *testing.T){
  _,err=ackDB.ExecContext(ctx,"SELECT * FROM adtech_config.read_current_runtime_preparation_ack($1,'worker-1')",tenant);code(err,"42501")
  _,err=controlAdmin.ExecContext(ctx,"DELETE FROM adtech_config.runtime_preparation_ack WHERE tenant_id=$1",tenant);code(err,"23514")
  count(3)
+ // A publish of the SAME snapshot and runtime digest still creates a new
+ // fence. A raw projection confirmation is not a registered target.
+ request("three",2)
+ current("worker-1",0,"")
+ if err:=reconciler.ReconcileVerified(ctx,tenant,3,next);err!=nil{t.Fatal(err)}
+ code(acker.Record(ctx,tenant,3,"worker-1",s.Version(),next.Version()),"23514")
+ count(3)
+ if err:=reconciler.ReconcileRegistered(ctx,tenant,3,s.Version(),next.Version(),rr);err!=nil{t.Fatal(err)}
+ // ACK rollback is not adoption and must remain invisible to a separate reader.
+ ackTx,err:=ackDB.BeginTx(ctx,nil);if err!=nil{t.Fatal(err)};defer ackTx.Rollback()
+ var tentative int64
+ if err:=ackTx.QueryRowContext(ctx,"SELECT adtech_config.record_runtime_preparation_ack($1,3,'worker-1',$2,$3)",tenant,s.Version(),next.Version()).Scan(&tentative);err!=nil||tentative!=3{t.Fatalf("tentative ACK %d %v",tentative,err)}
+ current("worker-1",0,"")
+ if err:=ackTx.Rollback();err!=nil{t.Fatal(err)}
+ current("worker-1",0,"");count(3)
+ // Reusing the old prepared handler is refused even with the same digest.
+ h,err=p2.BuildAndAcknowledge(ctx,"worker-1",acker,trader,delivery,billing)
+ if h!=nil{t.Fatal("same-digest stale handler escaped ACK fence")};code(err,"40001")
+ code(acker.Record(ctx,tenant,2,"worker-1",s.Version(),next.Version()),"40001")
+ p3,err:=PrepareConfirmedPolicyRuntime(ctx,tenant,3,rr,reader,verifier,resolve);if err!=nil{t.Fatal(err)}
+ if h,err:=p3.BuildAndAcknowledge(ctx,"worker-1",acker,trader,delivery,billing);err!=nil||h==nil{t.Fatalf("same-digest generation ACK: %v",err)}
+ independent,err:=configsnapshot.NewRuntimeRegistryReader(open("ADTECH_RUNTIME_READER_DSN"));if err!=nil{t.Fatal(err)}
+ if a,found,err:=independent.CurrentPreparationACK(ctx,tenant,"worker-1");err!=nil||!found||a.Generation!=3||a.RuntimeVersion!=next.Version()||a.SnapshotVersion!=s.Version(){t.Fatalf("fresh same-digest ACK %+v %v %v",a,found,err)}
+ count(4)
+ if a,found,err:=independent.CurrentPreparationACK(ctx,"unrelated-ack-tenant","worker-1");err!=nil||found||a!=(configsnapshot.RuntimePreparationACK{}){t.Fatalf("cross-tenant receipt %+v %v %v",a,found,err)}
+ // Trusted SQL writers may assert structurally correlated but noncanonical
+ // bytes. Even an ACK and a matching digest must not make those usable.
+ badTenant:="runtime-ack-noncanonical"
+ bs,bd:=policyManifestFixture(t,badTenant,"http://127.0.0.1:8080/bid")
+ bm,err:=configsnapshot.CompileRuntime(bs,bd);if err!=nil{t.Fatal(err)}
+ if err:=writer.Put(ctx,bs);err!=nil{t.Fatal(err)}
+ raw:=append([]byte(" "),bm.Canonical()...)
+ digest:=sha256.Sum256(raw);badRuntime:="runtime-sha256:"+hex.EncodeToString(digest[:])
+ if _,err:=runtimeWriterDB.ExecContext(ctx,"SELECT adtech_config.put_runtime_manifest($1,$2,$3,$4)",badTenant,badRuntime,bs.Version(),raw);err!=nil{t.Fatal(err)}
+ if g,err:=publisher.Request(ctx,"noncanonical-ack",0,bs);err!=nil||g!=1{t.Fatalf("bad publication %d %v",g,err)}
+ if _,err:=controllerDB.ExecContext(ctx,"SELECT adtech_config.bind_registered_projection($1,1,$2,$3)",badTenant,bs.Version(),badRuntime);err!=nil{t.Fatal(err)}
+ if _,err:=controllerDB.ExecContext(ctx,"SELECT adtech_config.confirm_projection($1,1,$2,$3,1)",badTenant,bs.Version(),badRuntime);err!=nil{t.Fatal(err)}
+ if err:=acker.Record(ctx,badTenant,1,"worker-1",bs.Version(),badRuntime);err!=nil{t.Fatal(err)}
+ if a,found,err:=independent.CurrentPreparationACK(ctx,badTenant,"worker-1");err==nil||found||a!=(configsnapshot.RuntimePreparationACK{}){t.Fatalf("noncanonical ACK became usable %+v %v %v",a,found,err)}
  var n int
  if err:=sourceAdmin.QueryRowContext(ctx,"SELECT count(*) FROM adtech_budget.account WHERE tenant_id=$1 AND (reserved_nano<>0 OR consumed_nano<>0)",tenant).Scan(&n);err!=nil||n!=0{t.Fatalf("unexpected funds %d %v",n,err)}
  if err:=sourceAdmin.QueryRowContext(ctx,"SELECT count(*) FROM adtech_budget.reconciliation_violations").Scan(&n);err!=nil||n!=0{t.Fatalf("financial drift %d %v",n,err)}
- t.Log("PASS: confirmed handler build then durable restricted ACK, exact retry, observed publisher/ACK fence, stale handler rejection, immutable worker generation history, zero funds drift")
+ t.Log("PASS: confirmed handler build then durable restricted ACK, exact retry, observed publisher/ACK fence, stale handler rejection, immutable worker generation history, same-digest fence, rollback invisibility, noncanonical rejection, zero funds drift")
 }
