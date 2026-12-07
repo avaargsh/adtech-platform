@@ -51,137 +51,7 @@ jobs:
           ADTECH_CONFIG_WRITER_DSN: postgres://adtech_config_writer_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
           ADTECH_CONFIG_READER_DSN: postgres://adtech_config_reader_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
           ADTECH_CONFIG_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_config_test?sslmode=disable
-        run: go test -count=1 -v ./internal/configsnapshot -run '^TestPostgresRegistry      - name: Verify desired publication fencing and replay
-        env:
-          ADTECH_CONFIG_WRITER_DSN: postgres://adtech_config_writer_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_CONFIG_READER_DSN: postgres://adtech_config_reader_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_CONFIG_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_CONFIG_PUBLISHER_DSN: postgres://adtech_config_publisher_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-        run: |
-          psql -X -v ON_ERROR_STOP=1 -f migrations/config/0002_publication_intent.sql
-          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_config_publisher_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_publisher"
-          psql -X -v ON_ERROR_STOP=1 -f tests/postgres/config_publication.sql
-          bash tests/postgres/config_publication_race.sh
-          go test -count=1 -v ./internal/configsnapshot -run '^TestPostgresPublication(ObservedLock)?$'
-      - name: Verify observed publication lock overlap and rollback
-        run: bash tests/postgres/config_publication_lock_evidence.sh
-      - name: Verify immutable runtime registry independently of source database
-        env:
-          ADTECH_RUNTIME_REGISTRY_TEST: '1'
-          ADTECH_CONFIG_WRITER_DSN: postgres://adtech_config_writer_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_CONFIG_READER_DSN: postgres://adtech_config_reader_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_CONFIG_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_RUNTIME_WRITER_DSN: postgres://adtech_runtime_writer_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_RUNTIME_READER_DSN: postgres://adtech_runtime_reader_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-        run: |
-          psql -X -v ON_ERROR_STOP=1 -f migrations/config/0003_projection_confirmation.sql
-          psql -X -v ON_ERROR_STOP=1 -f migrations/config/0004_runtime_manifest_registry.sql
-          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_runtime_writer_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_runtime_writer"
-          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_runtime_reader_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_runtime_reader"
-          go test -count=1 -v ./internal/configsnapshot -run '^TestPostgresRuntimeRegistry$'
-      - name: Verify publication waits for runtime ACK commit or rollback
-        env:
-          ADTECH_ACK_PUBLICATION_WAIT_TEST: '1'
-          ADTECH_CONFIG_WRITER_DSN: postgres://adtech_config_writer_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_CONFIG_READER_DSN: postgres://adtech_config_reader_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_CONFIG_PUBLISHER_DSN: postgres://adtech_config_publisher_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_CONFIG_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_CONFIG_CONTROLLER_DSN: postgres://adtech_config_controller_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_RUNTIME_WRITER_DSN: postgres://adtech_runtime_writer_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_RUNTIME_READER_DSN: postgres://adtech_runtime_reader_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_RUNTIME_ACK_DSN: postgres://adtech_runtime_ack_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-        run: |
-          psql -X -v ON_ERROR_STOP=1 -f migrations/config/0005_registered_projection_binding.sql
-          psql -X -v ON_ERROR_STOP=1 -f migrations/config/0006_runtime_preparation_ack.sql
-          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_config_controller_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_projection_reconciler"
-          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_runtime_ack_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_runtime_acknowledger"
-          go test -count=1 -v ./internal/configsnapshot -run '^TestPostgresRuntimeACKPublicationWait$'
-
-      - name: Verify activation-first publication and competing activation fencing
-        env:
-          ADTECH_ACTIVATION_PUBLICATION_WAIT_TEST: '1'
-          ADTECH_CONFIG_WRITER_DSN: postgres://adtech_config_writer_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_CONFIG_READER_DSN: postgres://adtech_config_reader_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_CONFIG_PUBLISHER_DSN: postgres://adtech_config_publisher_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_CONFIG_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_CONFIG_CONTROLLER_DSN: postgres://adtech_config_controller_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_RUNTIME_WRITER_DSN: postgres://adtech_runtime_writer_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_RUNTIME_READER_DSN: postgres://adtech_runtime_reader_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_RUNTIME_ACK_DSN: postgres://adtech_runtime_ack_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_RUNTIME_ACTIVATOR_DSN: postgres://adtech_runtime_activator_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-        run: |
-          psql -X -v ON_ERROR_STOP=1 -f migrations/config/0007_effective_runtime_activation.sql
-          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_runtime_activator_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_runtime_activator"
-          go test -count=1 -v ./internal/configsnapshot -run '^TestPostgresActivationPublicationWait$'
-
-
-      - name: Verify Campaign draft registration through restricted registry
-        env:
-          ADTECH_CONFIG_WRITER_DSN: postgres://adtech_config_writer_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_CONFIG_READER_DSN: postgres://adtech_config_reader_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-        run: go test -count=1 -v ./internal/campaign -run '^TestPostgresCampaignRegistration      - name: Verify desired publication fencing and replay
-        env:
-          ADTECH_CONFIG_WRITER_DSN: postgres://adtech_config_writer_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_CONFIG_READER_DSN: postgres://adtech_config_reader_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_CONFIG_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_CONFIG_PUBLISHER_DSN: postgres://adtech_config_publisher_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-        run: |
-          psql -X -v ON_ERROR_STOP=1 -f migrations/config/0002_publication_intent.sql
-          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_config_publisher_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_publisher"
-          psql -X -v ON_ERROR_STOP=1 -f tests/postgres/config_publication.sql
-          bash tests/postgres/config_publication_race.sh
-          go test -count=1 -v ./internal/configsnapshot -run '^TestPostgresPublication(ObservedLock)?$'
-      - name: Verify observed publication lock overlap and rollback
-        run: bash tests/postgres/config_publication_lock_evidence.sh
-      - name: Verify immutable runtime registry independently of source database
-        env:
-          ADTECH_RUNTIME_REGISTRY_TEST: '1'
-          ADTECH_CONFIG_WRITER_DSN: postgres://adtech_config_writer_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_CONFIG_READER_DSN: postgres://adtech_config_reader_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_CONFIG_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_RUNTIME_WRITER_DSN: postgres://adtech_runtime_writer_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_RUNTIME_READER_DSN: postgres://adtech_runtime_reader_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-        run: |
-          psql -X -v ON_ERROR_STOP=1 -f migrations/config/0003_projection_confirmation.sql
-          psql -X -v ON_ERROR_STOP=1 -f migrations/config/0004_runtime_manifest_registry.sql
-          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_runtime_writer_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_runtime_writer"
-          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_runtime_reader_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_runtime_reader"
-          go test -count=1 -v ./internal/configsnapshot -run '^TestPostgresRuntimeRegistry$'
-      - name: Verify publication waits for runtime ACK commit or rollback
-        env:
-          ADTECH_ACK_PUBLICATION_WAIT_TEST: '1'
-          ADTECH_CONFIG_WRITER_DSN: postgres://adtech_config_writer_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_CONFIG_READER_DSN: postgres://adtech_config_reader_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_CONFIG_PUBLISHER_DSN: postgres://adtech_config_publisher_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_CONFIG_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_CONFIG_CONTROLLER_DSN: postgres://adtech_config_controller_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_RUNTIME_WRITER_DSN: postgres://adtech_runtime_writer_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_RUNTIME_READER_DSN: postgres://adtech_runtime_reader_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_RUNTIME_ACK_DSN: postgres://adtech_runtime_ack_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-        run: |
-          psql -X -v ON_ERROR_STOP=1 -f migrations/config/0005_registered_projection_binding.sql
-          psql -X -v ON_ERROR_STOP=1 -f migrations/config/0006_runtime_preparation_ack.sql
-          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_config_controller_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_projection_reconciler"
-          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_runtime_ack_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_runtime_acknowledger"
-          go test -count=1 -v ./internal/configsnapshot -run '^TestPostgresRuntimeACKPublicationWait$'
-
-      - name: Verify activation-first publication and competing activation fencing
-        env:
-          ADTECH_ACTIVATION_PUBLICATION_WAIT_TEST: '1'
-          ADTECH_CONFIG_WRITER_DSN: postgres://adtech_config_writer_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_CONFIG_READER_DSN: postgres://adtech_config_reader_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_CONFIG_PUBLISHER_DSN: postgres://adtech_config_publisher_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_CONFIG_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_CONFIG_CONTROLLER_DSN: postgres://adtech_config_controller_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_RUNTIME_WRITER_DSN: postgres://adtech_runtime_writer_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_RUNTIME_READER_DSN: postgres://adtech_runtime_reader_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_RUNTIME_ACK_DSN: postgres://adtech_runtime_ack_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-          ADTECH_RUNTIME_ACTIVATOR_DSN: postgres://adtech_runtime_activator_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
-        run: |
-          psql -X -v ON_ERROR_STOP=1 -f migrations/config/0007_effective_runtime_activation.sql
-          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_runtime_activator_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_runtime_activator"
-          go test -count=1 -v ./internal/configsnapshot -run '^TestPostgresActivationPublicationWait$'
-
+        run: go test -count=1 -v ./internal/configsnapshot -run '^TestPostgresRegistry$'
       - name: Verify desired publication fencing and replay
         env:
           ADTECH_CONFIG_WRITER_DSN: postgres://adtech_config_writer_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
@@ -244,3 +114,9 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f migrations/config/0007_effective_runtime_activation.sql
           psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_runtime_activator_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_runtime_activator"
           go test -count=1 -v ./internal/configsnapshot -run '^TestPostgresActivationPublicationWait$'
+
+      - name: Verify Campaign draft registration through restricted registry
+        env:
+          ADTECH_CONFIG_WRITER_DSN: postgres://adtech_config_writer_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_CONFIG_READER_DSN: postgres://adtech_config_reader_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+        run: go test -count=1 -v ./internal/campaign -run '^TestPostgresCampaignRegistration$'
