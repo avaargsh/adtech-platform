@@ -206,3 +206,48 @@ bytes recovers the original delivery grant with one total DSP call, one
 reservation (101 synthetic nano), no billing and zero reconciliation drift.
 This is in-process reconstruction, not evidence of registry persistence,
 server restart, rollout/activation, remote secret service, or live spend.
+
+## Persisted historical runtime preparation (combined candidate)
+
+`PrepareRegisteredPolicyRuntime` accepts only an independently trusted
+tenant, exact historical runtime digest, restricted runtime registry reader,
+and credential resolver. It restores the immutable manifest/projection pair
+before resolving the named revision and delegates to the existing prepared
+runtime builder. Missing, wrong-tenant, noncanonical, or inaccessible
+records fail closed without resolving credentials. It never follows a
+desired pointer, substitutes a newer revision, or starts serving.
+
+The combined PG15/16 gate uses distinct disposable control and source DBs:
+publish/reconcile two exact registered generations, issue a synthetic
+auction under the first runtime, reject the second runtime for the existing
+decision before DSP, close the original registry-reader pool, and use the
+decision's recorded digest plus a new restricted registry reader to prepare
+the first runtime again. Assert the same authorization, one DSP call, one
+reservation, no billing and zero financial drift. The fixture reads the
+decision with an administrator query; it does not implement a production
+decision lookup or gateway dispatch. No actual process restart, real secret
+provider, durable retry router, worker ACK, serving cutover, live traffic,
+or production migration is implied. The caller remains responsible for
+tenant authorization, source database identity and lifecycle fencing.
+
+## Confirmed-generation runtime preparation (AD-CFG-005d)
+
+The staged loader `PrepareConfirmedPolicyRuntime` joins the persistent
+registered-generation link (0005), canonical historical bytes, current
+control projection confirmation and a fresh independent source policy
+readback. It resolves only the bound credential revision and re-reads the
+current confirmation after resolution. Missing/unconfirmed or superseded
+generations fail closed; no latest-version fallback. A publication after
+the final read can still supersede the result: this is observational
+preparation, not an atomic generation fence, durable worker ACK, effective
+pointer, serving authorization or continuous-health proof.
+
+The combined PG15/16 gate exercises missing and bound-but-unconfirmed
+generations, exact current preparation, supersession during credential
+resolution, a conflicting-version auction retry before DSP, and a fresh
+restricted registry connection recovering the historical digest for exact
+grant replay. The mock DSP should be called once, with one reservation,
+no billing and zero drift. The test intentionally invokes staged handlers
+in-process; it is not a real deployment or traffic cutover. Historical
+binding lookup and direct preparation remain trusted recovery primitives,
+not authorization to serve new auctions under a stale configuration.

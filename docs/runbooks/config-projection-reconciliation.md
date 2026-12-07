@@ -176,3 +176,14 @@ reconciliation, stale generations and financial invariants. Migration 0004
 is a single V0.3 candidate, not an additional migration alongside the
 registry-only candidate. These checks do not establish tenant authorization
 or a runtime activation capability.
+
+## Prepare a known historical runtime (combined candidate)
+
+Use `PrepareRegisteredPolicyRuntime` only with a separately trusted tenant
+and exact runtime digest, for example the identity from a durable decision.
+It reads the full registry pair using the restricted runtime reader;
+registration alone is not proof of a bound generation or source installation.
+The helper does not read a decision, pick an active version, reconcile,
+acknowledge a worker, or authorize traffic. The explicit PG15/16 synthetic
+gate demonstrates new control-reader connections and exact historical
+authorization replay, not a live retry router or process restart.
