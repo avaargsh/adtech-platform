@@ -371,7 +371,7 @@ cancellation and unrelated-key progress. No new migrations.
 
 ## Durable one-shot first-attempt admission (candidate)
 
-The explicit fenced synthetic constructor uses source schema 0017, separate
+The explicit fenced synthetic constructor uses source schema 0018, following the generation fence 0017, separate
 from configuration control migrations. The committed decision remains
 authoritative. The router first reads history; only observed absence reaches
 the dedicated claim function. It must obtain a positive, explicitly committed
@@ -395,17 +395,21 @@ be replayed if an original attempt eventually commits.
 This is at-most-one first path **among cooperating fenced routers sharing the
 same trusted canonical source**, not exactly-once network delivery, protection
 against direct trader use, generation activation, worker authentication or a
-source transaction fence on legacy writers. The un-fenced constructor remains
-only the earlier single-instance reference. No deployment/listener/real traffic,
+source transaction fence on legacy writers. The unclaimed constructors remain
+only the earlier single-instance reference. The combined typed constructor
+requires a source-fenced effective auction gate and derives its trusted tenant
+from the gate, not an independently injected selector; the source generation
+write fence remains authoritative. A missing/stale effective gate can strand
+an acquired claim before DSP, by design. No deployment/listener/real traffic,
 money or production latency claims. Production readiness requires retained
 claim lifecycle/capacity controls and a separate independently verified
-recovery protocol. Preview pins schema 17 but grants no claim login and does
+recovery protocol. Preview pins schema 18 but grants no claim login and does
 not run this router.
 
-PG15/16 gate applies schema17 and fingerprints all 12 existing source tables
+PG15/16 gate applies schema18 and fingerprints all 14 existing source tables (including the source generation fence head and receipts)
 before/after. Exact role catalog checks, actual competing restricted logins
 (one true, one false), immutable rows, tenant/request conflict cases, two
-independent in-process routers with separate claim sessions, one DSP/grant
+independent in-process routers with separate claim sessions and source-fenced effective gates, one DSP/grant
 for overlapping retry, stranded claim, runtime switch, claim outage and
 unavailable history are explicit tests. Assert two unique decisions,
 reservations/grants, three claims (including stranded), no billing or drift.

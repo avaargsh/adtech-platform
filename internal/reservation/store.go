@@ -44,11 +44,19 @@ func (c Candidate) valid() bool {
 	return err==nil
 }
 
-type Store struct { db *sql.DB }
+type Store struct { db *sql.DB; canonicalOnly bool }
 
 func New(db *sql.DB) (*Store,error) {
 	if db==nil { return nil,errors.New("reservation database required") }
 	return &Store{db:db},nil
+}
+
+// NewCanonical uses the restricted canonical-winner source capability.
+// It cannot create an arbitrary reservation without a committed registered
+// decision. Historical exact completion remains possible after cutover.
+func NewCanonical(db *sql.DB) (*Store,error) {
+	if db==nil { return nil,errors.New("canonical reservation database required") }
+	return &Store{db:db,canonicalOnly:true},nil
 }
 
 // Reserve invokes the atomic database function using a single explicit
@@ -63,7 +71,9 @@ func (s *Store) Reserve(ctx context.Context,c Candidate)(State,error){
 	if err!=nil{return Unknown,fmt.Errorf("begin reservation: %w",err)}
 	defer tx.Rollback()
 	var raw string
-	err=tx.QueryRowContext(ctx,`SELECT adtech_budget.reserve_candidate($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+	query:="SELECT adtech_budget.reserve_candidate($1,$2,$3,$4,$5,$6,$7,$8,$9)"
+	if s.canonicalOnly { query="SELECT adtech_budget.reserve_canonical_candidate($1,$2,$3,$4,$5,$6,$7,$8,$9)" }
+	err=tx.QueryRowContext(ctx,query,
 		c.TenantID,c.CampaignID,c.AuctionID,c.ImpressionID,c.Bid.Currency,int64(c.Bid.Price),c.ContractVersion,c.Bid.BidderID,c.Bid.BidID).Scan(&raw)
 	if err!=nil{return Unknown,fmt.Errorf("reserve candidate: %w",err)}
 	state:=State(raw)

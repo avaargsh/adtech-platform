@@ -22,6 +22,16 @@ import (
 // concurrency authority. A trusted deployment supplies the correct source
 // pools and authorized tenant; the returned handler is not a serving permit.
 func PrepareHistoricalReplayHandler(ctx context.Context, request decision.HistoricalRequest, history *decision.HistoricalReader, registry *configsnapshot.RuntimeRegistryReader, trader, delivery *sql.DB) (http.Handler,bool,error) {
+	return prepareHistoricalReplayHandler(ctx,request,history,registry,trader,delivery,false)
+}
+
+// PrepareFencedHistoricalReplayHandler is request-bound replay using the
+// new fenced trader's canonical read/reserve capabilities only. No demand,
+// decision recording, credential resolution or active-generation selection.
+func PrepareFencedHistoricalReplayHandler(ctx context.Context,request decision.HistoricalRequest,history *decision.HistoricalReader,registry *configsnapshot.RuntimeRegistryReader,trader,delivery *sql.DB)(http.Handler,bool,error){
+	return prepareHistoricalReplayHandler(ctx,request,history,registry,trader,delivery,true)
+}
+func prepareHistoricalReplayHandler(ctx context.Context, request decision.HistoricalRequest, history *decision.HistoricalReader, registry *configsnapshot.RuntimeRegistryReader, trader, delivery *sql.DB, canonical bool) (http.Handler,bool,error) {
 	if err:=ctx.Err();err!=nil{return nil,false,err}
 	if history==nil||registry==nil||trader==nil||delivery==nil||trader==delivery{
 		return nil,false,errors.New("missing historical replay authority")
@@ -50,7 +60,8 @@ func PrepareHistoricalReplayHandler(ctx context.Context, request decision.Histor
 	}
 	decisions,err:=decision.New(trader)
 	if err!=nil{return nil,false,err}
-	funds,err:=reservation.New(trader)
+	var funds *reservation.Store
+	if canonical{funds,err=reservation.NewCanonical(trader)}else{funds,err=reservation.New(trader)}
 	if err!=nil{return nil,false,err}
 	auth,err:=policyservice.NewDelivery(delivery)
 	if err!=nil{return nil,false,err}

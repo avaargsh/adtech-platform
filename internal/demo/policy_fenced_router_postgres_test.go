@@ -16,12 +16,11 @@ import (
 	"github.com/avaargsh/adtech-platform/internal/auction"
 	"github.com/avaargsh/adtech-platform/internal/configsnapshot"
 	"github.com/avaargsh/adtech-platform/internal/decision"
-	"github.com/avaargsh/adtech-platform/internal/demand"
 	_ "github.com/lib/pq"
 )
 
-// Private synthetic router integration. A fixture explicitly selects
-// prepared handlers; it does not infer serving permission from ACK.
+// Private synthetic integration of one-shot claims, effective worker admission
+// and source generation fencing. ACK alone is not serving permission.
 func TestPostgresDurableFirstAttemptRouter(t *testing.T) {
 	if os.Getenv("ADTECH_DURABLE_FIRST_ATTEMPT_TEST")!="1"{t.Skip("explicit disposable dual-DB router integration required")}
 	ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second);defer cancel()
@@ -51,9 +50,13 @@ func TestPostgresDurableFirstAttemptRouter(t *testing.T) {
 	verifier,err:=configsnapshot.NewPolicyVerifier(open("ADTECH_POLICY_VERIFIER_DSN"));if err!=nil{t.Fatal(err)}
 	controller,err:=configsnapshot.NewProjectionReconciler(open("ADTECH_PROJECTION_CONTROLLER_DSN"),reader,installer,verifier);if err!=nil{t.Fatal(err)}
 	acker,err:=configsnapshot.NewRuntimePreparationAcker(open("ADTECH_RUNTIME_ACK_DSN"));if err!=nil{t.Fatal(err)}
-	trader,delivery,billing:=open("ADTECH_POLICY_GATEWAY_TRADER_DSN"),open("ADTECH_POLICY_DELIVERY_DSN"),open("ADTECH_POLICY_BILLING_DSN")
+	trader,delivery:=open("ADTECH_SOURCE_FENCED_TRADER_DSN"),open("ADTECH_POLICY_DELIVERY_DSN")
+	activator,err:=configsnapshot.NewRuntimeActivator(open("ADTECH_RUNTIME_ACTIVATOR_DSN"),registry);if err!=nil{t.Fatal(err)}
+	cutover,err:=configsnapshot.NewSourceDecisionFence(open("ADTECH_SOURCE_CUTOVER_DSN"),registry);if err!=nil{t.Fatal(err)}
 	const tenant="durable-first-attempt-router-go"
 	const worker="durable-first-worker"
+	gate1,err:=NewFencedEffectiveAuctionGate(tenant,worker,registry,2*time.Second);if err!=nil{t.Fatal(err)}
+	gate2,err:=NewFencedEffectiveAuctionGate(tenant,worker,registry,2*time.Second);if err!=nil{t.Fatal(err)}
 	if _,err:=admin.ExecContext(ctx,"INSERT INTO adtech_budget.account(tenant_id,campaign_id,currency,limit_nano) VALUES ($1,'campaign','USD',1000)",tenant);err!=nil{t.Fatal(err)}
 	mock,err:=MockDSP("USD","0.000101");if err!=nil{t.Fatal(err)}
 	var calls atomic.Int32
@@ -67,8 +70,9 @@ func TestPostgresDurableFirstAttemptRouter(t *testing.T) {
 	}))
 	defer dsp.Close()
 	s,d:=policyManifestFixture(t,tenant,dsp.URL+"/bid")
+	d.DemandTimeout=time.Second
 	if err:=writer.Put(ctx,s);err!=nil{t.Fatal(err)}
-	stage:=func(op,revision string,expected int64)(http.Handler,string){
+	stage:=func(op,revision string,expected int64)string{
 		t.Helper()
 		d.CredentialRevision=revision
 		m,err:=configsnapshot.CompileRuntime(s,d);if err!=nil{t.Fatal(err)}
@@ -80,11 +84,15 @@ func TestPostgresDurableFirstAttemptRouter(t *testing.T) {
 			return CredentialMaterial{Reference:ref,Secret:[]byte(strings.Repeat("a",32))},nil
 		})
 		if err!=nil{t.Fatal(err)}
-		h,err:=p.BuildAndAcknowledge(ctx,worker,acker,trader,delivery,billing);if err!=nil||h==nil{t.Fatalf("prepare and ACK %v",err)}
-		return h,m.Version()
+		token,err:=p.BuildAndStageFencedWorkerRuntime(ctx,worker,acker,trader,delivery);if err!=nil||token==nil{t.Fatalf("prepare and ACK %v",err)}
+		a:=configsnapshot.RuntimeActivation{Generation:g,ExpectedEffectiveGeneration:expected,OperationID:"activate-"+op,SnapshotVersion:s.Version(),RuntimeVersion:m.Version(),WorkerIDs:[]string{worker}}
+		if err:=activator.Activate(ctx,tenant,a);err!=nil{t.Fatal(err)}
+		if err:=cutover.Advance(ctx,tenant,g,expected);err!=nil{t.Fatal(err)}
+		if err:=gate1.Adopt(ctx,token);err!=nil{t.Fatal(err)}
+		if err:=gate2.Adopt(ctx,token);err!=nil{t.Fatal(err)}
+		return m.Version()
 	}
-	current,initialVersion:=stage("first","rev1",0)
-	var firstSelections atomic.Int32
+	initialVersion:=stage("first","rev1",0)
 	claimDB1,claimDB2:=open("ADTECH_FIRST_ATTEMPT_DSN"),open("ADTECH_FIRST_ATTEMPT_DSN")
 	for _,db:=range []*sql.DB{claimDB1,claimDB2}{
 		var claimSource string
@@ -92,14 +100,13 @@ func TestPostgresDurableFirstAttemptRouter(t *testing.T) {
 	}
 	claim1,err:=decision.NewFirstAttemptClaimer(claimDB1);if err!=nil{t.Fatal(err)}
 	claim2,err:=decision.NewFirstAttemptClaimer(claimDB2);if err!=nil{t.Fatal(err)}
-	selector:=func(_ context.Context,_ demand.Request)(http.Handler,error){
-		firstSelections.Add(1)
-		return current,nil
-	}
-	router,err:=NewFencedSyntheticPolicyAuctionRouter(4,tenant,history,registry,trader,delivery,claim1,selector)
+	router,err:=NewClaimedFencedEffectivePolicyAuctionRouter(4,history,registry,trader,delivery,gate1,claim1)
 	if err!=nil{t.Fatal(err)}
-	router2,err:=NewFencedSyntheticPolicyAuctionRouter(4,tenant,history,registry,trader,delivery,claim2,selector)
+	router2,err:=NewClaimedFencedEffectivePolicyAuctionRouter(4,history,registry,trader,delivery,gate2,claim2)
 	if err!=nil{t.Fatal(err)}
+	legacyGate,err:=NewEffectiveAuctionGate(tenant,worker,registry,time.Second);if err!=nil{t.Fatal(err)}
+	if h,err:=NewClaimedFencedEffectivePolicyAuctionRouter(4,history,registry,trader,delivery,legacyGate,claim1);err==nil||h!=nil{t.Fatal("legacy gate accepted")}
+	if h,err:=NewClaimedFencedEffectivePolicyAuctionRouter(4,history,registry,trader,delivery,gate1,nil);err==nil||h!=nil{t.Fatal("missing claim authority accepted")}
 	// Independently authenticated session cannot inspect or mutate claim or
 	// financial rows, or execute the canonical decision lookup.
 	for _,q:=range []string{
@@ -135,42 +142,46 @@ func TestPostgresDurableFirstAttemptRouter(t *testing.T) {
 	// The second independent router observes no canonical row while the
 	// first is blocked in DSP. It must lose the durable claim and reject.
 	w:=sendTo(router2,body)
-	if w.Code!=503||firstSelections.Load()!=1||calls.Load()!=1{t.Fatalf("second router admitted first attempt %d",w.Code)}
+	if w.Code!=503||calls.Load()!=1{t.Fatalf("second router admitted first attempt %d",w.Code)}
 	close(release)
 	var first outcome
 	select{case got:=<-results:first=read(got);case <-ctx.Done():t.Fatal("first router did not finish")}
-	if out:=read(sendTo(router2,body));out!=first||firstSelections.Load()!=1||calls.Load()!=1{t.Fatal("second router did not replay canonical grant")}
+	if out:=read(sendTo(router2,body));out!=first||calls.Load()!=1{t.Fatal("second router did not replay canonical grant")}
 	// Simulate an acknowledged claim followed by process loss prior to
 	// canonical commit. No new instance can reclaim this unresolved key.
 	stranded:=decision.HistoricalRequest{TenantID:tenant,AuctionID:"stranded",ImpressionID:"i",Auction:auction.Request{Currency:"USD",Floor:1}}
 	ok,err:=claim1.Claim(ctx,stranded);if err!=nil||!ok{t.Fatalf("stranded claim %v %v",ok,err)}
 	if ok,err:=claim2.Claim(ctx,stranded);err!=nil||ok{t.Fatalf("duplicate durable claim %v %v",ok,err)}
-	if w:=sendTo(router2,strings.Replace(body,`"a"`,`"stranded"`,1));w.Code!=503||firstSelections.Load()!=1||calls.Load()!=1{t.Fatal("unresolved claim was retried")}
+	if w:=sendTo(router2,strings.Replace(body,`"a"`,`"stranded"`,1));w.Code!=503||calls.Load()!=1{t.Fatal("unresolved claim was retried")}
 	if w:=sendTo(router2,strings.Replace(strings.Replace(body,`"a"`,`"stranded"`,1),"USD","EUR",1));w.Code!=503||calls.Load()!=1{t.Fatal("conflicting claim bypassed")}
-	newHandler,nextVersion:=stage("second","rev2",1)
-	current=newHandler
+	nextVersion:=stage("second","rev2",1)
 	if nextVersion==initialVersion{t.Fatal("new revision did not change digest")}
-	if out:=read(send(body));out!=first||firstSelections.Load()!=1||calls.Load()!=1{t.Fatal("history failed after runtime switch")}
+	if w:=sendTo(router2,strings.Replace(body,`"a"`,`"stranded"`,1));w.Code!=503||calls.Load()!=1{t.Fatal("generation switch reclaimed unresolved claim")}
+	if out:=read(send(body));out!=first||calls.Load()!=1{t.Fatal("history failed after runtime switch")}
 	for _,bad:=range []string{strings.Replace(body,"0.000001","0.000002",1),strings.Replace(body,"USD","EUR",1)}{
-		if w:=send(bad);w.Code!=503||firstSelections.Load()!=1||calls.Load()!=1{t.Fatal("conflict fell through to new auction")}
+		if w:=send(bad);w.Code!=503||calls.Load()!=1{t.Fatal("conflict fell through to new auction")}
 	}
 	next:=read(send(strings.Replace(body,`"a"`,`"new"`,1)))
-	if next.Authorization==first.Authorization||firstSelections.Load()!=2||calls.Load()!=2{t.Fatal("fresh request did not select new fixture runtime")}
+	if next.Authorization==first.Authorization||calls.Load()!=2{t.Fatal("fresh request did not select new fixture runtime")}
 	for _,x:=range []struct{auction,digest string}{{"a",initialVersion},{"new",nextVersion}}{
 		var got string
 		if err:=admin.QueryRowContext(ctx,"SELECT config_version FROM adtech_budget.auction_decision WHERE tenant_id=$1 AND auction_id=$2",tenant,x.auction).Scan(&got);err!=nil||got!=x.digest{t.Fatalf("wrong durable decision version %q %v",got,err)}
 	}
 	ack,found,err:=registry.CurrentPreparationACK(ctx,tenant,worker)
 	if err!=nil||!found||ack.Generation!=2||ack.RuntimeVersion!=nextVersion{t.Fatalf("history altered current ACK %+v %v %v",ack,found,err)}
+	active,_,_,found,err:=registry.EffectiveRuntime(ctx,tenant)
+	if err!=nil||!found||active.Generation!=2||active.RuntimeVersion!=nextVersion{t.Fatalf("wrong effective runtime %v %v",found,err)}
+	var sourceGeneration int64
+	if err:=admin.QueryRowContext(ctx,"SELECT generation FROM adtech_budget.decision_fence_head WHERE tenant_id=$1",tenant).Scan(&sourceGeneration);err!=nil||sourceGeneration!=2{t.Fatalf("wrong source generation %d %v",sourceGeneration,err)}
 	if err:=claimDB2.Close();err!=nil{t.Fatal(err)}
 	if out:=read(sendTo(router2,body));out!=first{t.Fatal("claim outage blocked history")}
-	if w:=sendTo(router2,strings.Replace(body,`"a"`,`"claim-offline"`,1));w.Code!=503||firstSelections.Load()!=2||calls.Load()!=2{t.Fatal("claim outage admitted first attempt")}
+	if w:=sendTo(router2,strings.Replace(body,`"a"`,`"claim-offline"`,1));w.Code!=503||calls.Load()!=2{t.Fatal("claim outage admitted first attempt")}
 	var claims int
 	if err:=admin.QueryRowContext(ctx,"SELECT count(*) FROM adtech_budget.auction_first_attempt WHERE tenant_id=$1",tenant).Scan(&claims);err!=nil||claims!=3{t.Fatalf("wrong claim count %d %v",claims,err)}
 	if err:=registryDB.Close();err!=nil{t.Fatal(err)}
-	if w:=send(body);w.Code!=503||firstSelections.Load()!=2||calls.Load()!=2{t.Fatal("unavailable registry fell through")}
+	if w:=send(body);w.Code!=503||calls.Load()!=2{t.Fatal("unavailable registry fell through")}
 	if err:=sourceReaderDB.Close();err!=nil{t.Fatal(err)}
-	if w:=send(strings.Replace(body,`"a"`,`"unseen"`,1));w.Code!=503||firstSelections.Load()!=2||calls.Load()!=2{t.Fatal("unavailable history fell through")}
+	if w:=send(strings.Replace(body,`"a"`,`"unseen"`,1));w.Code!=503||calls.Load()!=2{t.Fatal("unavailable history fell through")}
 	var reserved,consumed,decisions,grants,journal int64
 	if err:=admin.QueryRowContext(ctx,`SELECT reserved_nano,consumed_nano,
 		(SELECT count(*) FROM adtech_budget.auction_decision WHERE tenant_id=$1),
@@ -179,5 +190,5 @@ func TestPostgresDurableFirstAttemptRouter(t *testing.T) {
 		FROM adtech_budget.account WHERE tenant_id=$1 AND campaign_id='campaign'`,tenant).Scan(&reserved,&consumed,&decisions,&grants,&journal);err!=nil||reserved!=202||consumed!=0||decisions!=2||grants!=2||journal!=0{t.Fatalf("financial invariants %d %d %d %d %d %v",reserved,consumed,decisions,grants,journal,err)}
 	var drift int
 	if err:=admin.QueryRowContext(ctx,"SELECT count(*) FROM adtech_budget.reconciliation_violations").Scan(&drift);err!=nil||drift!=0{t.Fatalf("drift %d %v",drift,err)}
-	t.Log("PASS: actual dual-DB two-router durable first-attempt exclusion, stranded claim fails closed, history survives claim outage and runtime switch, two unique decisions/reservations/grants, no billing/drift")
+	t.Log("PASS: actual dual-DB effective/source-fenced two-router first-attempt exclusion, stranded claim fails closed, history survives claim outage and runtime switch, two unique decisions/reservations/grants, no billing/drift")
 }

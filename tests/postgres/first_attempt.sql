@@ -35,7 +35,7 @@ BEGIN
   END LOOP;
  END LOOP;
  IF (SELECT count(*) FROM pg_roles WHERE rolname IN ('adtech_budget_first_attempt_claimer','adtech_first_attempt_test'))<>2 THEN RAISE EXCEPTION 'missing claim role'; END IF;
- FOR g IN SELECT oid,rolname FROM pg_roles WHERE rolname IN ('adtech_budget_decision_runtime_reader','adtech_budget_policy_installer','adtech_budget_policy_verifier') LOOP
+ FOR g IN SELECT oid,rolname FROM pg_roles WHERE rolname IN ('adtech_budget_decision_runtime_reader','adtech_budget_policy_installer','adtech_budget_policy_verifier','adtech_budget_source_cutover','adtech_budget_fenced_trader') LOOP
   IF has_function_privilege(g.oid,allowed,'EXECUTE') OR has_table_privilege(g.oid,'adtech_budget.auction_first_attempt','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') THEN
    RAISE EXCEPTION 'cross capability claim access %',g.rolname;
   END IF;

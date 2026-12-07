@@ -19,18 +19,9 @@ import (
 // is established here. Multiple router instances may race on first absence;
 // the existing committed decision authority remains canonical.
 func NewSyntheticPolicyAuctionRouter(limit int,tenant string,history *decision.HistoricalReader,registry *configsnapshot.RuntimeRegistryReader,trader,delivery *sql.DB,first gateway.FirstAuctionSelector)(http.Handler,error){
-	return newSyntheticPolicyAuctionRouter(limit,tenant,history,registry,trader,delivery,nil,first)
+	return newSyntheticPolicyAuctionRouter(limit,tenant,history,registry,trader,delivery,first,false,nil)
 }
-
-// NewFencedSyntheticPolicyAuctionRouter opts in to durable one-shot admission.
-// The claim role must target the same canonical source database as history
-// and trader. No tenant login, activation, listener or serving grant implied.
-func NewFencedSyntheticPolicyAuctionRouter(limit int,tenant string,history *decision.HistoricalReader,registry *configsnapshot.RuntimeRegistryReader,trader,delivery *sql.DB,claim *decision.FirstAttemptClaimer,first gateway.FirstAuctionSelector)(http.Handler,error){
-	if claim==nil{return nil,errors.New("first-attempt claim authority required")}
-	return newSyntheticPolicyAuctionRouter(limit,tenant,history,registry,trader,delivery,claim,first)
-}
-
-func newSyntheticPolicyAuctionRouter(limit int,tenant string,history *decision.HistoricalReader,registry *configsnapshot.RuntimeRegistryReader,trader,delivery *sql.DB,claim *decision.FirstAttemptClaimer,first gateway.FirstAuctionSelector)(http.Handler,error){
+func newSyntheticPolicyAuctionRouter(limit int,tenant string,history *decision.HistoricalReader,registry *configsnapshot.RuntimeRegistryReader,trader,delivery *sql.DB,first gateway.FirstAuctionSelector,fenced bool,claim *decision.FirstAttemptClaimer)(http.Handler,error){
 	if len(tenant)<1||len(tenant)>128||history==nil||registry==nil||trader==nil||delivery==nil||trader==delivery{
 		return nil,errors.New("invalid synthetic router authority")
 	}
@@ -43,6 +34,7 @@ func newSyntheticPolicyAuctionRouter(limit int,tenant string,history *decision.H
 		return decision.HistoricalRequest{TenantID:tenant,AuctionID:req.AuctionID,ImpressionID:req.ImpressionID,Auction:req.Auction}
 	}
 	replay:=func(ctx context.Context,req demand.Request)(http.Handler,bool,error){
+		if fenced{return PrepareFencedHistoricalReplayHandler(ctx,identity(req),history,registry,trader,delivery)}
 		return PrepareHistoricalReplayHandler(ctx,identity(req),history,registry,trader,delivery)
 	}
 	if claim!=nil{
@@ -51,4 +43,51 @@ func newSyntheticPolicyAuctionRouter(limit int,tenant string,history *decision.H
 		},first)
 	}
 	return gateway.NewHistoricalFirst(limit,replay,first)
+}
+
+
+// NewEffectivePolicyAuctionRouter composes the request-bound historical
+// authority with one locally adopted effective worker gate. Tenant identity
+// comes only from the gate, not an independent caller-supplied override.
+// A historical hit never consults current activation. Only clean historical
+// absence reaches the effective gate, which performs its own fresh read
+// before dispatch. No alternate first-transaction selector or fallback.
+// This remains synthetic: same-key locking is process-local and effective
+// admission is not a source-side generation or write fence.
+func NewEffectivePolicyAuctionRouter(limit int,history *decision.HistoricalReader,registry *configsnapshot.RuntimeRegistryReader,trader,delivery *sql.DB,gate *EffectiveAuctionGate)(http.Handler,error){
+	if gate==nil||gate.read==nil||gate.tenant==""||gate.worker==""||gate.timeout<=0{
+		return nil,errors.New("missing effective auction gate")
+	}
+	return NewSyntheticPolicyAuctionRouter(limit,gate.tenant,history,registry,trader,delivery,func(ctx context.Context,_ demand.Request)(http.Handler,error){
+		if err:=ctx.Err();err!=nil{return nil,err}
+		return gate,nil
+	})
+}
+
+// NewFencedEffectivePolicyAuctionRouter uses the existing strict history-first
+// dispatch, but only accepts a gate that requires source-fenced worker tokens.
+// Historical replay uses the canonical reservation seam and no decision writes.
+func NewFencedEffectivePolicyAuctionRouter(limit int,history *decision.HistoricalReader,registry *configsnapshot.RuntimeRegistryReader,trader,delivery *sql.DB,gate *EffectiveAuctionGate)(http.Handler,error){
+	if gate==nil||gate.read==nil||!gate.requireFenced||gate.tenant==""||gate.worker==""||gate.timeout<=0{
+		return nil,errors.New("source-fenced effective gate required")
+	}
+	return newSyntheticPolicyAuctionRouter(limit,gate.tenant,history,registry,trader,delivery,func(ctx context.Context,_ demand.Request)(http.Handler,error){
+		if err:=ctx.Err();err!=nil{return nil,err}
+		return gate,nil
+	},true,nil)
+}
+
+// NewClaimedFencedEffectivePolicyAuctionRouter composes the source generation
+// write fence with one-shot first-attempt exclusion. Gate supplies the trusted
+// tenant; all claim, history and trading roles must share the same source.
+// An unavailable or stale effective gate can strand an already acquired
+// claim. This conservative synthetic path has no automatic reclaim.
+func NewClaimedFencedEffectivePolicyAuctionRouter(limit int,history *decision.HistoricalReader,registry *configsnapshot.RuntimeRegistryReader,trader,delivery *sql.DB,gate *EffectiveAuctionGate,claim *decision.FirstAttemptClaimer)(http.Handler,error){
+	if gate==nil||gate.read==nil||!gate.requireFenced||gate.tenant==""||gate.worker==""||gate.timeout<=0||claim==nil{
+		return nil,errors.New("source-fenced gate and first-attempt authority required")
+	}
+	return newSyntheticPolicyAuctionRouter(limit,gate.tenant,history,registry,trader,delivery,func(ctx context.Context,_ demand.Request)(http.Handler,error){
+		if err:=ctx.Err();err!=nil{return nil,err}
+		return gate,nil
+	},true,claim)
 }
