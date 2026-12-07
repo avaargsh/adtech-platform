@@ -76,3 +76,14 @@ func TestInvalidConfigurationFailsClosed(t *testing.T){
   if err==nil||s!=nil{t.Fatal("invalid draft returned snapshot")}
  })}
 }
+
+// The v1 wire representation is an immutable compatibility contract. A
+// semantically equivalent re-encoding must use a new format version.
+func TestV1CanonicalGoldenVector(t *testing.T) {
+ const wantCanonical = `{"format":"adtech.route-policy/v1","tenant_id":"tenant","routes":[{"bidder_id":"dsp-a","campaign_id":"c","contract_version":"v1","currency":"USD","publisher_id":"pub","creative_id":"creative-a","fee_bps":0,"ttl_seconds":1},{"bidder_id":"dsp-b","campaign_id":"c","contract_version":"v1","currency":"USD","publisher_id":"pub","creative_id":"creative-b","fee_bps":1500,"ttl_seconds":300}]}`
+ const wantVersion = "sha256:b579f9c6907e528c24677e59b89537a3e3678f6c0eaae83b17222e06fc9edd9c"
+ s, err := Compile(fixture())
+ if err != nil { t.Fatal(err) }
+ if got := string(s.Canonical()); got != wantCanonical { t.Fatalf("v1 encoding drift: got %q want %q", got, wantCanonical) }
+ if got := s.Version(); got != wantVersion { t.Fatalf("v1 digest drift: got %q want %q", got, wantVersion) }
+}
