@@ -1,0 +1,90 @@
+package configsnapshot
+
+import (
+ "context"
+ "database/sql"
+ "errors"
+ "fmt"
+ "os"
+ "testing"
+ "time"
+
+ "github.com/lib/pq"
+)
+
+func TestPostgresProjectionReconciliation(t *testing.T) {
+ keys:=[]string{"ADTECH_PROJECTION_WRITER_DSN","ADTECH_PROJECTION_READER_DSN","ADTECH_PROJECTION_PUBLISHER_DSN","ADTECH_PROJECTION_CONTROLLER_DSN","ADTECH_PROJECTION_CONFIG_ADMIN_DSN","ADTECH_POLICY_INSTALLER_DSN","ADTECH_POLICY_VERIFIER_DSN","ADTECH_POLICY_INSTALL_ADMIN_DSN"}
+ // Separate sentinel: source-only integration must not trigger this test.
+ if os.Getenv(keys[0])=="" && os.Getenv(keys[3])=="" {t.Skip("disposable control and source databases required")}
+ ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second);defer cancel()
+ dbs:=make([]*sql.DB,len(keys))
+ for i,key:=range keys {
+  dsn:=os.Getenv(key);if dsn==""{t.Fatalf("missing %s",key)}
+  db,err:=sql.Open("postgres",dsn);if err!=nil{t.Fatal(err)}
+  t.Cleanup(func(){db.Close()});if err:=db.PingContext(ctx);err!=nil{t.Fatal(err)}
+  dbs[i]=db
+ }
+ writer,_:=NewRegistryWriter(dbs[0]);reader,_:=NewRegistryReader(dbs[1]);publisher,_:=NewPublisher(dbs[2])
+ installer,_:=NewPolicyInstaller(dbs[5]);verifier,_:=NewPolicyVerifier(dbs[6])
+ controller,err:=NewProjectionReconciler(dbs[3],reader,installer,verifier);if err!=nil{t.Fatal(err)}
+ tenant:="projection-reconcile-go"
+ d:=fixture();d.TenantID=tenant;d.Routes[1].CampaignID="c2"
+ a,err:=Compile(d);if err!=nil{t.Fatal(err)}
+ d.Routes[0].FeeBPS++
+ b,err:=Compile(d);if err!=nil{t.Fatal(err)}
+ runtimeA,runtimeB:=fmt.Sprintf("runtime-sha256:%064x",101),fmt.Sprintf("runtime-sha256:%064x",102)
+ exec:=func(db *sql.DB,q string,args ...any){t.Helper();if _,err:=db.ExecContext(ctx,q,args...);err!=nil{t.Fatal(err)}}
+ count:=func(db *sql.DB,q string,want int){t.Helper();var n int;if err:=db.QueryRowContext(ctx,q,tenant).Scan(&n);err!=nil||n!=want{t.Fatalf("count %d want %d: %v (%s)",n,want,err,q)}}
+ code:=func(err error,want string){t.Helper();var e *pq.Error;if !errors.As(err,&e)||string(e.Code)!=want{t.Fatalf("SQLSTATE want %s: %v",want,err)}}
+ absent:=func(){t.Helper();if got,found,err:=reader.CurrentProjectionConfirmation(ctx,tenant);err!=nil||found||got!=(ProjectionConfirmation{}){t.Fatalf("unexpected current confirmation %+v %v %v",got,found,err)}}
+ confirmed:=func(g int64,s *Snapshot,runtime string){t.Helper();got,found,err:=reader.CurrentProjectionConfirmation(ctx,tenant);if err!=nil||!found||got!=(ProjectionConfirmation{Generation:g,SnapshotVersion:s.Version(),RuntimeVersion:runtime,RouteCount:2}){t.Fatalf("confirmation %+v found=%v err=%v",got,found,err)}}
+ request:=func(op string,expected int64,s *Snapshot){t.Helper();if g,err:=publisher.Request(ctx,op,expected,s);err!=nil||g!=expected+1{t.Fatalf("request %d %v",g,err)}}
+ for _,s:=range []*Snapshot{a,b}{if err:=writer.Put(ctx,s);err!=nil{t.Fatal(err)}}
+ absent()
+ request("first",0,a)
+ exec(dbs[7],"INSERT INTO adtech_budget.account(tenant_id,campaign_id,currency,limit_nano) VALUES ($1,'c','USD',1000)",tenant)
+ if err:=controller.Reconcile(ctx,tenant,1,a.Version(),runtimeA);err==nil{t.Fatal("missing account confirmed")}
+ absent()
+ count(dbs[4],"SELECT count(*) FROM adtech_config.projection_binding WHERE tenant_id=$1",1)
+ count(dbs[4],"SELECT count(*) FROM adtech_config.projection_confirmation WHERE tenant_id=$1",0)
+ count(dbs[7],"SELECT count(*) FROM adtech_budget.policy_projection_installation WHERE tenant_id=$1",0)
+ // Binding survives a failed source transaction and precludes changing the
+ // target on retry, even before any source rows have been installed.
+ code(controller.Reconcile(ctx,tenant,1,a.Version(),runtimeB),"23505")
+ exec(dbs[7],"INSERT INTO adtech_budget.account(tenant_id,campaign_id,currency,limit_nano) VALUES ($1,'c2','USD',1000)",tenant)
+ for i:=0;i<2;i++{if err:=controller.Reconcile(ctx,tenant,1,a.Version(),runtimeA);err!=nil{t.Fatal(err)}}
+ confirmed(1,a,runtimeA)
+ request("second",1,b)
+ absent()
+ // Explicit interleaving across two databases: source installation and
+ // readback complete, then a newer publication commits before confirmation.
+ if err:=controller.confirm(ctx,2,b,runtimeB,2);err==nil{t.Fatal("confirmation without binding accepted")}
+ if err:=controller.bind(ctx,2,b,runtimeB);err!=nil{t.Fatal(err)}
+ if _,err:=installer.Install(ctx,runtimeB,b);err!=nil{t.Fatal(err)}
+ if _,err:=verifier.Verify(ctx,runtimeB,b);err!=nil{t.Fatal(err)}
+ request("rollback",2,a)
+ code(controller.confirm(ctx,2,b,runtimeB,2),"40001")
+ absent()
+ if err:=controller.Reconcile(ctx,tenant,1,a.Version(),runtimeA);err==nil{t.Fatal("superseded reconcile succeeded")}
+ // Rollback is a new generation, even when the old immutable source target
+ // is reused. No source deletion or financial mutation is needed.
+ if err:=controller.Reconcile(ctx,tenant,3,a.Version(),runtimeA);err!=nil{t.Fatal(err)}
+ confirmed(3,a,runtimeA)
+ count(dbs[4],"SELECT count(*) FROM adtech_config.projection_binding WHERE tenant_id=$1",3)
+ count(dbs[4],"SELECT count(*) FROM adtech_config.projection_confirmation WHERE tenant_id=$1",2)
+ count(dbs[7],"SELECT count(*) FROM adtech_budget.policy_projection_installation WHERE tenant_id=$1",2)
+ count(dbs[7],"SELECT count(*) FROM adtech_budget.delivery_policy WHERE tenant_id=$1",4)
+ count(dbs[7],"SELECT count(*) FROM adtech_budget.account WHERE tenant_id=$1 AND (reserved_nano<>0 OR consumed_nano<>0)",0)
+ count(dbs[7],"SELECT count(*) FROM adtech_budget.reconciliation_violations WHERE tenant_id=$1",0)
+ // Actual restricted logins: writer, reader and publisher cannot forge
+ // confirmation; controller cannot modify tables or publish new generations.
+ for _,db:=range dbs[:3]{
+  _,err:=db.ExecContext(ctx,"SELECT adtech_config.confirm_projection($1,3,$2,$3,2)",tenant,a.Version(),runtimeA);code(err,"42501")
+ }
+ for _,q:=range []string{"SELECT * FROM adtech_config.projection_binding","DELETE FROM adtech_config.projection_confirmation","SELECT adtech_config.request_publication($1,'forged',3,$2)"}{
+  var err error
+  if q=="SELECT adtech_config.request_publication($1,'forged',3,$2)"{_,err=dbs[3].ExecContext(ctx,q,tenant,a.Version())}else{_,err=dbs[3].ExecContext(ctx,q)}
+  code(err,"42501")
+ }
+ t.Log("PASS: durable binding, source failure/retry, stale confirmation fence, rollback generation, restricted capabilities and financial invariants")
+}
