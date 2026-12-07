@@ -31,25 +31,30 @@ sql -f tests/postgres/schema14_privilege_contract.sql
 [[ "$(sql -c "SELECT count(*) FROM adtech_budget.auction_admission_claim")" == 0 ]]
 sql -c "CREATE ROLE adtech_admission_projector_test LOGIN PASSWORD 'test-only' IN ROLE adtech_budget_admission_projector"
 sql -c "CREATE ROLE adtech_fenced_trader_test LOGIN PASSWORD 'test-only' IN ROLE adtech_budget_fenced_trader"
+sql -c "CREATE ROLE adtech_admission_observer_test LOGIN PASSWORD 'test-only' IN ROLE adtech_budget_admission_observer"
 sql <<'SQL'
 DO $$
 DECLARE r record; f record; t record; g record; member_of text; allowed boolean;
 BEGIN
  FOR r IN SELECT * FROM pg_roles WHERE rolname IN
- ('adtech_budget_admission_projector','adtech_budget_fenced_trader','adtech_admission_projector_test','adtech_fenced_trader_test') LOOP
-  IF r.rolcanlogin IS DISTINCT FROM (r.rolname IN ('adtech_admission_projector_test','adtech_fenced_trader_test'))
+ ('adtech_budget_admission_projector','adtech_budget_fenced_trader','adtech_admission_projector_test','adtech_fenced_trader_test','adtech_budget_admission_observer','adtech_admission_observer_test') LOOP
+  IF r.rolcanlogin IS DISTINCT FROM (r.rolname IN ('adtech_admission_projector_test','adtech_fenced_trader_test','adtech_admission_observer_test'))
    OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls THEN
    RAISE EXCEPTION 'unsafe fence role %',r.rolname;
   END IF;
   IF NOT has_schema_privilege(r.oid,'adtech_budget','USAGE') OR has_schema_privilege(r.oid,'adtech_budget','CREATE') THEN RAISE EXCEPTION 'schema privilege mismatch %',r.rolname; END IF;
   member_of:=CASE r.rolname WHEN 'adtech_admission_projector_test' THEN 'adtech_budget_admission_projector'
-   WHEN 'adtech_fenced_trader_test' THEN 'adtech_budget_fenced_trader' ELSE r.rolname END;
+   WHEN 'adtech_fenced_trader_test' THEN 'adtech_budget_fenced_trader'
+   WHEN 'adtech_admission_observer_test' THEN 'adtech_budget_admission_observer' ELSE r.rolname END;
   IF NOT pg_has_role(r.oid,member_of::regrole,'MEMBER') THEN RAISE EXCEPTION 'missing membership %',r.rolname; END IF;
   FOR g IN SELECT oid,rolname FROM pg_roles WHERE oid<>r.oid AND rolname<>member_of LOOP
    IF pg_has_role(r.oid,g.oid,'MEMBER') THEN RAISE EXCEPTION 'unexpected membership % -> %',r.rolname,g.rolname; END IF;
   END LOOP;
   FOR f IN SELECT oid,proname FROM pg_proc WHERE pronamespace='adtech_budget'::regnamespace LOOP
    allowed:=CASE member_of WHEN 'adtech_budget_admission_projector' THEN f.oid='adtech_budget.project_auction_admission_epoch(text,bigint,bigint,text,text,text,bytea,text[])'::regprocedure
+    WHEN 'adtech_budget_admission_observer' THEN f.oid IN (
+    'adtech_budget.observe_auction_admission(text,text,text,text,bigint)'::regprocedure,
+    'adtech_budget.list_unresolved_auction_admissions(text,timestamptz,integer)'::regprocedure)
     ELSE f.oid IN ('adtech_budget.read_auction_decision(text,text,text,text,bigint,text)'::regprocedure,
     'adtech_budget.claim_first_auction(text,text,text,text,bigint,text,bigint,text,text)'::regprocedure,
     'adtech_budget.record_claimed_auction(text,text,text,text,bigint,text,bigint,text,text,text,text,text,text,bigint)'::regprocedure,
@@ -66,8 +71,8 @@ BEGIN
   END LOOP;
  END LOOP;
  IF (SELECT count(*) FROM pg_roles WHERE rolname IN
- ('adtech_budget_admission_projector','adtech_budget_fenced_trader','adtech_admission_projector_test','adtech_fenced_trader_test'))<>4 THEN RAISE EXCEPTION 'missing fence roles'; END IF;
+ ('adtech_budget_admission_projector','adtech_budget_fenced_trader','adtech_admission_projector_test','adtech_fenced_trader_test','adtech_budget_admission_observer','adtech_admission_observer_test'))<>6 THEN RAISE EXCEPTION 'missing fence/observer roles'; END IF;
 END $$;
 SQL
 [[ "$(sql -c "SELECT count(*) FROM adtech_budget.reconciliation_violations")" == 0 ]]
-echo 'PASS: schema 16->17 preserves all 12 existing source table fingerprints, fresh admission tables empty, exact projector/trader capabilities, legacy contract unchanged and zero financial drift'
+echo 'PASS: schema 16->17 preserves all 12 existing source table fingerprints, fresh admission tables empty, exact projector/trader/observer capabilities, legacy contract unchanged and zero financial drift'

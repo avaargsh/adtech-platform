@@ -2,7 +2,7 @@
 
 Requires only the selected source migration
 `0017_source_auction_admission.sql` from the #121 convergence candidate.
-No additional migration, role grant, claim lifecycle or transaction path.
+No additional migration, claim lifecycle or transaction path. The existing broad auditor is intentionally separate from the narrower admission observer role described below.
 The alternate schema18 claim implementation is not used.
 
 ## Run a bounded read-only page
@@ -42,9 +42,7 @@ of which network calls ran. Canonical decision rows do not record generation
 or claim token; matching runtime identity does not certify the source
 generation of a decision.
 
-**Selected schema17 has no claim timestamp.** The report's observed_at is
-the transaction clock, not claim creation; no age filter, timeout detector,
-SLA, or reclaim eligibility can be inferred.
+**The report does not expose claim timestamps.** Its observed_at is the transaction clock, not claim creation; no timeout detector, SLA, or reclaim eligibility can be inferred. The converged schema17 now records immutable claim insertion time for the separate function-only `AdmissionObserver` (exact normalized request lookup and age-bounded unresolved sample). For routine operations use that narrower role rather than the broad auditor; see [admission reconciliation](config-projection-reconciliation.md#read-only-admission-reconciliation-schema17-candidate).
 
 ## Safety and observation
 

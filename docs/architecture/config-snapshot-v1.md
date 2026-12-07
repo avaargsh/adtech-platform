@@ -376,7 +376,6 @@ epoch runtime and the exact canonical decision in a bounded, read-only
 repeatable-read report. The source current generation is observed from
 epoch receipts. Missing decision remains unresolved regardless of generation.
 Expose no tokens or financial details, and never infer claim age from the
-observation clock (schema17 does not store claim timestamps).
+observation clock. Separately, the same unreleased migration stores an immutable source insertion timestamp for a function-only admission observer; age is not proof of failure.
 Separate capability/tenant scope and error handling are documented in the
-[operator runbook](../runbooks/first-attempt-audit.md). No migration, claim
-mutation, reclaim, or retry authority is introduced.
+[operator runbook](../runbooks/first-attempt-audit.md). No additional migration, claim mutation, reclaim, or retry authority is introduced.

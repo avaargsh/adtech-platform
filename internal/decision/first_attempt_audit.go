@@ -126,8 +126,9 @@ const auditFirstAttempts = `WITH source_epoch AS (
  LIMIT $5`
 
 // List returns one bounded page from an explicitly read-only repeatable-read
-// transaction and a database-clock observation time. Schema17 stores no
-// claim timestamp, so no age or timeout inference is provided. Follow Next
+// transaction and a database-clock observation time. This broader forensic
+// audit does not expose claim age; use the narrower AdmissionObserver for
+// operational lookup and an age-bounded sample. Follow Next
 // with the same tenant/state filter to page by immutable key. Each page is a NEW snapshot: rows
 // can appear or resolve between requests; restart sweeps to see earlier keys.
 // Report no partial or successful-empty page on database/role/context failure.
