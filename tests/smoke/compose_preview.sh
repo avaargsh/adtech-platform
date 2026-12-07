@@ -191,7 +191,7 @@ if diagnostic=$(docker run --rm --network none --read-only --entrypoint bash \
   echo 'consumer bootstrap accepted source migrations' >&2; exit 1
 fi
 [[ "$diagnostic" == 'Preview consumer migration count mismatch: expected 1, found 17' ]]
-docker compose --profile delivery up -d --wait --wait-timeout 120 --no-build consumer publisher
+docker compose --profile delivery up -d --wait --wait-timeout 120 --no-build consumer
 # An already initialized volume must still reject incomplete credentials
 # before attempting a migration or emitting a password value.
 if diagnostic=$(docker compose --profile delivery exec -T consumer env -u ADTECH_INBOX_PASSWORD bash /docker-entrypoint-initdb.d/10-bootstrap.sh 2>&1); then
@@ -206,19 +206,46 @@ fi
   AND NOT has_any_column_privilege(rolname,'adtech_inbox.ledger_receipt','INSERT,UPDATE,REFERENCES'))
   FROM pg_roles WHERE left(rolname,8)='preview_'")" == t ]]
 echo 'PASS: consumer preflight and restricted append-only service capability'
-for _ in $(seq 1 40); do
-  if [[ "$(sql "SELECT count(*) FROM adtech_budget.billing_outbox WHERE tenant_id='preview' AND event_id='event-paid' AND acked_at IS NOT NULL")" == 1 ]]; then break; fi
-  sleep 1
-done
-[[ "$(sql "SELECT count(*) FROM adtech_budget.billing_outbox WHERE tenant_id='preview' AND event_id='event-paid' AND acked_at IS NOT NULL AND lease_until IS NULL AND attempts>=1")" == 1 ]]
+# Deterministically fail the actual publisher's source ACK *after* its
+# independent inbox commit. No source row, token, time or payload is edited.
+ack_function='adtech_budget.ack_billing_outbox(text,text,uuid)'
+[[ "$(sql "SELECT has_function_privilege('preview_outbox','$ack_function','EXECUTE')")" == t ]]
+sql "REVOKE EXECUTE ON FUNCTION $ack_function FROM adtech_budget_outbox"
+[[ "$(sql "SELECT NOT has_function_privilege('preview_outbox','$ack_function','EXECUTE') AND has_function_privilege('preview_outbox','adtech_budget.claim_billing_outbox(text,integer,integer)','EXECUTE')")" == t ]]
+if diagnostic=$(docker compose --profile delivery run --rm -T --no-deps publisher \
+  -tenant preview -batch 8 -lease 15 -retry-delay 2 -timeout 2s -interval 2s -once 2>&1); then
+  echo 'publisher unexpectedly acknowledged with denied source capability' >&2; exit 1
+fi
+[[ "$diagnostic" == *'publish claimed=1 acked=0 retried=0 success=false'* ]]
+[[ "$diagnostic" == *'publisher pass incomplete'* ]]
+[[ "$(sql "SELECT count(*) FROM adtech_budget.billing_outbox WHERE tenant_id='preview' AND event_id='event-paid' AND acked_at IS NULL AND claim_token IS NOT NULL AND lease_until IS NOT NULL AND attempts=1")" == 1 ]]
+first_token=$(sql "SELECT claim_token FROM adtech_budget.billing_outbox WHERE tenant_id='preview' AND event_id='event-paid'")
+[[ "$first_token" =~ ^[a-f0-9-]{36}$ ]]
 receipt=$(inbox "SELECT accepted_at::text||'|'||payload::text FROM adtech_inbox.ledger_receipt WHERE tenant_id='preview' AND event_id='event-paid'")
 [[ -n "$receipt" ]]
 [[ "$(inbox "SELECT count(*) FROM adtech_inbox.ledger_receipt WHERE tenant_id='preview' AND event_id='event-paid' AND payload->>'amount_nano'='101' AND payload->>'fee_nano'='15' AND payload->>'publisher_nano'='86'")" == 1 ]]
+[[ "$(sql "SELECT reserved_nano||':'||consumed_nano FROM adtech_budget.account WHERE tenant_id='preview'")" == 0:101 ]]
+[[ "$(sql "SELECT count(*) FROM adtech_budget.journal WHERE tenant_id='preview'")" == 1 ]]
+[[ "$(sql "SELECT count(*) FROM adtech_budget.reconciliation_violations")" == 0 ]]
+# A consumer restart must preserve the receipt even before the source ACK.
 docker compose --profile delivery restart consumer
 for _ in $(seq 1 30); do
   if [[ "$(inbox "SELECT ready FROM public.preview_consumer_bootstrap" 2>/dev/null || true)" == t ]]; then break; fi
   sleep 1
 done
+[[ "$(inbox "SELECT accepted_at::text||'|'||payload::text FROM adtech_inbox.ledger_receipt WHERE tenant_id='preview' AND event_id='event-paid'")" == "$receipt" ]]
+# Restore only the revoked capability, then allow the real lease to expire.
+sql "GRANT EXECUTE ON FUNCTION $ack_function TO adtech_budget_outbox"
+[[ "$(sql "SELECT has_function_privilege('preview_outbox','$ack_function','EXECUTE')")" == t ]]
+docker compose --profile delivery up -d --wait --wait-timeout 120 --no-build publisher
+for _ in $(seq 1 40); do
+  if [[ "$(sql "SELECT count(*) FROM adtech_budget.billing_outbox WHERE tenant_id='preview' AND event_id='event-paid' AND acked_at IS NOT NULL")" == 1 ]]; then break; fi
+  sleep 1
+done
+[[ "$(sql "SELECT count(*) FROM adtech_budget.billing_outbox WHERE tenant_id='preview' AND event_id='event-paid' AND acked_at IS NOT NULL AND lease_until IS NULL AND attempts>=2 AND claim_token<>'$first_token'::uuid")" == 1 ]]
+[[ "$(inbox "SELECT accepted_at::text||'|'||payload::text FROM adtech_inbox.ledger_receipt WHERE tenant_id='preview' AND event_id='event-paid'")" == "$receipt" ]]
+[[ "$(inbox "SELECT count(*) FROM adtech_inbox.ledger_receipt")" == 1 ]]
+echo 'PASS: committed inbox survives denied source ACK, restart and naturally fenced redelivery'
 docker compose --profile delivery restart publisher
 [[ "$(inbox "SELECT accepted_at::text||'|'||payload::text FROM adtech_inbox.ledger_receipt WHERE tenant_id='preview' AND event_id='event-paid'")" == "$receipt" ]]
 [[ "$(inbox "SELECT count(*) FROM adtech_inbox.ledger_receipt")" == 1 ]]
