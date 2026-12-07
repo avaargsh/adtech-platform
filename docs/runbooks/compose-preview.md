@@ -43,7 +43,7 @@ The source bootstrap applies only top-level migrations 0001–0018. The independ
 
 ## Single trading runtime (V0.3)
 
-The fresh source volume starts with no policy or admitted auction. The separate config volume applies exactly control migrations 0001–0007 and provisions independent capability logins. Start the worker and immediately run the explicit `configure` command (bounded startup waits of 90 seconds). It registers the fixed synthetic manifest, publishes generation 1, reconciles and verifies the policy projection, waits for the worker's actual build ACK, activates that exact generation and projects its source epoch. Exact operator retries resume the same tuple; there is no automatic selection of a new generation. The worker has read/ACK, source verification, restricted claim/record/reserve, history, delivery and billing pools, but no publication, activation, projection or admin credentials. It reconstructs generation 1 on restart from durable configuration. No legacy trader login or fallback auction writer is provisioned in Compose. Legacy CLI mode is explicitly labeled for preceding-schema regression tests only.
+The fresh source volume starts with no policy or admitted auction. The separate config volume applies exactly control migrations 0001–0008 and provisions independent capability logins. Start the worker and immediately run the explicit `configure` command (bounded startup waits of 90 seconds). It registers the fixed synthetic manifest, publishes generation 1, reconciles and verifies the policy projection, waits for the worker's actual build ACK, activates that exact generation and projects its source epoch. Exact operator retries resume the same tuple; there is no automatic selection of a new generation. The worker has read/ACK, source verification, restricted claim/record/reserve, history, delivery and billing pools, but no publication, activation, projection or admin credentials. It reconstructs generation 1 on restart from durable configuration. No legacy trader login or fallback auction writer is provisioned in Compose. Legacy CLI mode is explicitly labeled for preceding-schema regression tests only.
 
 The operator must wait for configure success and then client ready before sending any auction. `/healthz` is process liveness, not proof of source epoch installation or worker lease; missing or stale source epoch denies new decision writes. For a read-only view use `docker compose run --rm -T --no-deps audit` (or pass `-tenant preview -state UNRESOLVED`). The audit login can see source-wide rows; this is not a tenant authorization boundary and does not authorize retries. No claim reset or TTL is implemented.
 
@@ -52,7 +52,7 @@ Use new volumes and a fresh private .env for this candidate, including the new c
 ## V0.4 source recovery boundary (candidate)
 
 The only additive source migration is `0018_auction_admission_resolution.sql`;
-the selected schema17 bytes and control schema7 are unchanged. The new
+the selected schema17 bytes remain unchanged. Control schema8 appends the worker incarnation lease contract without provisioning lease roles in this preview. The new
 function-only observer and resolver roles are **not** provisioned as Compose
 worker credentials. Existing historical claim times remain NULL. The separate
 operator API can seal an explicitly identified unresolved claim only after
@@ -60,3 +60,23 @@ the source epoch has advanced, with a stable operation ID and no prior
 financial artifacts. No retry of external demand, automatic recovery, worker
 lease or financial mutation is introduced. See the schema18 acceptance tests
 for the restricted role and migration invariants.
+
+## V0.4 control-only worker lease contract (candidate)
+
+The control schema8 migration introduces a controller-only generation/worker
+incarnation lease with a 1–60 second database-clock TTL, revision CAS, permanent
+revocation and a separate function-only observation role. The typed adapters
+verify exact login membership and catalog privileges on the same transaction
+as each operation; admin, mixed-role and privilege-drift sessions fail closed.
+This catalog check is point-in-time, not continuous revocation.
+
+The optional gate checks effective receipt, selected worker, matching lease,
+independent live read and (when configured) a conservative controller-side
+supervisor. A terminal drain closes new admission and waits for entered
+operations without reopening on cancellation. Exact history replay remains
+outside this gate. These are opt-in integration seams; the existing fixed
+synthetic Compose preview provisions no lease login, issues no lease, and is
+not upgraded to lease-enforced serving. A control read is not an atomic source
+claim fence. Do not infer abandonment, retry external demand, reissue a lease
+or modify financial authority from expiry. Authenticated heartbeat, process
+binding and source-transaction fencing remain separate future work.

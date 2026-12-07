@@ -1,7 +1,7 @@
 #!/bin/bash
 # Disposable control database; never reuse source admin credentials.
 set -euo pipefail
-expected=(0001_snapshot_registry.sql 0002_publication_intent.sql 0003_projection_confirmation.sql 0004_runtime_manifest_registry.sql 0005_registered_projection_binding.sql 0006_runtime_preparation_ack.sql 0007_effective_runtime_activation.sql)
+expected=(0001_snapshot_registry.sql 0002_publication_intent.sql 0003_projection_confirmation.sql 0004_runtime_manifest_registry.sql 0005_registered_projection_binding.sql 0006_runtime_preparation_ack.sql 0007_effective_runtime_activation.sql 0008_worker_incarnation_lease.sql)
 actual=(/migrations/config/*.sql)
 if [[ "${#actual[@]}" -ne "${#expected[@]}" ]]; then
   printf 'Preview config migration count mismatch: expected %d, found %d\n' "${#expected[@]}" "${#actual[@]}" >&2
@@ -37,8 +37,8 @@ CREATE ROLE preview_runtime_writer LOGIN PASSWORD :'runtime_writer' IN ROLE adte
 CREATE ROLE preview_runtime_reader LOGIN PASSWORD :'runtime_reader' IN ROLE adtech_config_runtime_reader;
 CREATE ROLE preview_ack LOGIN PASSWORD :'ack' IN ROLE adtech_config_runtime_acknowledger;
 CREATE ROLE preview_activator LOGIN PASSWORD :'activator' IN ROLE adtech_config_runtime_activator;
-CREATE TABLE public.preview_config_bootstrap(ready boolean PRIMARY KEY CHECK (ready), schema_version integer NOT NULL CHECK (schema_version=7));
+CREATE TABLE public.preview_config_bootstrap(ready boolean PRIMARY KEY CHECK (ready), schema_version integer NOT NULL CHECK (schema_version=8));
 REVOKE ALL ON public.preview_config_bootstrap FROM PUBLIC;
-INSERT INTO public.preview_config_bootstrap VALUES (true,7);
+INSERT INTO public.preview_config_bootstrap VALUES (true,8);
 COMMIT;
 SQL

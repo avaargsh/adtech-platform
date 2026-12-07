@@ -46,7 +46,7 @@ docker compose --profile monitoring up -d prometheus
 docker compose run --rm -T --no-deps client prometheus
 ```
 
-The V0.4 recovery candidate extends the V0.3 preview to source schema 18, a separate configuration database at schema 7, and an optional independent consumer at schema 1. The explicit configure command registers the fixed synthetic manifest, publishes and verifies its projection, waits for the worker's ACK, activates generation 1 and projects the source epoch. The policy process uses only the restricted claimed trader; historical replay and signed billing share the same HTTP service. The frozen V0.2 preview at ebd15a5 uses schema 14. No automatic upgrade of existing volumes is provided. No host port is published; all processes in the shared loopback namespace must be trusted. Keep the generated .env private and with its volumes.
+The V0.4 recovery candidate extends the V0.3 preview to source schema 18, a separate configuration database at schema 8, and an optional independent consumer at schema 1. The explicit configure command registers the fixed synthetic manifest, publishes and verifies its projection, waits for the worker's ACK, activates generation 1 and projects the source epoch. The policy process uses only the restricted claimed trader; historical replay and signed billing share the same HTTP service. The frozen V0.2 preview at ebd15a5 uses schema 14. No automatic upgrade of existing volumes is provided. No host port is published; all processes in the shared loopback namespace must be trusted. Keep the generated .env private and with its volumes.
 
 ### Runtime and product boundaries
 

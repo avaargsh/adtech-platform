@@ -47,7 +47,7 @@ services:
       - ./migrations/config:/migrations/config:ro
       - ./ops/preview/config-bootstrap.sh:/docker-entrypoint-initdb.d/10-config-bootstrap.sh:ro
     healthcheck:
-      test: ["CMD-SHELL", "PGPASSWORD=$$POSTGRES_PASSWORD psql -X -h 127.0.0.1 -U postgres -d adtech_config -Atqc 'SELECT ready AND schema_version=7 FROM public.preview_config_bootstrap' | grep -qx t"]
+      test: ["CMD-SHELL", "PGPASSWORD=$$POSTGRES_PASSWORD psql -X -h 127.0.0.1 -U postgres -d adtech_config -Atqc 'SELECT ready AND schema_version=8 FROM public.preview_config_bootstrap' | grep -qx t"]
       interval: 2s
       timeout: 3s
       retries: 60

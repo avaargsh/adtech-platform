@@ -120,3 +120,20 @@ jobs:
           ADTECH_CONFIG_WRITER_DSN: postgres://adtech_config_writer_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
           ADTECH_CONFIG_READER_DSN: postgres://adtech_config_reader_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
         run: go test -count=1 -v ./internal/campaign -run '^TestPostgresCampaignRegistration$'
+
+      - name: Verify control-only worker incarnation lease lifecycle
+        env:
+          ADTECH_WORKER_LEASE_TEST: '1'
+          ADTECH_CONFIG_WRITER_DSN: postgres://adtech_config_writer_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_CONFIG_PUBLISHER_DSN: postgres://adtech_config_publisher_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_CONFIG_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_CONFIG_CONTROLLER_DSN: postgres://adtech_config_controller_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_RUNTIME_WRITER_DSN: postgres://adtech_runtime_writer_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_RUNTIME_READER_DSN: postgres://adtech_runtime_reader_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_RUNTIME_ACK_DSN: postgres://adtech_runtime_ack_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_RUNTIME_ACTIVATOR_DSN: postgres://adtech_runtime_activator_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_WORKER_LEASE_CONTROLLER_DSN: postgres://adtech_worker_lease_controller_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_WORKER_LEASE_READER_DSN: postgres://adtech_worker_lease_reader_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+        run: |
+          bash tests/postgres/schema8_worker_lease_upgrade.sh
+          go test -count=1 -v ./internal/configsnapshot -run '^TestPostgresWorkerIncarnationLease$'
