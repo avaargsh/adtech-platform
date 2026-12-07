@@ -13,7 +13,7 @@ import (
 	"github.com/avaargsh/adtech-platform/internal/auction"
 )
 
-func run(args []string, stdout, stderr io.Writer) int {
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	cfg := simulator.DefaultConfig()
 	flags := flag.NewFlagSet("rtb-sim", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -25,6 +25,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	flags.StringVar(&cfg.ScenarioVersion, "scenario-version", "", "scenario version (default rtb-sim/v1; opt-in rtb-sim/v2)")
 	bidEvalSeed := flags.String("bid-eval-seed", "", "run learned bidding and prefix pacing on an independent seed (v2 only)")
 	holdoutSeed := flags.String("holdout-seed", "", "fit context baseline and evaluate on independent seed (v2 only)")
+	reportStdin := flags.Bool("report-stdin", false, "verify an existing paired report from stdin and export one dataset strategy")
 	datasetStrategy := flags.String("dataset-strategy", "", "export one strategy dataset (fixed-v1 or expected-value-v1); empty emits paired report")
 	if err := flags.Parse(args); err != nil {
 		if err == flag.ErrHelp {
@@ -39,7 +40,27 @@ func run(args []string, stdout, stderr io.Writer) int {
 	cfg.FixedBidMicroCPM = auction.Price(*fixed)
 	var report any
 	var err error
-	if *bidEvalSeed != "" {
+	if *reportStdin {
+		if *datasetStrategy != string(simulator.Fixed) && *datasetStrategy != string(simulator.ExpectedValue) {
+			fmt.Fprintln(stderr, "report-stdin requires one supported dataset-strategy")
+			return 2
+		}
+		conflict := false
+		flags.Visit(func(f *flag.Flag) {
+			if f.Name != "report-stdin" && f.Name != "dataset-strategy" {
+				conflict = true
+			}
+		})
+		if conflict {
+			fmt.Fprintln(stderr, "report-stdin cannot be combined with generator or holdout flags")
+			return 2
+		}
+		var source simulator.Report
+		source, err = simulator.DecodeReport(stdin)
+		if err == nil {
+			report, err = simulator.BuildDatasetFromReport(source, simulator.Strategy(*datasetStrategy))
+		}
+	} else if *bidEvalSeed != "" {
 		if *holdoutSeed != "" || *datasetStrategy != "" {
 			fmt.Fprintln(stderr, "bid-eval-seed, holdout-seed and dataset-strategy are mutually exclusive")
 			return 2
@@ -79,5 +100,5 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }

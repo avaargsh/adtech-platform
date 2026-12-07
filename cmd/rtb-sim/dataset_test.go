@@ -10,7 +10,7 @@ import (
 
 func TestDatasetCLI(t *testing.T) {
 	var out, stderr bytes.Buffer
-	if code := run([]string{"-requests", "5", "-budget-nano", "0", "-dataset-strategy", "fixed-v1"}, &out, &stderr); code != 0 {
+	if code := run([]string{"-requests", "5", "-budget-nano", "0", "-dataset-strategy", "fixed-v1"}, nil, &out, &stderr); code != 0 {
 		t.Fatalf("export failed: %d %s", code, stderr.String())
 	}
 	var ds simulator.Dataset
@@ -22,7 +22,7 @@ func TestDatasetCLI(t *testing.T) {
 	}
 	out.Reset()
 	stderr.Reset()
-	if code := run([]string{"-dataset-strategy", "invalid"}, &out, &stderr); code == 0 || out.Len() != 0 {
+	if code := run([]string{"-dataset-strategy", "invalid"}, nil, &out, &stderr); code == 0 || out.Len() != 0 {
 		t.Fatal("invalid strategy produced output")
 	}
 }
@@ -30,7 +30,7 @@ func TestDatasetCLI(t *testing.T) {
 func TestContextExperimentCLI(t *testing.T) {
 	var out, stderr bytes.Buffer
 	args := []string{"-scenario-version", simulator.ContextVersion, "-requests", "10000", "-budget-nano", "10000000000", "-fixed-bid-micro-cpm", "900001", "-holdout-seed", "43"}
-	if code := run(args, &out, &stderr); code != 0 {
+	if code := run(args, nil, &out, &stderr); code != 0 {
 		t.Fatalf("experiment failed: %d %s", code, stderr.String())
 	}
 	var r simulator.ContextExperiment
@@ -48,7 +48,7 @@ func TestContextExperimentCLI(t *testing.T) {
 	} {
 		out.Reset()
 		stderr.Reset()
-		if code := run(bad, &out, &stderr); code == 0 || out.Len() != 0 {
+		if code := run(bad, nil, &out, &stderr); code == 0 || out.Len() != 0 {
 			t.Fatal("invalid experiment produced output", bad)
 		}
 	}
@@ -57,7 +57,7 @@ func TestContextExperimentCLI(t *testing.T) {
 func TestBidExperimentCLI(t *testing.T) {
 	var out, stderr bytes.Buffer
 	args := []string{"-scenario-version", simulator.ContextVersion, "-requests", "5000", "-budget-nano", "10000000000", "-bid-eval-seed", "43"}
-	if code := run(args, &out, &stderr); code != 0 {
+	if code := run(args, nil, &out, &stderr); code != 0 {
 		t.Fatalf("experiment failed: %d %s", code, stderr.String())
 	}
 	// Decode only the contract metadata; the simulator unit tests cover
@@ -84,8 +84,41 @@ func TestBidExperimentCLI(t *testing.T) {
 	} {
 		out.Reset()
 		stderr.Reset()
-		if code := run(bad, &out, &stderr); code == 0 || out.Len() != 0 {
+		if code := run(bad, nil, &out, &stderr); code == 0 || out.Len() != 0 {
 			t.Fatal("invalid bid experiment produced output", bad)
 		}
+	}
+}
+
+func TestReportStdinCLI(t *testing.T) {
+	var report, direct, imported, stderr bytes.Buffer
+	args := []string{"-scenario-version", simulator.ContextVersion, "-requests", "10"}
+	if code := run(args, nil, &report, &stderr); code != 0 {
+		t.Fatal(code, stderr.String())
+	}
+	if code := run(append(args, "-dataset-strategy", "fixed-v1"), nil, &direct, &stderr); code != 0 {
+		t.Fatal(code, stderr.String())
+	}
+	flags := []string{"-report-stdin", "-dataset-strategy", "fixed-v1"}
+	if code := run(flags, bytes.NewReader(report.Bytes()), &imported, &stderr); code != 0 {
+		t.Fatal(code, stderr.String())
+	}
+	if !bytes.Equal(direct.Bytes(), imported.Bytes()) {
+		t.Fatal("import and direct export drift")
+	}
+	for _, bad := range [][]string{
+		{"-report-stdin"},
+		{"-report-stdin", "-dataset-strategy", "fixed-v1", "-seed", "42"},
+		{"-report-stdin", "-dataset-strategy", "fixed-v1", "-holdout-seed", "43"},
+		{"-report-stdin", "-dataset-strategy", "fixed-v1", "-bid-eval-seed", "43"},
+	} {
+		imported.Reset()
+		if code := run(bad, bytes.NewReader(report.Bytes()), &imported, &stderr); code == 0 || imported.Len() != 0 {
+			t.Fatal("invalid mode accepted")
+		}
+	}
+	imported.Reset()
+	if code := run(flags, bytes.NewBufferString("{}"), &imported, &stderr); code == 0 || imported.Len() != 0 {
+		t.Fatal("corrupt report accepted")
 	}
 }

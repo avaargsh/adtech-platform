@@ -151,3 +151,34 @@ unused. Do not infer algorithm superiority from this table. A future
 experiment should introduce a train/validation-only, price-aware or shaded
 bid policy and evaluate on new independent seeds under spend-matched
 comparisons. This experiment is not production financial authority.
+
+## Canonical export convergence (AD-ALG-002)
+
+The same dataset schema also accepts a previously generated paired report:
+
+```sh
+go run ./cmd/rtb-sim -scenario-version rtb-sim/v2 -seed 42 -requests 10000 \
+  -budget-nano 10000000000 -fixed-bid-micro-cpm 900001 > report.json
+go run ./cmd/rtb-sim -report-stdin -dataset-strategy fixed-v1 < report.json > imported.json
+go run ./cmd/rtb-sim -scenario-version rtb-sim/v2 -seed 42 -requests 10000 \
+  -budget-nano 10000000000 -fixed-bid-micro-cpm 900001 -dataset-strategy fixed-v1 > generated.json
+cmp imported.json generated.json
+```
+
+The input mode rejects generator/holdout flags, missing/duplicate/unknown JSON
+fields, trailing documents, noncanonical field representation/order and input
+above 32 MiB. It replays the source config and checks the complete report,
+including the policy not selected for export; this is deterministic synthetic
+validation, not authentication of external events. Both modes use one dataset
+constructor. The source hash is SHA-256 of the compact canonical full report,
+not the raw file's whitespace. Retain the report to audit per-request cost and
+bid details by source hash + strategy + request ID; market, bid, clearing price
+and oracle scores remain out of training rows.
+
+The additive manifest diagnostics `splits` record request, impression, click,
+conversion and spend counts and whether both observed CTR/CVR label classes
+are present in each split. Empty or one-class cohorts are explicitly identified.
+These booleans do not establish sufficient sample size or real model quality.
+The established 60/20/20 boundaries, row labels, and scenario versions remain
+the sole dataset contract. This absorbs the replay verification and split
+diagnostics of #133 without introducing a second dataset package or CLI.
