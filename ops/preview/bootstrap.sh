@@ -2,7 +2,7 @@
 # Sourced by the official Postgres image during first volume initialization.
 set -euo pipefail
 # Fail if the expected exact migration set is absent or a competing migration appears.
-expected=(0001_budget_reservation.sql 0002_atomic_billing.sql 0003_financial_roles.sql 0004_reconciliation.sql 0005_candidate_binding.sql 0006_auction_decision.sql 0007_delivery_authorization.sql 0008_authorization_reclaim.sql 0009_delivery_policy_binding.sql 0010_authorized_billing.sql 0011_reservation_lease.sql 0012_reclaim_discovery.sql 0013_outbox_delivery.sql 0014_reclaim_rotation.sql 0015_policy_projection_installation.sql 0016_historical_decision_runtime.sql 0017_source_auction_admission.sql)
+expected=(0001_budget_reservation.sql 0002_atomic_billing.sql 0003_financial_roles.sql 0004_reconciliation.sql 0005_candidate_binding.sql 0006_auction_decision.sql 0007_delivery_authorization.sql 0008_authorization_reclaim.sql 0009_delivery_policy_binding.sql 0010_authorized_billing.sql 0011_reservation_lease.sql 0012_reclaim_discovery.sql 0013_outbox_delivery.sql 0014_reclaim_rotation.sql 0015_policy_projection_installation.sql 0016_historical_decision_runtime.sql 0017_source_auction_admission.sql 0018_auction_admission_resolution.sql)
 actual=(/migrations/*.sql)
 if [[ "${#actual[@]}" -ne "${#expected[@]}" ]]; then
   printf 'Preview source migration count mismatch: expected %d, found %d\n' "${#expected[@]}" "${#actual[@]}" >&2
@@ -52,8 +52,8 @@ CREATE ROLE preview_installer LOGIN PASSWORD :'installer' IN ROLE adtech_budget_
 CREATE ROLE preview_verifier LOGIN PASSWORD :'verifier' IN ROLE adtech_budget_policy_verifier;
 CREATE ROLE preview_projector LOGIN PASSWORD :'projector' IN ROLE adtech_budget_admission_projector;
 CREATE ROLE preview_auditor LOGIN PASSWORD :'auditor' IN ROLE adtech_budget_auditor;
-CREATE TABLE public.preview_bootstrap(ready boolean PRIMARY KEY CHECK (ready), schema_version integer NOT NULL CHECK (schema_version=17));
+CREATE TABLE public.preview_bootstrap(ready boolean PRIMARY KEY CHECK (ready), schema_version integer NOT NULL CHECK (schema_version=18));
 REVOKE ALL ON public.preview_bootstrap FROM PUBLIC;
-INSERT INTO public.preview_bootstrap VALUES (true,17);
+INSERT INTO public.preview_bootstrap VALUES (true,18);
 COMMIT;
 SQL

@@ -2,7 +2,7 @@
 
 Reliable, agent-ready programmatic advertising infrastructure.
 
-## Synthetic reference implementation — V0.3 accepted product baseline
+## Synthetic reference implementation — V0.4 accepted synthetic product baseline
 
 This preview demonstrates a bounded deterministic first-price auction, durable budget reservation and policy authorization, signed synthetic impression billing, and recoverable event delivery. PostgreSQL is the financial authority. All money is simulated; this is not a live ad exchange or a production-ready deployment.
 
@@ -46,7 +46,7 @@ docker compose --profile monitoring up -d prometheus
 docker compose run --rm -T --no-deps client prometheus
 ```
 
-The V0.3 preview uses one source schema 17, a separate configuration database at schema 7, and an optional independent consumer at schema 1. The explicit configure command registers the fixed synthetic manifest, publishes and verifies its projection, waits for the worker's ACK, activates generation 1 and projects the source epoch. The policy process uses only the restricted claimed trader; historical replay and signed billing share the same HTTP service. The frozen V0.2 preview at ebd15a5 uses schema 14. No automatic upgrade of existing volumes is provided. No host port is published; all processes in the shared loopback namespace must be trusted. Keep the generated .env private and with its volumes.
+The accepted V0.4 preview extends the V0.3 trading authority to source schema 18, a separate configuration database at schema 7, and an optional independent consumer at schema 1. The explicit configure command registers the fixed synthetic manifest, publishes and verifies its projection, waits for the worker's ACK, activates generation 1 and projects the source epoch. The policy process uses only the restricted claimed trader; historical replay and signed billing share the same HTTP service. The frozen V0.2 preview at ebd15a5 uses schema 14. No automatic upgrade of existing volumes is provided. No host port is published; all processes in the shared loopback namespace must be trusted. Keep the generated .env private and with its volumes.
 
 ### Runtime and product boundaries
 
@@ -56,7 +56,8 @@ with the reclaimer and optional publisher/consumer. The candidate-only
 financial authorities. PostgreSQL source migrations, not a Go in-memory
 balance model, define committed financial transitions.
 
-The schema17 product assembles those building blocks in the private
+The accepted schema17 trading authority, retained by the additive schema18
+recovery increment, assembles those building blocks in the private
 Compose process: publish and confirm the registered manifest, stage and ACK
 the actual worker, activate and project the exact source epoch, and serve
 through the history-first claimed-auction path. The fixed single generation
@@ -75,17 +76,18 @@ implementation is excluded from the product Docker build context.
 - [V0.2 preview acceptance and evidence boundary](docs/releases/v0.2-preview.md)
 - [Reservation exposure audit](ops/sql/reservation_backlog.sql)
 - [Outbox backlog audit](ops/sql/outbox_backlog.sql)
-- [First-attempt reconciliation audit (schema17 candidate)](docs/runbooks/first-attempt-audit.md)
+- [First-attempt reconciliation audit (schema18)](docs/runbooks/first-attempt-audit.md)
 
 CI covers Go validation, independent process smoke, PostgreSQL 15/16
 financial integration, the independent configuration registry matrix and
-the disposable Compose lifecycle. Accepted V0.3 increments:
+the disposable Compose lifecycle. Accepted product increments:
 [#85](https://github.com/avaargsh/adtech-platform/pull/85) (schema 15),
 [#98](https://github.com/avaargsh/adtech-platform/pull/98) (runtime registry
 and preparation ACK), [#106](https://github.com/avaargsh/adtech-platform/pull/106)
-(schema 16 and historical replay), and
+(schema 16 and historical replay),
 [#121](https://github.com/avaargsh/adtech-platform/pull/121) (canonical
-schema 17 synthetic product). Each was merged with its tested tree
+schema 17 synthetic product), and
+[#136](https://github.com/avaargsh/adtech-platform/pull/136) (additive schema 18 terminal stale-claim recovery). Each was merged with its tested tree
 unchanged. V0.2 stays pinned to its original accepted SHA. Consult CI for
 the exact revision being used; newer code is not automatically accepted.
 See [configuration architecture](docs/architecture/config-snapshot-v1.md)

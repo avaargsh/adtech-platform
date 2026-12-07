@@ -118,7 +118,7 @@ echo 'PASS: control/source projection gap denied valid HTTP request with zero DS
 [[ "$(sql "SELECT count(*) FROM adtech_budget.auction_admission_epoch WHERE tenant_id='preview'")" == 1 ]]
 [[ "$(sql "SELECT count(*) FROM adtech_budget.auction_admission_epoch WHERE tenant_id='preview' AND generation=1 AND worker_ids=ARRAY['preview-worker']")" == 1 ]]
 [[ "$(sql "SELECT pg_has_role('preview_trader','adtech_budget_fenced_trader','USAGE') AND NOT pg_has_role('preview_trader','adtech_budget_trader','MEMBER')")" == t ]]
-[[ "$(sql "SELECT schema_version FROM public.preview_bootstrap WHERE ready")" == 17 ]]
+[[ "$(sql "SELECT schema_version FROM public.preview_bootstrap WHERE ready")" == 18 ]]
 docker compose --profile monitoring up -d --no-build prometheus
 client prometheus
 grant=$(client authorize-race paid)
@@ -184,7 +184,7 @@ client prometheus
 # DB volume restart must retain the committed ledger, not reinitialize.
 docker compose restart db config
 for _ in $(seq 1 30); do
-  if [[ "$(sql "SELECT ready AND schema_version=17 FROM public.preview_bootstrap" 2>/dev/null || true)" == t && "$(config_sql "SELECT ready AND schema_version=7 FROM public.preview_config_bootstrap" 2>/dev/null || true)" == t ]]; then break; fi
+  if [[ "$(sql "SELECT ready AND schema_version=18 FROM public.preview_bootstrap" 2>/dev/null || true)" == t && "$(config_sql "SELECT ready AND schema_version=7 FROM public.preview_config_bootstrap" 2>/dev/null || true)" == t ]]; then break; fi
   sleep 1
 done
 [[ "$(config_sql "SELECT ready AND schema_version=7 FROM public.preview_config_bootstrap")" == t ]]
@@ -203,7 +203,7 @@ if diagnostic=$(docker run --rm --network none --read-only --entrypoint bash \
   postgres:16-bookworm /bootstrap.sh 2>&1); then
   echo 'consumer bootstrap accepted source migrations' >&2; exit 1
 fi
-[[ "$diagnostic" == 'Preview consumer migration count mismatch: expected 1, found 17' ]]
+[[ "$diagnostic" == 'Preview consumer migration count mismatch: expected 1, found 18' ]]
 docker compose --profile delivery up -d --wait --wait-timeout 120 --no-build consumer
 # An already initialized volume must still reject incomplete credentials
 # before attempting a migration or emitting a password value.

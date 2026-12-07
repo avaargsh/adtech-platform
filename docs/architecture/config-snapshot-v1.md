@@ -371,12 +371,68 @@ cancellation and unrelated-key progress. No new migrations.
 
 ## Read-only first-attempt reconciliation (candidate)
 
-On the converged source schema17, join immutable admission claims to their
+On the converged source schema18, join immutable admission claims to their
 epoch runtime and the exact canonical decision in a bounded, read-only
 repeatable-read report. The source current generation is observed from
 epoch receipts. Missing decision remains unresolved regardless of generation.
 Expose no tokens or financial details, and never infer claim age from the
-observation clock (schema17 does not store claim timestamps).
+observation clock. Separately, additive schema18 records immutable source insertion time for new claims; canonical schema17 remains unchanged. Pre-upgrade claim insertion time is unknown (NULL), not migration time, and those claims are excluded from age-bounded samples but preserved in exact lookup. Age is not proof of failure.
 Separate capability/tenant scope and error handling are documented in the
-[operator runbook](../runbooks/first-attempt-audit.md). No migration, claim
-mutation, reclaim, or retry authority is introduced.
+[operator runbook](../runbooks/first-attempt-audit.md). The observer is read-only; no claim mutation, reclaim, or retry authority is introduced by it.
+
+### Terminal stale claim resolution (candidate source schema 18)
+
+After a claim has committed but no canonical decision is known, absence is
+not evidence that DSP did not run. No TTL, reclaim, retry, new token or
+automatic re-auction is introduced. The explicit independent resolver role
+has one source function and no direct table, trading, projection, budget,
+delivery or billing grants. Its typed client validates the exact capability
+on the same transaction session before invoking the function.
+
+A caller supplies the original normalized request/runtime, claim generation,
+expected current source generation and unique operation ID. Only a
+strictly advanced **source** epoch permits a new resolution, not control
+activation alone, worker death, elapsed time or a same-digest change without
+source projection. The same source admission transaction lock used by
+project/claim/record serializes this action; READ COMMITTED is mandatory.
+A previously committed canonical winner or no-fill is preserved and returns
+ALREADY_COMMITTED, without a resolution receipt. For an exact unresolved
+stale claim, the transaction records a canonical no-winner decision under
+the original runtime and an immutable STALE_UNRESOLVED resolution receipt
+with both generations. SEALED_NO_DELIVERY is a terminal non-delivery
+decision, not evidence of a DSP response or an observed auction no-bid.
+Historical replay may return the existing public NO_FILL status; the
+auditor receipt distinguishes operator seal from canonical no-fill without a seal. No money
+is reserved, consumed, released, authorized or billed by the seal.
+A preexisting reservation blocks new seal; no legacy financial repair.
+
+Exact successful operation retry returns SEALED_NO_DELIVERY even after a
+later source cutover. Mismatched request, operation, generation, missing
+claim, higher isolation, unavailable DB and mixed-role caller fail closed.
+Only successful seals consume operation IDs. Previously committed history
+remains independently recoverable. The old token cannot commit against a
+new source epoch and no new worker can claim the sealed key. Losing or
+unknown acknowledgement requires exact operation replay, not another
+DSP attempt. This is source-only, not atomic cross-DB activation, recovery
+of external side effects, a failure detector, global credential revocation,
+or proof of DSP exactly once. Earlier legacy arbitrary reservation roles
+must not serve the fenced path. Preview schema 18 does not grant a resolver
+login or run recovery.
+
+The PG15/16 gate requires the converged source schema 17 only (the earlier
+alternative schema18 first-attempt migration is excluded). It fingerprints
+all 14 existing source tables during the 17->18 upgrade and explicitly requires the populated source17 fixture (six claims/five decisions), verifies the new
+empty immutable receipt table and role ACL, then uses actual separate
+control/source pools, a winner, an ordinary no-fill, a stranded claim,
+same-digest source cutovers, an actual blocked second resolution backend
+and rollback, exact retry, historical replay and zero additional
+DSP/financial effects.
+
+Both the read-only first-attempt audit and the narrow admission observer separately report SEALED_NO_DELIVERY
+when the exact canonical no-winner has an immutable resolution receipt.
+A receipt/decision/claim-generation mismatch is IDENTITY_CONFLICT, not a
+successful seal. The read-only report requires source schema18 and never
+grants mutation or retry permission. A report is an observation; use
+independent original request/epoch evidence for any explicit resolution.
+
+The narrow observer returns the immutable closing generation for a valid seal. The observer and resolver are added together in schema18, without modifying canonical schema17. The observer exposes a zero-valued `closed_generation` for non-seal states and an immutable closing generation for valid seals. Every observation verifies exact role capabilities on the same read-only transaction session and uses one source statement snapshot. After a later cutover, the closing generation remains pinned; an inconsistent receipt on a winner is rejected. The observer remains separate from the forensic auditor and resolver.

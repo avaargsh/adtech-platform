@@ -21,6 +21,7 @@ type FirstAttemptAuditState string
 const (
 	FirstAttemptUnresolved         FirstAttemptAuditState = "UNRESOLVED"
 	FirstAttemptCommittedNoFill    FirstAttemptAuditState = "COMMITTED_NO_FILL"
+	FirstAttemptSealedNoDelivery     FirstAttemptAuditState = "SEALED_NO_DELIVERY"
 	FirstAttemptCommittedWinner    FirstAttemptAuditState = "COMMITTED_WINNER"
 	FirstAttemptIdentityConflict   FirstAttemptAuditState = "IDENTITY_CONFLICT"
 	FirstAttemptUnsupportedRuntime FirstAttemptAuditState = "UNSUPPORTED_RUNTIME_IDENTITY"
@@ -40,7 +41,7 @@ type FirstAttemptAuditQuery struct {
 
 func knownFirstAttemptAuditState(state FirstAttemptAuditState)bool{
 	switch state{
-	case FirstAttemptUnresolved,FirstAttemptCommittedNoFill,FirstAttemptCommittedWinner,FirstAttemptIdentityConflict,FirstAttemptUnsupportedRuntime:return true
+	case FirstAttemptUnresolved,FirstAttemptCommittedNoFill,FirstAttemptSealedNoDelivery,FirstAttemptCommittedWinner,FirstAttemptIdentityConflict,FirstAttemptUnsupportedRuntime:return true
 	default:return false
 	}
 }
@@ -66,7 +67,7 @@ type FirstAttemptAuditPage struct {
 	Next *FirstAttemptAuditKey `json:"next,omitempty"`
 }
 
-// FirstAttemptAuditReader is a read-only operator seam over source schema17.
+// FirstAttemptAuditReader is a read-only operator seam over source schema18.
 // Use a dedicated login of the existing auditor group. That group can read
 // source tables for all tenants; the tenant filter is not tenant authorization.
 // No bidder, bid, price, token/digest, credentials, grant or financial rows
@@ -104,10 +105,14 @@ const auditFirstAttempts = `WITH source_epoch AS (
 ), classified AS (
  SELECT c.auction_id,c.impression_id,c.generation AS claim_generation,source_epoch.source_generation,
  CASE
+  WHEN r.tenant_id IS NOT NULL AND (d.tenant_id IS NULL OR d.bidder_id IS NOT NULL OR
+    r.claim_generation IS DISTINCT FROM c.generation OR r.closed_generation<=c.generation OR
+    r.closed_generation>source_epoch.source_generation OR r.reason IS DISTINCT FROM 'STALE_UNRESOLVED') THEN 'IDENTITY_CONFLICT'
   WHEN d.tenant_id IS NULL THEN 'UNRESOLVED'
   WHEN d.currency IS DISTINCT FROM c.currency OR d.floor_micro_cpm IS DISTINCT FROM c.floor_micro_cpm THEN 'IDENTITY_CONFLICT'
   WHEN d.config_version COLLATE "C" !~ '^runtime-sha256:[0-9a-f]{64}$' THEN 'UNSUPPORTED_RUNTIME_IDENTITY'
   WHEN d.config_version IS DISTINCT FROM e.runtime_version THEN 'IDENTITY_CONFLICT'
+  WHEN r.tenant_id IS NOT NULL THEN 'SEALED_NO_DELIVERY'
   WHEN d.bidder_id IS NULL THEN 'COMMITTED_NO_FILL'
   ELSE 'COMMITTED_WINNER'
  END AS state
@@ -115,6 +120,8 @@ const auditFirstAttempts = `WITH source_epoch AS (
  JOIN adtech_budget.auction_admission_epoch e ON e.tenant_id=c.tenant_id AND e.generation=c.generation
  LEFT JOIN adtech_budget.auction_decision d
  ON d.tenant_id=c.tenant_id AND d.auction_id=c.auction_id AND d.impression_id=c.impression_id
+ LEFT JOIN adtech_budget.auction_admission_resolution r
+ ON r.tenant_id=c.tenant_id AND r.auction_id=c.auction_id AND r.impression_id=c.impression_id
  CROSS JOIN source_epoch
  WHERE c.tenant_id=$1
  AND ($2::text IS NULL OR (c.auction_id COLLATE "C",c.impression_id COLLATE "C")>
@@ -126,8 +133,9 @@ const auditFirstAttempts = `WITH source_epoch AS (
  LIMIT $5`
 
 // List returns one bounded page from an explicitly read-only repeatable-read
-// transaction and a database-clock observation time. Schema17 stores no
-// claim timestamp, so no age or timeout inference is provided. Follow Next
+// transaction and a database-clock observation time. This broader forensic
+// audit does not expose claim age; use the narrower AdmissionObserver for
+// operational lookup and an age-bounded sample. Follow Next
 // with the same tenant/state filter to page by immutable key. Each page is a NEW snapshot: rows
 // can appear or resolve between requests; restart sweeps to see earlier keys.
 // Report no partial or successful-empty page on database/role/context failure.
