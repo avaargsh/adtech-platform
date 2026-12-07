@@ -78,6 +78,34 @@ def main():
         for secret in ("event-paid", "preview_trader", "authorization_id", "X-Adtech-Signature"):
             assert secret not in content
         print("PASS: process-local HTTP and database pool metrics after restart")
+    elif phase == "worker-metrics":
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            with OPENER.open("http://127.0.0.1:9091/metrics", timeout=3) as resp:
+                samples = dict(line.rsplit(" ", 1) for line in resp.read().decode().splitlines()
+                               if line and not line.startswith("#"))
+            if (float(samples['adtech_reclaim_candidates_total{outcome="released"}']) >= 2
+                    and float(samples["adtech_reclaim_last_success_timestamp_seconds"]) > 0):
+                assert float(samples['adtech_reclaim_sweeps_total{outcome="success"}']) >= 1
+                assert float(samples['adtech_reclaim_candidates_total{outcome="listed"}']) >= 2
+                print("PASS: worker reports both observed release outcomes")
+                return
+            time.sleep(0.5)
+        raise RuntimeError("worker metrics did not observe completed release outcomes")
+    elif phase == "prometheus":
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            try:
+                with OPENER.open("http://127.0.0.1:9090/api/v1/targets", timeout=3) as resp:
+                    targets = json.load(resp)["data"]["activeTargets"]
+                healthy = {t["labels"]["job"] for t in targets if t["health"] == "up"}
+                if healthy == {"policy", "reclaimer"}:
+                    print("PASS: Prometheus reports both private scrape targets up")
+                    return
+            except (OSError, KeyError, ValueError):
+                pass
+            time.sleep(1)
+        raise RuntimeError("Prometheus targets not healthy")
     elif phase == "expire":
         auction("expires")
     else:
