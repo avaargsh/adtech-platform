@@ -65,7 +65,9 @@ def main():
             status, data = post(base, "/v1/auction", raw)
             assert status == 200 and json.loads(data)["authorization_id"] == grant
             occurred = sql("SELECT to_char(issued_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US') FROM adtech_budget.delivery_authorization WHERE tenant_id='policy-process'")
-            occurred = occurred.rstrip("0").rstrip(".") + "Z"
+            whole, fraction = occurred.split(".")
+            fraction = fraction.rstrip("0")
+            occurred = whole + ("." + fraction if fraction else "") + "Z"
             event = json.dumps(dict(tenant_id="policy-process", auction_id="a", impression_id="i",
                                     authorization_id=grant, event_id="e", creative_id="creative",
                                     occurred_at=occurred), separators=(",", ":")).encode()
