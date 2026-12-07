@@ -357,3 +357,19 @@ jobs:
           python3 tests/smoke/policy_process.py "$RUNNER_TEMP/adtech-policy-demo" --post-lease
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reservation_lease WHERE tenant_id='policy-process-post-lease'" | grep -x 1
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
+      - name: Verify reservation backlog audit and historical exposure
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -f tests/postgres/reservation_backlog_fixture.sql
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          psql -X -qAt -v ON_ERROR_STOP=1 -c "SET ROLE adtech_budget_auditor" -f ops/sql/reservation_backlog.sql > "$tmp/report"
+          grep '^backlog-audit|' "$tmp/report" | cut -d '|' -f 1-6 | sort > "$tmp/actual"
+          printf '%s\n' 'backlog-audit|c|USD|HISTORICAL_UNLEASED|1|100' 'backlog-audit|c|USD|ISSUED_ACTIVE|1|100' 'backlog-audit|c|USD|ISSUED_OVERDUE|1|100' 'backlog-audit|c|USD|UNISSUED_ACTIVE|1|100' 'backlog-audit|c|USD|UNISSUED_OVERDUE|1|100' 'backlog-audit|eur|EUR|LEGACY_UNBOUND|1|200' | sort > "$tmp/expected"
+          diff -u "$tmp/expected" "$tmp/actual"
+          awk -F '|' '$1=="backlog-audit" && $4 ~ /OVERDUE$/ {if ($8+0<30) exit 1; n++} END {if(n!=2) exit 1}' "$tmp/report"
+          awk -F '|' '$1=="backlog-audit" && ($4=="HISTORICAL_UNLEASED" || $4=="LEGACY_UNBOUND") {if($7!="" || $8!="") exit 1; n++} END {if(n!=2) exit 1}' "$tmp/report"
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT reserved_nano||':'||consumed_nano FROM adtech_budget.account WHERE tenant_id='backlog-audit' ORDER BY campaign_id" | diff -u <(printf '500:0\n200:0\n') -
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.journal WHERE tenant_id='backlog-audit'" | grep -x 0
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0

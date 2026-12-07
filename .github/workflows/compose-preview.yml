@@ -1,0 +1,20 @@
+name: Compose preview
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate disposable credentials
+        run: sh ops/preview/init-env.sh
+      - name: Validate deployment configuration without printing secrets
+        run: docker compose config --quiet
+      - name: Run isolated preview lifecycle
+        env:
+          COMPOSE_PROJECT_NAME: adtech-ci-${{ github.run_id }}-${{ github.run_attempt }}
+        run: bash tests/smoke/compose_preview.sh

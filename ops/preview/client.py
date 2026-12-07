@@ -1,0 +1,72 @@
+"""Synthetic client: runs only in the private DSP/policy network namespace."""
+import hashlib
+import hmac
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+
+BASE = "http://127.0.0.1:8080"
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def post(path, raw, headers=None):
+    req = urllib.request.Request(BASE + path, data=raw, headers={
+        "Content-Type": "application/json", **(headers or {})})
+    try:
+        with OPENER.open(req, timeout=12) as resp:
+            return resp.status, json.loads(resp.read())
+    except urllib.error.HTTPError as exc:
+        return exc.code, None
+
+
+def auction(aid):
+    raw = json.dumps(dict(auction_id=aid, impression_id="i", currency="USD", floor=0)).encode()
+    status, result = post("/v1/auction", raw)
+    assert status == 200 and result["status"] == "DELIVERY_AUTHORIZED", (status, result)
+    assert result["delivery_authorized"] is True and result["price_micro_cpm"] == 101
+    return result["authorization_id"]
+
+
+def signed(raw):
+    stamp = str(int(time.time()))
+    key = bytes.fromhex(os.environ["ADTECH_HMAC_HEX"])
+    sig = hmac.new(key, ("adtech-impression-v1\nproducer\n" + stamp + "\n").encode() + raw, hashlib.sha256).hexdigest()
+    return {"X-Adtech-Key-ID": "producer", "X-Adtech-Timestamp": stamp, "X-Adtech-Signature": sig}
+
+
+def main():
+    phase = sys.argv[1]
+    if phase == "ready":
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            try:
+                for port in (8080, 8081):
+                    with OPENER.open(f"http://127.0.0.1:{port}/healthz", timeout=2) as resp:
+                        assert resp.status == 200
+                return
+            except (OSError, AssertionError):
+                time.sleep(0.5)
+        raise RuntimeError("private services not ready")
+    if phase == "authorize":
+        print(auction("paid"))
+    elif phase == "bill":
+        grant, occurred = sys.argv[2:4]
+        assert auction("paid") == grant
+        event = json.dumps(dict(tenant_id="preview", auction_id="paid", impression_id="i",
+            authorization_id=grant, event_id="event-paid", creative_id="creative",
+            occurred_at=occurred), separators=(",", ":")).encode()
+        assert post("/v1/impressions", event)[0] == 401
+        assert post("/v1/impressions", event, signed(event))[0] == 200
+        assert post("/v1/impressions", event, signed(event))[0] == 200
+        print("PASS: restart replay and signed billing")
+    elif phase == "expire":
+        auction("expires")
+    else:
+        raise ValueError("unknown synthetic client phase")
+
+
+if __name__ == "__main__":
+    main()

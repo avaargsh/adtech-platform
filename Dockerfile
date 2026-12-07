@@ -1,0 +1,11 @@
+FROM golang:1.23-bookworm AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download && go mod verify
+COPY . .
+RUN CGO_ENABLED=0 go build -trimpath -o /out/adtech-demo ./cmd/adtech-demo && \
+    CGO_ENABLED=0 go build -trimpath -o /out/adtech-reclaimer ./cmd/adtech-reclaimer
+FROM debian:bookworm-slim
+COPY --from=build /out/ /usr/local/bin/
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/adtech-demo"]
