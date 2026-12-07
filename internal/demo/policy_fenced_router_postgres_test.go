@@ -86,8 +86,10 @@ func TestPostgresDurableFirstAttemptRouter(t *testing.T) {
 	current,initialVersion:=stage("first","rev1",0)
 	var firstSelections atomic.Int32
 	claimDB1,claimDB2:=open("ADTECH_FIRST_ATTEMPT_DSN"),open("ADTECH_FIRST_ATTEMPT_DSN")
-	var claimSource string
-	if err:=claimDB1.QueryRowContext(ctx,"SELECT current_database()").Scan(&claimSource);err!=nil||claimSource!=sourceDB{t.Fatal("claim not on canonical source")}
+	for _,db:=range []*sql.DB{claimDB1,claimDB2}{
+		var claimSource string
+		if err:=db.QueryRowContext(ctx,"SELECT current_database()").Scan(&claimSource);err!=nil||claimSource!=sourceDB{t.Fatal("claim not on canonical source")}
+	}
 	claim1,err:=decision.NewFirstAttemptClaimer(claimDB1);if err!=nil{t.Fatal(err)}
 	claim2,err:=decision.NewFirstAttemptClaimer(claimDB2);if err!=nil{t.Fatal(err)}
 	selector:=func(_ context.Context,_ demand.Request)(http.Handler,error){

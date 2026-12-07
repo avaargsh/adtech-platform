@@ -20,6 +20,10 @@ type HistoricalSelector func(context.Context,demand.Request)(http.Handler,bool,e
 // router does not derive serving permission from desired state or ACKs.
 type FirstAuctionSelector func(context.Context,demand.Request)(http.Handler,error)
 
+// FirstAttemptClaim returns true only for an acknowledged new durable claim.
+// A false or uncertain result is not first-auction permission.
+type FirstAttemptClaim func(context.Context,demand.Request)(bool,error)
+
 type routerKey struct{ auction, impression string }
 
 // HistoricalFirst is a private, single-tenant synthetic auction dispatcher.
@@ -29,6 +33,7 @@ type routerKey struct{ auction, impression string }
 type HistoricalFirst struct {
 	historical HistoricalSelector
 	first FirstAuctionSelector
+	claim FirstAttemptClaim
 	slots chan struct{}
 	mu sync.Mutex
 	active map[routerKey]chan struct{}
@@ -37,6 +42,17 @@ type HistoricalFirst struct {
 func NewHistoricalFirst(limit int,historical HistoricalSelector,first FirstAuctionSelector)(*HistoricalFirst,error){
 	if limit<1||limit>MaxInFlight||historical==nil||first==nil{return nil,errors.New("invalid historical router configuration")}
 	return &HistoricalFirst{historical:historical,first:first,slots:make(chan struct{},limit),active:make(map[routerKey]chan struct{})},nil
+}
+
+// NewHistoricalFirstFenced requires a separately trusted one-shot claim
+// authority. All participating first-auction callers must use the same
+// canonical source authority. History always wins, including after claim.
+func NewHistoricalFirstFenced(limit int,historical HistoricalSelector,claim FirstAttemptClaim,first FirstAuctionSelector)(*HistoricalFirst,error){
+	if claim==nil{return nil,errors.New("durable first attempt claim required")}
+	h,err:=NewHistoricalFirst(limit,historical,first)
+	if err!=nil{return nil,err}
+	h.claim=claim
+	return h,nil
 }
 
 // Serialize by immutable decision key, NOT currency/floor (a conflicting
@@ -98,6 +114,17 @@ func(h *HistoricalFirst) ServeHTTP(w http.ResponseWriter,r *http.Request){
 	handler,found,err:=h.historical(ctx,req)
 	if ctx.Err()!=nil{http.Error(w,"request canceled or expired",408);return}
 	if err!=nil||found!=(handler!=nil){http.Error(w,"historical auction unavailable",503);return}
+	if !found&&h.claim!=nil{
+		acquired,claimErr:=h.claim(ctx,req)
+		if ctx.Err()!=nil{http.Error(w,"request canceled or expired",408);return}
+		if claimErr!=nil{http.Error(w,"first attempt unavailable",503);return}
+		// A competing caller may have committed since the first lookup.
+		// Re-read even after a successful claim; never dispatch stale absence.
+		handler,found,err=h.historical(ctx,req)
+		if ctx.Err()!=nil{http.Error(w,"request canceled or expired",408);return}
+		if err!=nil||found!=(handler!=nil){http.Error(w,"historical auction unavailable",503);return}
+		if !found&&!acquired{http.Error(w,"first attempt already claimed",503);return}
+	}
 	if !found{
 		handler,err=h.first(ctx,req)
 		if ctx.Err()!=nil{http.Error(w,"request canceled or expired",408);return}

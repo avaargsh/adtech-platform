@@ -368,3 +368,44 @@ Assert two unique DSP calls/decisions/reservations/grants for two keys,
 current ACK unchanged, no billing or drift. Unit gates cover normalized
 forwarding, fail-closed selection, bounded admission, key cleanup,
 cancellation and unrelated-key progress. No new migrations.
+
+## Durable one-shot first-attempt admission (candidate)
+
+The explicit fenced synthetic constructor uses source schema 0017, separate
+from configuration control migrations. The committed decision remains
+authoritative. The router first reads history; only observed absence reaches
+the dedicated claim function. It must obtain a positive, explicitly committed
+claim and re-read canonical history before new selection. A loser re-reads
+history, recovering a committed decision if now present; otherwise it fails
+closed. A claim error/cancellation never dispatches the new selector. Existing
+history bypasses claim entirely and can recover even if the claim DB handle
+is unavailable.
+
+The immutable claim primary key is tenant/auction/impression, independent of
+currency, floor or runtime generation; request currency/floor are audit
+metadata. A single restricted function-only role can create one claim, not
+read claims directly, modify decisions, reserve funds, authorize or bill.
+The auditor can read claims; no service can reset them. Each positive claim
+is consumed forever even if first selection, DSP, or canonical commit fails.
+This is intentional: without trustworthy downstream idempotency or recovery
+evidence, retrying a stranded claim may duplicate side effects. No expiry,
+lease stealing, rollover or automatic retry. Canonical decisions can still
+be replayed if an original attempt eventually commits.
+
+This is at-most-one first path **among cooperating fenced routers sharing the
+same trusted canonical source**, not exactly-once network delivery, protection
+against direct trader use, generation activation, worker authentication or a
+source transaction fence on legacy writers. The un-fenced constructor remains
+only the earlier single-instance reference. No deployment/listener/real traffic,
+money or production latency claims. Production readiness requires retained
+claim lifecycle/capacity controls and a separate independently verified
+recovery protocol. Preview pins schema 17 but grants no claim login and does
+not run this router.
+
+PG15/16 gate applies schema17 and fingerprints all 12 existing source tables
+before/after. Exact role catalog checks, actual competing restricted logins
+(one true, one false), immutable rows, tenant/request conflict cases, two
+independent in-process routers with separate claim sessions, one DSP/grant
+for overlapping retry, stranded claim, runtime switch, claim outage and
+unavailable history are explicit tests. Assert two unique decisions,
+reservations/grants, three claims (including stranded), no billing or drift.

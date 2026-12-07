@@ -19,6 +19,18 @@ import (
 // is established here. Multiple router instances may race on first absence;
 // the existing committed decision authority remains canonical.
 func NewSyntheticPolicyAuctionRouter(limit int,tenant string,history *decision.HistoricalReader,registry *configsnapshot.RuntimeRegistryReader,trader,delivery *sql.DB,first gateway.FirstAuctionSelector)(http.Handler,error){
+	return newSyntheticPolicyAuctionRouter(limit,tenant,history,registry,trader,delivery,nil,first)
+}
+
+// NewFencedSyntheticPolicyAuctionRouter opts in to durable one-shot admission.
+// The claim role must target the same canonical source database as history
+// and trader. No tenant login, activation, listener or serving grant implied.
+func NewFencedSyntheticPolicyAuctionRouter(limit int,tenant string,history *decision.HistoricalReader,registry *configsnapshot.RuntimeRegistryReader,trader,delivery *sql.DB,claim *decision.FirstAttemptClaimer,first gateway.FirstAuctionSelector)(http.Handler,error){
+	if claim==nil{return nil,errors.New("first-attempt claim authority required")}
+	return newSyntheticPolicyAuctionRouter(limit,tenant,history,registry,trader,delivery,claim,first)
+}
+
+func newSyntheticPolicyAuctionRouter(limit int,tenant string,history *decision.HistoricalReader,registry *configsnapshot.RuntimeRegistryReader,trader,delivery *sql.DB,claim *decision.FirstAttemptClaimer,first gateway.FirstAuctionSelector)(http.Handler,error){
 	if len(tenant)<1||len(tenant)>128||history==nil||registry==nil||trader==nil||delivery==nil||trader==delivery{
 		return nil,errors.New("invalid synthetic router authority")
 	}
@@ -27,7 +39,16 @@ func NewSyntheticPolicyAuctionRouter(limit int,tenant string,history *decision.H
 			return nil,errors.New("invalid synthetic router tenant")
 		}
 	}
-	return gateway.NewHistoricalFirst(limit,func(ctx context.Context,req demand.Request)(http.Handler,bool,error){
-		return PrepareHistoricalReplayHandler(ctx,decision.HistoricalRequest{TenantID:tenant,AuctionID:req.AuctionID,ImpressionID:req.ImpressionID,Auction:req.Auction},history,registry,trader,delivery)
-	},first)
+	identity:=func(req demand.Request)decision.HistoricalRequest{
+		return decision.HistoricalRequest{TenantID:tenant,AuctionID:req.AuctionID,ImpressionID:req.ImpressionID,Auction:req.Auction}
+	}
+	replay:=func(ctx context.Context,req demand.Request)(http.Handler,bool,error){
+		return PrepareHistoricalReplayHandler(ctx,identity(req),history,registry,trader,delivery)
+	}
+	if claim!=nil{
+		return gateway.NewHistoricalFirstFenced(limit,replay,func(ctx context.Context,req demand.Request)(bool,error){
+			return claim.Claim(ctx,identity(req))
+		},first)
+	}
+	return gateway.NewHistoricalFirst(limit,replay,first)
 }
