@@ -808,5 +808,5 @@ jobs:
           ADTECH_SOURCE_CUTOVER_DSN: postgres://adtech_source_cutover_test:test-only@localhost:5432/adtech_test?sslmode=disable
           ADTECH_RUNTIME_ACTIVATOR_DSN: postgres://adtech_runtime_activator_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
           ADTECH_POLICY_DELIVERY_DSN: postgres://adtech_policy_delivery_test:test-only@localhost:5432/adtech_test?sslmode=disable
-        run: go test -count=1 -v ./internal/demo -run '^TestPostgres(Durable|ClaimBound)FirstAttemptRouter
+        run: go test -count=1 -v ./internal/demo -run '^TestPostgres(Durable|ClaimBound)FirstAttemptRouter$'
 
