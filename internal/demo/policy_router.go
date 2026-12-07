@@ -31,3 +31,22 @@ func NewSyntheticPolicyAuctionRouter(limit int,tenant string,history *decision.H
 		return PrepareHistoricalReplayHandler(ctx,decision.HistoricalRequest{TenantID:tenant,AuctionID:req.AuctionID,ImpressionID:req.ImpressionID,Auction:req.Auction},history,registry,trader,delivery)
 	},first)
 }
+
+
+// NewEffectivePolicyAuctionRouter composes the request-bound historical
+// authority with one locally adopted effective worker gate. Tenant identity
+// comes only from the gate, not an independent caller-supplied override.
+// A historical hit never consults current activation. Only clean historical
+// absence reaches the effective gate, which performs its own fresh read
+// before dispatch. No alternate first-transaction selector or fallback.
+// This remains synthetic: same-key locking is process-local and effective
+// admission is not a source-side generation or write fence.
+func NewEffectivePolicyAuctionRouter(limit int,history *decision.HistoricalReader,registry *configsnapshot.RuntimeRegistryReader,trader,delivery *sql.DB,gate *EffectiveAuctionGate)(http.Handler,error){
+	if gate==nil||gate.read==nil||gate.tenant==""||gate.worker==""||gate.timeout<=0{
+		return nil,errors.New("missing effective auction gate")
+	}
+	return NewSyntheticPolicyAuctionRouter(limit,gate.tenant,history,registry,trader,delivery,func(ctx context.Context,_ demand.Request)(http.Handler,error){
+		if err:=ctx.Err();err!=nil{return nil,err}
+		return gate,nil
+	})
+}

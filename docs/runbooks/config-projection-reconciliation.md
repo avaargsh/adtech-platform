@@ -338,3 +338,29 @@ the disposable PG15/16 gate checks an actual selected/ACKed staged worker,
 old-effective/new-desired separation, stale/adoption gaps and closed authority
 pool refusal, three exact decision versions/grants, explicit historical replay
 without another DSP call, 303 synthetic reserved nano, no billing and zero drift.
+
+## Effective history-first synthetic router
+
+NewEffectivePolicyAuctionRouter binds the trusted tenant of one
+EffectiveAuctionGate to the existing request-bound historical router.
+History is checked first on every admitted exact key; a committed
+historical hit never checks current activation or consults a DSP.
+Only clean absence reaches the local gate, which independently requires
+the selected effective generation and worker. Lookup, restoration,
+identity conflict, or unavailable authority fail closed, never falling
+through to an alternative first selector. History and effective read
+pools may be independently unavailable.
+The combined PG15/16 test exercises the same tenant under distinct
+generations: unactivated refusal, selected/adopted g1, desired-only g2
+while g1 remains effective, activation gap that rejects unseen requests
+but permits exact historical replay, g2 adoption, and three unique
+synthetic decisions/grants. A closed historical reader refuses new
+requests even with a healthy gate; a separate closed gate reader refuses
+new requests without breaking independent historical reads. The final
+effective receipt and ACK remain g2; activation and worker receipt counts
+stay two; 303 synthetic nano reserved, zero consumption, no journal
+or reconciliation drift. The original gate integration (including counted first selection) and
+standalone history-first tests are retained.
+This is an in-process opt-in composition, not a live listener, source-side
+generation fence, global first-decision serialization, worker lease,
+authenticated identity or liveness. No production latency or traffic claim.
