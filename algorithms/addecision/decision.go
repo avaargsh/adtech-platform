@@ -21,13 +21,13 @@ const (
 )
 
 type Candidate struct {
-	ID                  string
-	Context             predict.Context
-	ConversionValueNano int64
-	MaxBidMicroCPM      int64
-	RemainingNano       int64
-	FloorMicroCPM       int64
-	ShadingBPS          int64
+	ID                  string          `json:"id"`
+	Context             predict.Context `json:"context"`
+	ConversionValueNano int64           `json:"conversion_value_nano"`
+	MaxBidMicroCPM      int64           `json:"max_bid_micro_cpm"`
+	RemainingNano       int64           `json:"remaining_nano"`
+	FloorMicroCPM       int64           `json:"floor_micro_cpm"`
+	ShadingBPS          int64           `json:"shading_bps"`
 }
 
 type Proposal struct {
