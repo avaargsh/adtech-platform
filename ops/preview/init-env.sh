@@ -10,7 +10,9 @@ fi
 set -C
 {
   for name in ADTECH_DB_ADMIN_PASSWORD ADTECH_TRADER_PASSWORD ADTECH_DELIVERY_PASSWORD ADTECH_BILLING_PASSWORD ADTECH_RECLAIMER_PASSWORD ADTECH_HMAC_HEX; do
-    printf '%s=%s\n' "$name" "$(openssl rand -hex 32)"
+    value=$(openssl rand -hex 32)
+    [ "${#value}" -eq 64 ]
+    printf '%s=%s\n' "$name" "$value"
   done
 } > .env
 echo 'Created private .env for disposable preview.'
