@@ -33,9 +33,16 @@ type budgetConfig struct {
 // NewBudgeted opts into the PostgreSQL reservation path. Routes are fixed and
 // copied at construction. No unbudgeted fallback or implicit bidder remapping.
 func NewBudgeted(engine *demand.Engine, limit int, store ReservationStore, routes map[string]Route, timeout time.Duration)(*Gateway,error){
-	if store==nil||len(routes)==0||len(routes)>demand.MaxAdapters||timeout<=0||timeout>5*time.Second{return nil,errors.New("invalid budget gateway configuration")}
 	g,err:=New(engine,limit)
 	if err!=nil{return nil,err}
+	b,err:=newBudgetConfig(store,routes,timeout)
+	if err!=nil{return nil,err}
+	g.budget=b
+	return g,nil
+}
+
+func newBudgetConfig(store ReservationStore,routes map[string]Route,timeout time.Duration)(*budgetConfig,error){
+	if store==nil||len(routes)==0||len(routes)>demand.MaxAdapters||timeout<=0||timeout>5*time.Second{return nil,errors.New("invalid budget gateway configuration")}
 	copied:=make(map[string]Route,len(routes))
 	for id,route:=range routes{
 		for _,v:=range []string{id,route.TenantID,route.CampaignID,route.ContractVersion}{
@@ -44,8 +51,7 @@ func NewBudgeted(engine *demand.Engine, limit int, store ReservationStore, route
 		if _,_,err:=auction.Clear(auction.Request{Currency:route.Currency},nil);err!=nil{return nil,err}
 		copied[id]=route
 	}
-	g.budget=&budgetConfig{store:store,routes:copied,timeout:timeout}
-	return g,nil
+	return &budgetConfig{store:store,routes:copied,timeout:timeout},nil
 }
 
 // reserveWinner binds only the chosen candidate. A failed or terminal
