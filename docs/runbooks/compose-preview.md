@@ -31,3 +31,7 @@ docker compose down
 The outbox row remains pending: no external publisher is enabled in this preview.
 
 No TLS, external clients, real ad delivery, production credentials, online migration, high availability, resource sizing, image digest pinning or production readiness is asserted. Image tags are development baselines. Host Docker administrators and users with access to the environment can access preview secrets.
+
+## Independent consumer inbox boundary
+
+The source bootstrap applies only top-level migrations 0001–0014. The independent consumer migration `migrations/consumer/0001_ledger_inbox.sql` must be applied to a separate downstream database, not the source schema. CI provisions that database and its restricted login and runs the lost-source-ACK recovery test. The preview Compose services do not yet start a publisher or downstream database. A source outbox row remains pending until durable downstream acceptance and fenced ACK. No broker delivery or external settlement is claimed.
