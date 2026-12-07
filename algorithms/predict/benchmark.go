@@ -3,6 +3,7 @@ package predict
 import (
 	"fmt"
 	"math"
+	"sort"
 
 	"github.com/avaargsh/adtech-platform/algorithms/contextdata"
 )
@@ -15,6 +16,7 @@ type HoldoutReport struct {
 	CVR CalibrationTask `json:"conditional_cvr"`
 }
 
+// MetricAggregate uses population standard deviation across holdout seeds.
 type MetricAggregate struct {
 	Mean float64 `json:"mean"`
 	StdDev float64 `json:"std_dev"`
@@ -51,6 +53,7 @@ func summarize(values []float64) MetricAggregate {
 	if len(values) == 0 {
 		return MetricAggregate{}
 	}
+	sort.Float64s(values)
 	out := MetricAggregate{Min: values[0], Max: values[0]}
 	for _, v := range values {
 		out.Mean += v

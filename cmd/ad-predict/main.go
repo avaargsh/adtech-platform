@@ -73,7 +73,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	switch *mode {
 	case "report", "artifact":
 		if *path != "" || *device != "" || *placement != "" || *category != "" || *holdoutSeeds != "" {
-			return fail(fmt.Errorf("artifact path and scoring context are only valid in their respective modes"))
+			return fail(fmt.Errorf("flags are not valid in report or artifact mode"))
 		}
 		ds, err := contextdata.Generate(contextdata.DefaultConfig())
 		if err != nil {
