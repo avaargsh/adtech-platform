@@ -15,6 +15,7 @@ import (
  "github.com/avaargsh/adtech-platform/internal/demand"
  "github.com/avaargsh/adtech-platform/internal/gateway"
  "github.com/avaargsh/adtech-platform/internal/impression"
+ "github.com/avaargsh/adtech-platform/internal/observe"
  "github.com/avaargsh/adtech-platform/internal/policyservice"
  "github.com/avaargsh/adtech-platform/internal/reservation"
 )
@@ -68,5 +69,10 @@ func PolicyTrading(ctx context.Context,c PolicyConfig,trader,delivery,billing *s
  b,err:=policyservice.NewBilling(billing);if err!=nil{return nil,err}
  g,err:=gateway.NewPolicyDelivery(engine,c.Admission,s,d,a,map[string]gateway.Route{"mock":{TenantID:c.Tenant,CampaignID:c.Campaign,ContractVersion:c.Contract,Currency:c.Currency}},c.Tenant,c.Version,c.DBTimeout);if err!=nil{return nil,err}
  h,err:=impression.New(b,map[string]impression.Credential{c.KeyID:{TenantID:c.Tenant,CreativeID:c.Creative,Secret:c.Secret}},c.Admission,c.DBTimeout);if err!=nil{return nil,err}
- return policyMux(g,h),nil
+ metrics:=observe.New(observe.Pools{Trader:trader,Delivery:delivery,Billing:billing})
+ business:=metrics.Wrap(policyMux(g,h))
+ return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+  if r.URL.Path=="/metrics"{metrics.ServeHTTP(w,r);return}
+  business.ServeHTTP(w,r)
+ }),nil
 }
