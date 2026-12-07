@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 # Disposable, quiescent schema 16 -> 17 validation; not online upgrade proof.
 set -euo pipefail
+# The schema17 product candidate is immutable. Run this before touching the
+# disposable database: a modified history cannot prove a canonical upgrade.
+canonical_0017='beee1638703d946156303ca55da0befe5b518efe'
+actual_0017=$(git hash-object migrations/0017_source_auction_admission.sql)
+if [[ "$actual_0017" != "$canonical_0017" ]]; then
+  printf 'Canonical source schema17 mismatch: expected %s, found %s\n' "$canonical_0017" "$actual_0017" >&2
+  exit 1
+fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 sql(){ psql -X -qAt -v ON_ERROR_STOP=1 "$@"; }
