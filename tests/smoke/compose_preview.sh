@@ -11,11 +11,16 @@ fi
 sql(){ docker compose exec -T db psql -X -U postgres -d adtech -v ON_ERROR_STOP=1 -qAt -c "$1"; }
 inbox(){ docker compose --profile delivery exec -T consumer psql -X -U postgres -d adtech_consumer -v ON_ERROR_STOP=1 -qAt -c "$1"; }
 client(){ docker compose run --rm -T --no-deps client "$@"; }
-trap 'docker compose --profile monitoring --profile delivery logs --no-color dsp policy reclaimer prometheus publisher consumer || true; docker compose --profile monitoring --profile delivery down -v --remove-orphans' EXIT
+trap 'docker compose --profile monitoring --profile delivery logs --no-color db dsp policy reclaimer prometheus publisher consumer || true; docker compose --profile monitoring --profile delivery down -v --remove-orphans' EXIT
 docker compose build dsp
 docker compose up -d --wait --wait-timeout 120 --no-build db dsp policy reclaimer
 client ready
 [[ "$(sql "SELECT schema_version FROM public.preview_bootstrap WHERE ready")" == 16 ]]
+# The preview must not provision control-plane installation or historical lookup access.
+[[ "$(sql "SELECT count(*) FROM adtech_budget.policy_projection_installation")" == 0 ]]
+[[ "$(sql "SELECT count(*) FROM pg_roles WHERE rolname IN ('adtech_budget_policy_installer','adtech_budget_policy_verifier','adtech_budget_decision_runtime_reader') AND NOT rolcanlogin")" == 3 ]]
+[[ "$(sql "SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.roleid WHERE r.rolname IN ('adtech_budget_policy_installer','adtech_budget_policy_verifier','adtech_budget_decision_runtime_reader')")" == 0 ]]
+echo "PASS: fresh schema16 preview has no policy installation or historical reader login/membership"
 docker compose --profile monitoring up -d --no-build prometheus
 client prometheus
 grant=$(client authorize)
