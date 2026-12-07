@@ -120,5 +120,7 @@ the verified complete configuration and current generation to this receipt
 before enabling runtime loading. The source trader remains a trusted
 capability, so this is not an independent enforcement barrier against a
 trader choosing a known installed version. Never interpret "installed" as
-"effective". The V0.2 Compose bootstrap remains schema 14; candidate CI
-applies 0015 only after all schema-14 gates. No production migration runner.
+"effective". The frozen V0.2 Compose bootstrap remains schema 14. This V0.3 candidate
+initializes schema 15 on fresh Compose volumes, without installer/verifier
+logins or a configuration database. Candidate source integration CI applies
+0015 only after all schema-14 gates. No production migration runner.

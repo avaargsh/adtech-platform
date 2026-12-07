@@ -45,7 +45,7 @@ docker compose --profile monitoring up -d prometheus
 docker compose run --rm -T --no-deps client prometheus
 ```
 
-The source bootstrap requires schema 14 and restricted source logins. The consumer uses a separate database and its own schema 1. No automatic upgrade of existing volumes is provided. No host port is published; all processes in the shared loopback namespace must be trusted. Keep the generated .env private and with its volumes.
+The V0.3 development candidate initializes source schema 15 and restricted source logins on fresh volumes; the V0.2 release baseline remains schema 14. This profile does not provision a configuration database or policy installer/verifier credentials. The consumer uses a separate database and its own schema 1. No automatic upgrade of existing volumes is provided. No host port is published; all processes in the shared loopback namespace must be trusted. Keep the generated .env private and with its volumes.
 
 ### Engineering evidence and operations
 
