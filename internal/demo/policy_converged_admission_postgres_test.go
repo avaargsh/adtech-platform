@@ -58,6 +58,30 @@ func TestPostgresConvergedAuctionAdmission(t *testing.T) {
 	const worker = "worker-fence-1"
 	const peer = "worker-fence-2"
 	peerTrader:=open("ADTECH_SOURCE_FENCED_TRADER_DSN")
+	// A separate disposable login lets CI inject drift without changing the
+	// actual service group's privilege contract or the active worker pools.
+	driftTrader:=open("ADTECH_DRIFT_TRADER_DSN")
+	requireClean:=func(){
+		t.Helper()
+		if err:=decision.RequireFencedTrader(ctx,driftTrader);err!=nil{t.Fatalf("clean restricted login rejected: %v",err)}
+	}
+	withDrift:=func(grantSQL,revokeSQL string,test func()){
+		t.Helper()
+		if _,err:=source.ExecContext(ctx,grantSQL);err!=nil{t.Fatal(err)}
+		defer func(){
+			cleanup,stop:=context.WithTimeout(context.Background(),2*time.Second);defer stop()
+			if _,err:=source.ExecContext(cleanup,revokeSQL);err!=nil{t.Errorf("remove disposable drift: %v",err)}
+		}()
+		if err:=decision.RequireFencedTrader(ctx,driftTrader);err==nil{t.Fatal("privilege drift accepted")}
+		test()
+	}
+	requireClean()
+	const grantLegacy="GRANT EXECUTE ON FUNCTION adtech_budget.reserve_candidate(text,text,text,text,text,bigint,text,text,text) TO adtech_fenced_drift_test"
+	const revokeLegacy="REVOKE EXECUTE ON FUNCTION adtech_budget.reserve_candidate(text,text,text,text,text,bigint,text,text,text) FROM adtech_fenced_drift_test"
+	const grantColumn="GRANT SELECT (token_digest) ON adtech_budget.auction_admission_claim TO adtech_fenced_drift_test"
+	const revokeColumn="REVOKE SELECT (token_digest) ON adtech_budget.auction_admission_claim FROM adtech_fenced_drift_test"
+	const grantMixed="GRANT adtech_budget_delivery TO adtech_fenced_drift_test"
+	const revokeMixed="REVOKE adtech_budget_delivery FROM adtech_fenced_drift_test"
 	var sourceName,controlName string
 	if err:=source.QueryRowContext(ctx,"SELECT current_database()").Scan(&sourceName);err!=nil{t.Fatal(err)}
 	if err:=rrDB.QueryRowContext(ctx,"SELECT current_database()").Scan(&controlName);err!=nil{t.Fatal(err)}
@@ -87,8 +111,22 @@ func TestPostgresConvergedAuctionAdmission(t *testing.T) {
 		})
 		if err!=nil{t.Fatal(err)}
 		if gen==1 {
-			if wrong,err:=p.BuildAndStageClaimedWorkerRuntime(ctx,"wrong-role-worker",acker,legacy,delivery);err==nil||wrong!=nil{t.Fatal("legacy trader staged as fenced")}
-			if _,found,err:=rr.CurrentPreparationACK(ctx,tenant,"wrong-role-worker");err!=nil||found{t.Fatalf("wrong role ACK %v %v",found,err)}
+			assertNoACK:=func(worker string,pool *sql.DB){
+				t.Helper()
+				if wrong,err:=p.BuildAndStageClaimedWorkerRuntime(ctx,worker,acker,pool,delivery);err==nil||wrong!=nil{t.Fatalf("unsafe %s staged as fenced",worker)}
+				if _,found,err:=rr.CurrentPreparationACK(ctx,tenant,worker);err!=nil||found{t.Fatalf("unsafe %s ACK %v %v",worker,found,err)}
+			}
+			assertNoACK("wrong-role-worker",legacy)
+			assertNoACK("admin-role-worker",source)
+			assertNoACK("projector-role-worker",cutoverDB)
+			for _,drift:=range []struct{worker,grant,revoke string}{
+				{"extra-function-worker",grantLegacy,revokeLegacy},
+				{"extra-column-worker",grantColumn,revokeColumn},
+				{"mixed-delivery-worker",grantMixed,revokeMixed},
+			}{
+				withDrift(drift.grant,drift.revoke,func(){assertNoACK(drift.worker,driftTrader)})
+				requireClean()
+			}
 		}
 		staged,err:=p.BuildAndStageClaimedWorkerRuntime(ctx,worker,acker,trader,delivery)
 		if err!=nil||staged==nil{t.Fatalf("build and ACK fenced worker: %v",err)}
@@ -169,6 +207,15 @@ func TestPostgresConvergedAuctionAdmission(t *testing.T) {
 	}
 	if winners<1||calls.Load()!=1{t.Fatalf("first grant count=%d DSP calls=%d",winners,calls.Load())}
 	if got:=grant(send(peerRouter,"first"));got!=first{t.Fatal("peer replay changed grant")}
+	driftRouter,err:=NewSourceFencedEffectivePolicyAuctionRouter(8,history,rr,driftTrader,delivery,gate)
+	if err!=nil{t.Fatal(err)}
+	if got:=grant(send(driftRouter,"first"));got!=first{t.Fatal("clean independent replay changed grant")}
+	withDrift(grantLegacy,revokeLegacy,func(){
+		deny(send(driftRouter,"first"))
+		if calls.Load()!=1{t.Fatal("drifted historical authority fell through to DSP")}
+	})
+	requireClean()
+	if got:=grant(send(driftRouter,"first"));got!=first{t.Fatal("recovered historical pool changed grant")}
 	two,twoPeer:=stage(2,"desired-two") // same runtime bytes, effective still 1
 	if err:=advance(tenant,2,1);err==nil{t.Fatal("desired-only generation projected")}
 	if got:=grant(send(router,"first"));got!=first{t.Fatal("desired changed historical grant")}
@@ -209,5 +256,6 @@ func TestPostgresConvergedAuctionAdmission(t *testing.T) {
 	  (SELECT count(*) FROM adtech_budget.reconciliation_violations)
 	  FROM adtech_budget.account WHERE tenant_id=$1 AND campaign_id='campaign'`,tenant).Scan(&epochs,&claims,&decisions,&grants,&reserved,&consumed,&journal,&drift)
 	if err!=nil||epochs!=2||claims!=2||decisions!=2||grants!=2||reserved!=202||consumed!=0||journal!=0||drift!=0{t.Fatalf("epoch=%d claims=%d decisions=%d grants=%d reserved=%d consumed=%d journal=%d drift=%d %v",epochs,claims,decisions,grants,reserved,consumed,journal,drift,err)}
+	t.Log("PASS: actual FencedTrader privilege drift rejected before ACK and historical completion; restored grants replay exactly")
 	t.Log("PASS: dual database effective epoch projection, independent ACKed worker routers, one demand per key, exact history replay, restricted roles and zero drift")
 }
