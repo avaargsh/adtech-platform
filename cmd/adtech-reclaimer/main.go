@@ -7,6 +7,10 @@ import (
  "errors"
  "flag"
  "log"
+ "net"
+ "net/http"
+
+ "github.com/avaargsh/adtech-platform/internal/demo"
  "os"
  "os/signal"
  "syscall"
@@ -22,6 +26,7 @@ func run()error{
  batch:=flag.Int("batch",32,"maximum candidates per pass (1-100)")
  interval:=flag.Duration("interval",5*time.Second,"delay between passes")
  once:=flag.Bool("once",false,"run one pass then exit")
+ metricsListen:=flag.String("metrics-listen","","optional literal loopback metrics address; disabled by default")
  flag.Parse()
  if *interval<time.Second||*interval>time.Hour{return errors.New("invalid sweep interval")}
  dsn:=os.Getenv("ADTECH_RECLAIMER_DSN")
@@ -33,8 +38,19 @@ func run()error{
  s,err:=reclaim.NewPostgres(db);if err!=nil{return err}
  w,err:=reclaim.NewWorker(s,*tenant,*batch,2*time.Second);if err!=nil{return err}
  ctx,stop:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM);defer stop()
+ metrics:=reclaim.NewMetrics()
+ if *metricsListen!=""{
+  if err:=demo.ValidateListen(*metricsListen);err!=nil{return err}
+  l,err:=net.Listen("tcp",*metricsListen);if err!=nil{return err}
+  done:=make(chan error,1)
+  go func(){done<-demo.Serve(ctx,l,metrics);stop()}()
+  defer func(){stop();<-done}()
+  log.Printf("private reclaim metrics listening on %s",l.Addr())
+ }
  for{
+  started:=time.Now()
   result,err:=w.Sweep(ctx)
+  metrics.Observe(result,err,time.Since(started),time.Now())
   log.Printf("sweep listed=%d released_outcomes=%d skipped=%d failed=%d success=%t",result.Listed,result.Released,result.Skipped,result.Failed,err==nil)
   if ctx.Err()!=nil{return nil}
   if *once{if err!=nil{return errors.New("reclaim sweep incomplete")};return nil}
