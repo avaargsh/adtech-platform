@@ -128,12 +128,19 @@ func TestPostgresConfirmedPolicyRuntime(t *testing.T) {
 		if wantStatus==http.StatusOK{if err:=json.Unmarshal(w.Body.Bytes(),&result);err!=nil{t.Fatal(err)}}
 		return result
 	}
-	h:=build(PrepareConfirmedPolicyRuntime(ctx,tenant,1,rr,reader,verifier,resolver("rev1")))
+	ackWriter,err:=configsnapshot.NewRuntimeACKWriter(open("ADTECH_ACK_WRITER_DSN"));if err!=nil{t.Fatal(err)}
+	historical,err:=PreparePolicyRuntime(ctx,tenant,first.Version(),first,s,resolver("rev1"));if err!=nil{t.Fatal(err)}
+	if _,err:=historical.Acknowledge(ctx,ackWriter,"worker-a","boot-1");err==nil{t.Fatal("unconfirmed preparation acknowledged")}
+	confirmedRuntime,err:=PrepareConfirmedPolicyRuntime(ctx,tenant,1,rr,reader,verifier,resolver("rev1"))
+	h:=build(confirmedRuntime,err)
+	receipt,err:=confirmedRuntime.Acknowledge(ctx,ackWriter,"worker-a","boot-1")
+	if err!=nil||receipt.Target.Generation!=1||receipt.Target.RuntimeVersion!=first.Version()||receipt.Target.SnapshotVersion!=s.Version(){t.Fatalf("confirmed preparation ACK: %v",err)}
 	grant:=auction(h,http.StatusOK)
 	if grant.Status!="DELIVERY_AUTHORIZED"||!grant.Authorized||grant.Authorization==""||grant.Price!=101||calls.Load()!=1{t.Fatalf("unexpected synthetic authorization %+v calls=%d",grant,calls.Load())}
 	// A valid, independently installed newer manifest cannot replay an
 	// existing immutable decision under a different runtime digest.
 	request("two",1)
+	if _,err:=confirmedRuntime.Acknowledge(ctx,ackWriter,"worker-a","boot-2");err==nil{t.Fatal("stale prepared runtime acknowledged")}
 	absent(1)
 	absent(2)
 	reconcile(2,second)

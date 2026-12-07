@@ -81,5 +81,50 @@ func TestPostgresRuntimeACK(t *testing.T) {
   {ardb,"SELECT * FROM adtech_config.runtime_ack",nil},
  }{_,err:=p.db.ExecContext(ctx,p.q,p.args...);code(err,"42501")}
  _,err=admin.ExecContext(ctx,"DELETE FROM adtech_config.runtime_ack WHERE tenant_id=$1",target.Tenant);code(err,"23514");count(2)
- t.Log("PASS: exact immutable worker ACK, explicit link and confirmation, rollback, concurrent retry, historical restore, stale rejection and role boundaries")
+ // Observe real lock contention in both directions, not just goroutine
+ // overlap. All sessions use the restricted publisher/ACK writer roles.
+ const publishSQL="SELECT adtech_config.request_publication($1,$2,$3,$4)"
+ const ackSQL="SELECT adtech_config.record_runtime_ack($1,$2,$3,$4,$5,$6)"
+ race:=func(heldDB,waitDB *sql.DB,heldSQL,waitSQL string,heldArgs,waitArgs []any,commit bool,wantCode string){
+  t.Helper()
+  blocker,err:=heldDB.Conn(ctx);if err!=nil{t.Fatal(err)};defer blocker.Close()
+  contender,err:=waitDB.Conn(ctx);if err!=nil{t.Fatal(err)};defer contender.Close()
+  var blockerPID,contenderPID int
+  if err:=blocker.QueryRowContext(ctx,"SELECT pg_backend_pid()").Scan(&blockerPID);err!=nil{t.Fatal(err)}
+  if err:=contender.QueryRowContext(ctx,"SELECT pg_backend_pid()").Scan(&contenderPID);err!=nil{t.Fatal(err)}
+  if blockerPID==contenderPID{t.Fatal("expected independent sessions")}
+  tx,err:=blocker.BeginTx(ctx,&sql.TxOptions{Isolation:sql.LevelReadCommitted});if err!=nil{t.Fatal(err)};defer tx.Rollback()
+  if _,err:=tx.ExecContext(ctx,heldSQL,heldArgs...);err!=nil{t.Fatal(err)}
+  waitCtx,stop:=context.WithCancel(ctx);defer stop()
+  done:=make(chan error,1)
+  go func(){_,err:=contender.ExecContext(waitCtx,waitSQL,waitArgs...);done<-err}()
+  observed:=false
+  deadline:=time.Now().Add(5*time.Second)
+  for time.Now().Before(deadline){
+   select{case err:=<-done:t.Fatalf("contender completed before observed lock: %v",err);default:}
+   if err:=admin.QueryRowContext(ctx,"SELECT $1::integer = ANY(pg_blocking_pids($2::integer))",blockerPID,contenderPID).Scan(&observed);err!=nil{t.Fatal(err)}
+   if observed{break}
+   select{case <-ctx.Done():t.Fatal(ctx.Err());case <-time.After(20*time.Millisecond):}
+  }
+  if !observed{t.Fatal("no observed ACK/publication lock overlap")}
+  if commit{if err:=tx.Commit();err!=nil{t.Fatal(err)}}else if err:=tx.Rollback();err!=nil{t.Fatal(err)}
+  select{case err:=<-done:if wantCode!=""{code(err,wantCode)}else if err!=nil{t.Fatal(err)};case <-ctx.Done():t.Fatal(ctx.Err())}
+ }
+ pubArgs:=func(op string,g int64)[]any{return []any{target.Tenant,op,g,target.SnapshotVersion}}
+ ackArgs:=func(g int64,incarnation string)[]any{return []any{target.Tenant,g,target.SnapshotVersion,target.RuntimeVersion,target.WorkerID,incarnation}}
+ bindConfirm:=func(g int64){t.Helper();exec(cd,"SELECT adtech_config.bind_registered_projection($1,$2,$3,$4)",target.Tenant,g,target.SnapshotVersion,target.RuntimeVersion);exec(cd,"SELECT adtech_config.confirm_projection($1,$2,$3,$4,$5)",target.Tenant,g,target.SnapshotVersion,target.RuntimeVersion,len(s.Routes()))}
+ bindConfirm(2)
+ race(pd,awdb,publishSQL,ackSQL,pubArgs("rolled-back-publish",2),ackArgs(2,"after-rollback"),false,"")
+ count(3)
+ race(pd,awdb,publishSQL,ackSQL,pubArgs("publish-three",2),ackArgs(2,"stale-after-commit"),true,"40001")
+ count(3)
+ bindConfirm(3)
+ race(awdb,pd,ackSQL,publishSQL,ackArgs(3,"rolled-back-ack"),pubArgs("publish-four",3),false,"")
+ count(3)
+ bindConfirm(4)
+ race(awdb,pd,ackSQL,publishSQL,ackArgs(4,"committed-ack"),pubArgs("publish-five",4),true,"")
+ count(4)
+ got,found,err=fresh.Get(ctx,target.Tenant,4,target.WorkerID,"committed-ack")
+ if err!=nil||!found||got.Target.Generation!=4{t.Fatalf("committed historical ACK: %v %v",found,err)}
+ t.Log("PASS: exact immutable worker ACK, explicit link and confirmation, rollback, concurrent retry, historical restore, stale rejection, role boundaries and observed bidirectional publication contention")
 }
