@@ -14,16 +14,16 @@ BEGIN
      RAISE EXCEPTION 'fixture reserve failed';
    END IF;
  END LOOP;
-END $;
+END $$;
 RESET ROLE;
 SET ROLE adtech_budget_delivery;
-DO $
+DO $$
 DECLARE k text;
 BEGIN
  FOREACH k IN ARRAY ARRAY['valid','expired','released','other'] LOOP
    PERFORM adtech_budget.authorize_policy_delivery('evidence',k,'i');
  END LOOP;
-END $;
+END $$;
 RESET ROLE;
 SET ROLE adtech_budget_trader;
 SELECT adtech_budget.release('evidence','c','released','i');
