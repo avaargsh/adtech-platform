@@ -24,6 +24,7 @@ type Gateway struct {
  engine *demand.Engine
  slots chan struct{}
  budget *budgetConfig
+ durable *durableConfig
 }
 
 // New bounds concurrent admitted requests per gateway instance.
@@ -64,6 +65,16 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter,r *http.Request){
   var tooLarge *http.MaxBytesError
   if errors.As(err,&tooLarge){http.Error(w,"request too large",413);return}
   http.Error(w,"invalid auction request",400);return
+ }
+ if g.durable!=nil{
+  out,err:=g.durableAuction(r.Context(),req)
+  if err!=nil{
+   http.Error(w,"durable auction unavailable",503);return
+  }
+  if r.Context().Err()!=nil{http.Error(w,"request canceled or expired",408);return}
+  w.Header().Set("Content-Type","application/json")
+  _=json.NewEncoder(w).Encode(out)
+  return
  }
  res,err:=g.engine.Query(r.Context(),req)
  if err!=nil{
