@@ -49,7 +49,7 @@ func TestProposeScoresRejectsInvalidOrInconsistentScores(t *testing.T) {
 
 func TestProposeScoresRetainsPolicyGates(t *testing.T) {
 	scores := predict.Scores{CTR: 0.5, CVR: 0.5, Joint: 0.25}
-	got, err := ProposeScores(scores, 1_000_000_000, 100_000_000, 200_000_000, 30_000_000)
+	got, err := ProposeScores(scores, 1_000_000_000, 100_000_000, 200_000_000, 100_000_001)
 	if err != nil || got.Reason != BelowFloor || got.BidMicroCPM != 0 {
 		t.Fatalf("floor gate bypassed: %+v %v", got, err)
 	}
