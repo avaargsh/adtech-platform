@@ -75,12 +75,12 @@ GRANT EXECUTE ON FUNCTION adtech_config.bind_registered_projection(text,bigint,t
 -- is registered. No legacy hash-only target is synthesized into a manifest.
 CREATE FUNCTION adtech_config.read_registered_binding(p_tenant text,p_generation bigint)
  RETURNS TABLE(snapshot_version text,runtime_version text)
- LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog,pg_temp AS $
+ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog,pg_temp AS $$
  SELECT b.snapshot_version,b.runtime_version FROM adtech_config.projection_binding b
  JOIN adtech_config.runtime_manifest m ON m.tenant_id=b.tenant_id AND m.runtime_version=b.runtime_version
  AND m.snapshot_version=b.snapshot_version
  WHERE b.tenant_id=p_tenant AND b.generation=p_generation
-$;
+$$;
 ALTER FUNCTION adtech_config.read_registered_binding(text,bigint) OWNER TO adtech_config_owner;
 REVOKE ALL ON FUNCTION adtech_config.read_registered_binding(text,bigint) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION adtech_config.read_registered_binding(text,bigint) TO adtech_config_runtime_reader;
