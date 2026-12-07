@@ -113,3 +113,32 @@ func TestBenchmarkCLIRejectsInvalidSeedListsAndModeMixing(t *testing.T) {
 	}
 }
 
+
+func TestCalibratedArtifactCLI(t *testing.T) {
+	var out, diag bytes.Buffer
+	if run([]string{"-mode", "calibrated-artifact"}, &out, &diag) != 0 {
+		t.Fatal(diag.String())
+	}
+	raw := append([]byte(nil), out.Bytes()...)
+	a, err := predict.DecodeCalibratedArtifact(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "calibrated.json")
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	args := []string{"-mode", "calibrated-score", "-artifact", path, "-device", "mobile", "-placement", "feed", "-category", "grocery"}
+	if run(args, &out, &diag) != 0 {
+		t.Fatal(diag.String())
+	}
+	var got predict.CalibratedScores
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	want, err := a.Score(predict.Context{Device: "mobile", Placement: "feed", Category: "grocery"})
+	if err != nil || got != want || !got.Calibrated {
+		t.Fatalf("calibrated score mismatch: %+v %+v %v", got, want, err)
+	}
+}
