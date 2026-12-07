@@ -251,3 +251,49 @@ no billing and zero drift. The test intentionally invokes staged handlers
 in-process; it is not a real deployment or traffic cutover. Historical
 binding lookup and direct preparation remain trusted recovery primitives,
 not authorization to serve new auctions under a stale configuration.
+
+## Historical decision identity lookup (source schema 16 candidate)
+
+The dedicated `adtech_budget_decision_runtime_reader` NOLOGIN capability
+may execute exactly `read_decision_runtime(tenant,auction,impression,currency,floor)`.
+It returns only the immutable recorded runtime digest for a committed
+decision, including no-fill. No raw table read, winner details, decision
+write, budget mutation, grant, billing, or existing trader capability.
+Currency/floor conflict and unsupported legacy opaque configuration IDs
+are errors, not absence. The lookup observes a committed statement snapshot;
+absence is not a lock or permission to auction. Tenant identity and
+authorization remain trusted inputs; this is not tenant RLS.
+
+`decision.HistoricalReader.Lookup` validates normalized request and digest.
+`PrepareHistoricalDecisionRuntime` chains that restricted source lookup to
+the restricted control reader and named credential resolution, without a
+caller-supplied config version or desired-pointer fallback. It returns a
+prepared synthetic runtime only; no HTTP retry router, current-version
+selection, concurrent-first-decision coordination, source attestation, ACK,
+activation, serving or production migration is provided. Missing decision
+is distinct from lookup error or a present decision with missing registry
+content. The existing canonical decision and delivery authorities remain
+responsible for all financial effects.
+
+PG15/16 first compares all 12 source table fingerprints before/after the
+additive 0016 capability-only migration, audits legacy and V0.3 permissions
+and drift, then exercises real restricted source login: hidden uncommitted
+row, committed winner/no-fill, tenant-scoped keys, conflicts, legacy refusal,
+denied trading/financial calls, cancellation and closed connection. The
+dual-DB synthetic fixture repeats the historical replay with no supplied
+digest, using the distinct source reader and registry reader; admin SQL
+only asserts persisted state. Existing source-only, registered and
+confirmed-generation tests still run. No V0.2 preview schema change.
+
+## Combined historical decision recovery and current preparation evidence
+
+The independent source 0016 decision-reader and control 0006 preparation
+ACK candidates are additive. The combined PG15/16 gate first prepares and
+acknowledges generation 1 for one worker incarnation, invokes its synthetic
+handler in-process, advances to generation 2 with a distinct runtime and
+acknowledges that preparation, then recovers the original committed
+decision through fresh restricted source/control readers. The old
+authorization replays without another DSP call or financial mutation;
+the current ACK remains bound to generation 2. History cannot record
+a runtime preparation ACK. Neither ACK nor historical lookup grants
+serving authority, implements a production router, or authorizes traffic.
