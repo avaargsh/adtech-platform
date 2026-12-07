@@ -40,6 +40,7 @@ type EffectiveAuctionGate struct {
  timeout time.Duration
  read effectiveReceiptReader
  sourceFenced bool
+ lease *leaseAdmission
  active atomic.Pointer[StagedWorkerRuntime]
 }
 
@@ -74,6 +75,7 @@ func(g *EffectiveAuctionGate) Adopt(ctx context.Context,s *StagedWorkerRuntime)e
  if g==nil||s==nil||s.identity.tenant!=g.tenant||s.worker!=g.worker{return errors.New("staged runtime identity mismatch")}
  a,err:=g.receipt(ctx);if err!=nil{return err}
  if !g.matches(a,s){return errors.New("staged runtime not selected by effective receipt")}
+ if err:=g.requireLiveLease(ctx,s);err!=nil{return err}
  for{
   if err:=ctx.Err();err!=nil{return err}
   old:=g.active.Load()
@@ -91,6 +93,7 @@ func(g *EffectiveAuctionGate) ServeHTTP(w http.ResponseWriter,r *http.Request){
  if err!=nil{http.Error(w,"effective runtime unavailable",http.StatusServiceUnavailable);return}
  s:=g.active.Load()
  if !g.matches(a,s)||r.Context().Err()!=nil{http.Error(w,"effective worker unavailable",http.StatusServiceUnavailable);return}
+ if err:=g.requireLiveLease(r.Context(),s);err!=nil{http.Error(w,"worker lease unavailable",http.StatusServiceUnavailable);return}
  // Keep this exact handler reference for the admitted request. Never
  // consult the local pointer again or retry under a newer generation.
  s.handler.ServeHTTP(w,r)
