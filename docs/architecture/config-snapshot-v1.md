@@ -120,5 +120,39 @@ the verified complete configuration and current generation to this receipt
 before enabling runtime loading. The source trader remains a trusted
 capability, so this is not an independent enforcement barrier against a
 trader choosing a known installed version. Never interpret "installed" as
-"effective". The V0.2 Compose bootstrap remains schema 14; candidate CI
-applies 0015 only after all schema-14 gates. No production migration runner.
+"effective". The frozen V0.2 Compose bootstrap remains schema 14; the integrated V0.3
+candidate expects schema 15 on fresh volumes. Candidate CI proves the 14→15
+upgrade separately from Compose; no production migration runner.
+
+## Generation-bound verified projection evidence (not activation)
+
+Control migration 0003 records immutable evidence for exactly one desired
+generation, using the same tenant row lock as publication intent CAS. The Go
+recorder first uses the independent source verifier to read the committed
+manifest and exact policy set, then records the tenant/generation/snapshot
+digest, runtime target and verified count in the control DB. The snapshot
+digest is derived from the immutable referenced intent on readback. A
+different runtime target or count conflicts; repeated exact results converge
+only while the generation is current. A superseded generation rejects even
+an exact retry, including when the next intent references identical bytes.
+Previous evidence remains historical; a reader returns no current evidence
+until the new generation is independently verified. The reader resolves and
+restores the immutable partial snapshot in one repeatable-read transaction.
+
+The trusted recorder capability is separate from writer, reader and publisher.
+Direct SQL recorder calls can assert evidence without executing Go source
+verification. The control DB cannot independently prove source provenance,
+deployment database identity or full runtime digest. The two commits are not
+a distributed transaction: a crash after source verification can leave no
+control evidence, and privileged source drift after observation is not
+excluded. Retry exact inputs while the intent remains current; do not infer
+activation from a successful call or a readback, which can be superseded
+immediately. No active pointer, runtime acknowledgement, tenant authentication,
+trader enforcement, source schema change or billing behavior is added.
+
+The PostgreSQL 15/16 budget workflow provisions a separate logical control
+database after schema-15 source checks, with distinct actual restricted
+logins. The cross-database test exercises missing/wrong projection rejection,
+exact retry, target conflict, current-only readback, same-snapshot generation
+advance, observed stale-recorder row-lock overlap, permission denials and
+zero financial reconciliation drift.
