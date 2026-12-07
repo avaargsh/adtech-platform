@@ -235,37 +235,41 @@ head is held. The fixture asserts source confirmation through the trusted
 controller capability, so the existing source/handler gate is still
 required. This test adds no activation or source schema change.
 
-## Single-worker control activation selection (config 0007 candidate)
+## Effective runtime activation (config 0007 candidate)
 
-Activation is intentionally separate from preparation. The synthetic candidate
-selects exactly one acknowledged worker instance for one tenant/desired
-generation. It inserts immutable evidence referencing the exact ACK identity,
-which is already linked to a registered manifest and confirmation. The
-restricted activator cannot write ACKs, publish, read raw tables or load
-credentials. Exact same-current retries converge; a different prepared worker
-for the same generation conflicts. To replace the selected worker, publish a
-new generation (even when the snapshot and runtime digests are unchanged).
-This deliberate single-worker fail-closed contract is not a rolling deployment,
-HA election, health check or multi-worker serving roster.
+The effective head is distinct from desired publication and from handler
+serving state. An explicit trusted activation operation names the desired
+generation, exact snapshot and runtime hashes, expected previous effective
+generation, and a nonempty unique set of 1–32 worker incarnation IDs.
+The control transaction locks the same publication head as publication and
+ACK, requires the exact registered/confirmed binding and each named worker's
+immutable ACK, records the operation and worker evidence using foreign keys,
+and advances the separate effective head atomically. The same current
+operation and normalized worker set are idempotent; conflicting operations,
+CAS conflicts and stale-generation attempts fail closed. A new desired
+publication leaves the old effective head unchanged until a new activation.
+A rollback is a new increasing generation using the old immutable bytes,
+never a pointer rewind. A restricted runtime reader restores the exact
+effective manifest and projection in one read snapshot, not the current desired.
 
-The activation writer first reads the exact canonical ACK through the
-independent runtime reader, then commits the exact tuple under the same
-publication head lock. Missing, malformed, stale or conflicting evidence
-cannot produce a successful typed activation. Trusted direct SQL can still
-assert a selection for structurally correlated but noncanonical ACKs; the
-current Go activation reader restores both canonical documents and refuses
-such evidence. A rolled-back activation stays invisible to other connections.
-On a newer committed desired generation, current activation reads return
-absence until that generation is explicitly activated; there is no silent
-fallback. Historical immutable receipts remain in control storage.
+The activator role cannot directly mutate the receipt, worker evidence or
+head. The typed entry revalidates canonical bound content; direct trusted
+SQL can still assert operation authority and worker metadata. The list is
+an explicitly supplied required set, not independently discovered worker
+membership/quorum or identity authentication. ACK is not continuous health.
+The effective pointer does not grant permission to serve, fence in-flight
+requests, or modify a live handler. No CLI/Compose, source schema, or trading
+runtime changes. PG15/16 gate exercises partial ACK refusal, CAS and exact
+retry, transaction rollback, observed lock overlap, historical rollback via
+new generation, role isolation and zero financial drift.
 
-The PG15/16 integration stages real source projection confirmations and builds
-handlers without invoking them, tests absent ACKs, exact retry and conflicting
-workers, rollback and observed publisher/activation backend contention with
-both commit and rollback, same-digest supersession, readback via a fresh pool,
-permissions, noncanonical activation rejection, unavailable read and zero financial drift. The control migration does not change
-source schema 16 (the independent #104 upgrade) or V0.2. A current selection can become stale immediately
-after read or commit. Do not use it as a request-level gate: traffic admission,
-in-flight drain, source-side fencing and committed historical replay need an
-explicit protocol. No listener, traffic authorization, process authentication
-or live funds are introduced.
+### Additional activation acceptance
+
+The same effective digest does not waive the desired generation fence. A
+blocked attempt on the prior generation fails when a successor commits;
+the last effective evidence remains readable until new exact ACKs and CAS
+advance it. The PG15/16 gate also asserts that trusted direct SQL may create
+a structurally correlated noncanonical activation, but typed activation
+and canonical effective readback refuse it. A closed independent control
+reader returns failure, not absence, and cannot activate a target. No
+second 0007 migration is included. Source schema 16 remains independent.
