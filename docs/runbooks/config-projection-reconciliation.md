@@ -234,3 +234,221 @@ advances without any ACK row. A different tenant can publish while this
 head is held. The fixture asserts source confirmation through the trusted
 controller capability, so the existing source/handler gate is still
 required. This test adds no activation or source schema change.
+
+## Effective runtime activation (config 0007 candidate)
+
+The effective head is distinct from desired publication and from handler
+serving state. An explicit trusted activation operation names the desired
+generation, exact snapshot and runtime hashes, expected previous effective
+generation, and a nonempty unique set of 1–32 worker incarnation IDs.
+The control transaction locks the same publication head as publication and
+ACK, requires the exact registered/confirmed binding and each named worker's
+immutable ACK, records the operation and worker evidence using foreign keys,
+and advances the separate effective head atomically. The same current
+operation and normalized worker set are idempotent; conflicting operations,
+CAS conflicts and stale-generation attempts fail closed. A new desired
+publication leaves the old effective head unchanged until a new activation.
+A rollback is a new increasing generation using the old immutable bytes,
+never a pointer rewind. A restricted runtime reader restores the exact
+effective manifest and projection in one read snapshot, not the current desired.
+
+The activator role cannot directly mutate the receipt, worker evidence or
+head. The typed entry revalidates canonical bound content; direct trusted
+SQL can still assert operation authority and worker metadata. The list is
+an explicitly supplied required set, not independently discovered worker
+membership/quorum or identity authentication. ACK is not continuous health.
+The effective pointer does not grant permission to serve, fence in-flight
+requests, or modify a live handler. No CLI/Compose, source schema, or trading
+runtime changes. PG15/16 gate exercises partial ACK refusal, CAS and exact
+retry, transaction rollback, observed lock overlap, historical rollback via
+new generation, role isolation and zero financial drift.
+
+## Independent effective-head concurrency acceptance
+
+The config-only PG15/16 workflow applies 0007 after the existing ACK
+acceptance and provisions an actual restricted activator login. A pending
+activation holds the publication head; an independent publisher must wait
+on that exact backend (verified with pg_blocking_pids), while an unrelated
+tenant publishes. Before commit, the effective reader and receipt counts
+show only the prior committed state. Commit retains the new historical
+effective target after desired advances; rollback leaves neither receipt
+nor worker evidence and preserves the former effective head. Identical
+runtime digests across generations do not substitute for fresh ACKs.
+A second activation operation waits on the same head and loses the CAS;
+an exact current retry converges without adding evidence. Fresh reader
+connections recover the committed target. Fixture confirmations and ACKs
+are trusted claims, not source or worker health evidence; the separate
+source/handler acceptance remains mandatory. No serving permission is added.
+
+## Additional activation acceptance
+
+The same effective digest does not waive the desired generation fence. A
+blocked attempt on the prior generation fails when a successor commits;
+the last effective evidence remains readable until new exact ACKs and CAS
+advance it. The PG15/16 gate also asserts that trusted direct SQL may create
+a structurally correlated noncanonical activation, but typed activation
+and canonical effective readback refuse it. A closed independent control
+reader returns failure, not absence, and cannot activate a target. No
+second 0007 migration is included. Source schema 16 remains independent.
+
+## Activated historical replay integration
+
+The request-bound historical replay-only entry is exercised after two
+explicit effective generation transitions in a distinct synthetic tenant.
+Preparation and ACK do not activate the first runtime, and publication
+and preparation of the second retain the old effective runtime until the
+controller executes the exact activation CAS. The second prepared handler
+rejects the first decision's version; replay-only recovery uses the
+historical request and restricted readers, not the effective digest.
+The replay cannot consult DSPs, resolve a credential, or store a new
+decision; canonical reserve/authorize retains its original idempotent
+semantics. Independent readback keeps the second effective receipt, two
+activation receipts, two worker evidence rows and the current ACK;
+the original decision, grant, reservation, zero billing and zero drift
+are asserted. Synthetic handlers are invoked directly in the fixture,
+not selected by a serving router. This is not a traffic or liveness fence.
+
+## Effective auction admission (synthetic local gate)
+
+`BuildAndStageWorkerRuntime` builds the exact confirmed handler and records
+its ACK before returning an opaque worker/generation token. No handler is
+exposed by the token. `EffectiveAuctionGate.Adopt` observes the independent
+canonical effective receipt and installs only the selected worker's exact
+generation/snapshot/runtime. Local atomic CAS never rewinds a generation.
+A new desired publication alone does not disturb the previous effective
+handler. Every POST auction obtains a bounded fresh control read and pins
+the matching immutable local handler once. If the read fails or the new
+effective generation has not been adopted, return 503; never fall back to
+cached stale authority. An admitted in-flight request continues on its
+captured handler, including after a subsequent activation.
+
+Only the private synthetic auction path is covered. Admission linearizes at
+the effective read snapshot; this is not an atomic cross-DB write fence,
+worker authentication/heartbeat/lease, globally serialized first decision,
+production-ready latency, or a network deployment. A separate historical
+request-bound replay handler (without a demand engine or decision writer)
+recovers committed decisions without choosing the latest runtime; this gate
+does not automatically route historical attempts. Original idempotent
+reservation/authorization and finance constraints remain authoritative.
+Impression/billing routes are not exposed. Real traffic, CLI and source schema
+are unchanged by this local gate.
+
+The unit gate pins an in-flight handler over a same-digest generation change;
+the disposable PG15/16 gate checks an actual selected/ACKed staged worker,
+old-effective/new-desired separation, stale/adoption gaps and closed authority
+pool refusal, three exact decision versions/grants, explicit historical replay
+without another DSP call, 303 synthetic reserved nano, no billing and zero drift.
+
+## Effective history-first synthetic router
+
+NewEffectivePolicyAuctionRouter binds the trusted tenant of one
+EffectiveAuctionGate to the existing request-bound historical router.
+History is checked first on every admitted exact key; a committed
+historical hit never checks current activation or consults a DSP.
+Only clean absence reaches the local gate, which independently requires
+the selected effective generation and worker. Lookup, restoration,
+identity conflict, or unavailable authority fail closed, never falling
+through to an alternative first selector. History and effective read
+pools may be independently unavailable.
+The combined PG15/16 test exercises the same tenant under distinct
+generations: unactivated refusal, selected/adopted g1, desired-only g2
+while g1 remains effective, activation gap that rejects unseen requests
+but permits exact historical replay, g2 adoption, and three unique
+synthetic decisions/grants. A closed historical reader refuses new
+requests even with a healthy gate; a separate closed gate reader refuses
+new requests without breaking independent historical reads. The final
+effective receipt and ACK remain g2; activation and worker receipt counts
+stay two; 303 synthetic nano reserved, zero consumption, no journal
+or reconciliation drift. The original gate integration (including counted first selection) and
+standalone history-first tests are retained.
+This is an in-process opt-in composition, not a live listener, source-side
+generation fence, global first-decision serialization, worker lease,
+authenticated identity or liveness. No production latency or traffic claim.
+
+## Converged source-local auction admission (V0.3 candidate)
+
+Exactly one schema-17 migration, `0017_source_auction_admission.sql`, is
+selected. The alternative #116 head/decision fence and #117 cooperating
+router-only claim migrations are not additional schema changes. This
+candidate retains #118's append-only epoch and claim, adds #116's typed
+control-to-source projector and restricted canonical trading capability,
+and preserves #117's one-shot cross-instance semantics in the same claim.
+The #119 composed gate is retained and uses the same restricted role;
+#117's later schema18 split is an alternative, not an additive migration.
+
+`ProjectEffectiveSourceEpoch` reads the exact independently committed
+effective receipt (not desired), restores the canonical snapshot and
+runtime, and supplies operation ID, generation, selected workers and exact
+bytes to the independent source authority. Source compares the projection
+bytes, installed-policy verification, immutable receipt identity and
+expected prior source generation; exact current retries converge. Control
+and source may temporarily disagree: there is no distributed transaction.
+
+The new fenced runtime builder binds tenant, runtime digest, generation
+and worker to the selected ACK token. It requires a distinct restricted
+trader pool before ACK and has no signer or billing listener.
+`NewSourceFencedEffectiveAuctionGate` accepts only fenced tokens; its history-first
+router uses request-bound canonical reserve/replay, then a fresh effective
+read on clean absence. Historical success does not require current
+activation; it never queries demand. Legacy and mixed-role pools cannot
+prepare fenced runtime or fenced historical replay.
+
+For each projected tenant, epoch CAS, first claim, claimed decision commit
+and the legacy decision write share one short transaction-scoped tenant
+lock. READ COMMITTED is mandatory; old snapshots must not bypass a newer
+epoch. A first claim is keyed by tenant/auction/impression, binds normalized
+request and generation/worker, and retains only a SHA-256 digest of a
+private random token. Audit evidence is readable without exposing the
+bearer token. Only the committed newly inserted claim permits one demand
+fan-out. No DB transaction spans the DSP call. Commit revalidates source
+epoch, worker, request and token in a new transaction and requires an
+installed proposal route (or no-fill). The legacy first-decision interface
+rejects projected-tenant writes; the isolated fenced trader has only
+canonical read, claim, claimed record and canonical reserve grants.
+Legacy arbitrary reservation capabilities remain for older paths; do not
+route new traffic through those roles. Worker IDs and tenant are trusted
+deployment inputs, not caller authentication.
+
+A lost/abandoned claim is durable and denies further demand indefinitely
+until explicit recovery is designed. A racing loser may receive 503 until
+the original decision is committed; a later history-first retry can resume
+exact canonical completion. No automatic reclaim or timeout token reuse.
+Previously committed exact decisions can complete after cutoff; the source
+epoch is not a fence on already committed financial transitions. Per-tenant
+transaction serialization and additional DB round trips need real benchmark
+evidence. No live listener, traffic, production spend or V0.2 changes.
+
+PG15/16 gates: fingerprint all 12 existing tables over quiescent schema
+16->17, empty new tables and exact new/legacy ACL contracts; two independent
+source sessions competing claim, audit digest not usable as bearer,
+invalid route refusal, actual `pg_blocking_pids` overlap for cutover
+commit and rollback, stale in-flight mock demand, same-digest epochs,
+six claims/five decisions/two grants and 202 reserved nano; retain #119's
+single-worker projection-gap/history outage test (three grants, 303 nano);
+separate
+control/source two-worker HTTP-router gate with two epochs, two claims,
+two decisions, two actual mock DSP calls, two grants, 202 reserved nano,
+no billing/journal or reconciliation drift. These are test assertions,
+not executed results unless exact-head CI confirms them.
+
+### Claimed trader privilege-drift gate
+
+The claimed runtime and fenced historical builder check the actual source
+schema privileges before constructing a stage or replay handler. Membership
+alone is insufficient: the login must have only the fenced trader membership,
+safe role attributes, schema USAGE without CREATE, the four exact source
+function EXECUTE grants, and no direct relation/sequence/column privileges.
+A separate disposable login in PG15/16 tests direct legacy reserve-function
+grants, raw admission-column SELECT, unrelated delivery membership, and
+administrator/projector logins. Each unsafe preparation must return no stage
+and leave no preparation ACK. Historical replay under extra privileges fails
+closed without another DSP call; removing the injected grant restores exact
+canonical history with no new financial effects. The service groups and
+active Worker pools are not changed by this test.
+
+This is an observational capability check at preparation/replay, not a
+continuous revocation or worker authentication mechanism. Actual PostgreSQL
+ACLs and the existing source claim/epoch/decision functions enforce the
+source transaction boundary. Provision pool credentials independently; do
+not allow untrusted session role changes or arbitrary SQL. No schema change,
+new role in production bootstrap, real traffic or live funds is introduced.

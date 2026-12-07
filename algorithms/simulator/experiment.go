@@ -120,22 +120,12 @@ func RunContextExperiment(cfg Config, holdoutSeed uint64) (ContextExperiment, er
 	}, nil
 }
 
-func fitAndScore(train, holdout []DatasetRow, target func(DatasetRow) *bool) (TargetEvaluation, error) {
+func fitTarget(train []DatasetRow, target func(DatasetRow) *bool) (TargetEvaluation, error) {
 	r := TargetEvaluation{Groups: make([]GroupEvaluation, 0, len(placements)*len(devices))}
 	for _, p := range placements {
 		for _, d := range devices {
 			r.Groups = append(r.Groups, GroupEvaluation{Context: ObservableContext{Placement: p, Device: d}})
 		}
-	}
-	group := func(row DatasetRow) (int, error) {
-		if row.Context == nil {
-			return -1, fmt.Errorf("missing observable context")
-		}
-		i := row.Context.group()
-		if i < 0 {
-			return -1, fmt.Errorf("unknown observable context")
-		}
-		return i, nil
 	}
 	for _, row := range train {
 		if row.Split != "train" {
@@ -145,7 +135,7 @@ func fitAndScore(train, holdout []DatasetRow, target func(DatasetRow) *bool) (Ta
 		if y == nil {
 			continue
 		}
-		i, err := group(row)
+		i, err := observedGroup(row)
 		if err != nil {
 			return TargetEvaluation{}, err
 		}
@@ -156,12 +146,38 @@ func fitAndScore(train, holdout []DatasetRow, target func(DatasetRow) *bool) (Ta
 	for i := range r.Groups {
 		r.Groups[i].Probability = r.Groups[i].Train.probability()
 	}
+	if r.Train.Positive == 0 || r.Train.Positive == r.Train.Observed {
+		return TargetEvaluation{}, fmt.Errorf("both observed label classes required in train")
+	}
+	for _, g := range r.Groups {
+		if g.Train.Observed < minGroupObservations {
+			return TargetEvaluation{}, fmt.Errorf("insufficient training observations for %s/%s (%d, minimum=%d)", g.Context.Placement, g.Context.Device, g.Train.Observed, minGroupObservations)
+		}
+	}
+	return r, nil
+}
+
+func observedGroup(row DatasetRow) (int, error) {
+	if row.Context == nil {
+		return -1, fmt.Errorf("missing observable context")
+	}
+	i := row.Context.group()
+	if i < 0 {
+		return -1, fmt.Errorf("unknown observable context")
+	}
+	return i, nil
+}
+func fitAndScore(train, holdout []DatasetRow, target func(DatasetRow) *bool) (TargetEvaluation, error) {
+	r, err := fitTarget(train, target)
+	if err != nil {
+		return TargetEvaluation{}, err
+	}
 	for _, row := range holdout {
 		y := target(row)
 		if y == nil {
 			continue
 		}
-		i, err := group(row)
+		i, err := observedGroup(row)
 		if err != nil {
 			return TargetEvaluation{}, err
 		}
@@ -170,13 +186,11 @@ func fitAndScore(train, holdout []DatasetRow, target func(DatasetRow) *bool) (Ta
 		r.Constant.add(r.ConstantProbability, *y)
 		r.Context.add(r.Groups[i].Probability, *y)
 	}
-	for _, c := range []LabelCounts{r.Train, r.Holdout} {
-		if c.Positive == 0 || c.Positive == c.Observed {
-			return TargetEvaluation{}, fmt.Errorf("both observed label classes required in train and holdout")
-		}
+	if r.Holdout.Positive == 0 || r.Holdout.Positive == r.Holdout.Observed {
+		return TargetEvaluation{}, fmt.Errorf("both observed label classes required in holdout")
 	}
 	for _, g := range r.Groups {
-		if g.Train.Observed < minGroupObservations || g.Holdout.Observed < minGroupObservations {
+		if g.Holdout.Observed < minGroupObservations {
 			return TargetEvaluation{}, fmt.Errorf("insufficient observations for %s/%s (train=%d holdout=%d, minimum=%d)", g.Context.Placement, g.Context.Device, g.Train.Observed, g.Holdout.Observed, minGroupObservations)
 		}
 	}

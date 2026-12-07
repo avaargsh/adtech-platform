@@ -66,13 +66,21 @@ func PolicyTrading(ctx context.Context,c PolicyConfig,trader,delivery,billing *s
  d,err:=decision.New(trader);if err!=nil{return nil,err}
  s,err:=reservation.New(trader);if err!=nil{return nil,err}
  a,err:=policyservice.NewDelivery(delivery);if err!=nil{return nil,err}
- b,err:=policyservice.NewBilling(billing);if err!=nil{return nil,err}
  g,err:=gateway.NewPolicyDelivery(engine,c.Admission,s,d,a,map[string]gateway.Route{"mock":{TenantID:c.Tenant,CampaignID:c.Campaign,ContractVersion:c.Contract,Currency:c.Currency}},c.Tenant,c.Version,c.DBTimeout);if err!=nil{return nil,err}
- h,err:=impression.New(b,map[string]impression.Credential{c.KeyID:{TenantID:c.Tenant,CreativeID:c.Creative,Secret:c.Secret}},c.Admission,c.DBTimeout);if err!=nil{return nil,err}
+ h,err:=policyBilling(c,billing);if err!=nil{return nil,err}
+ return policyHTTP(g,h,trader,delivery,billing),nil
+}
+
+func policyBilling(c PolicyConfig,billing *sql.DB)(http.Handler,error){
+ b,err:=policyservice.NewBilling(billing);if err!=nil{return nil,err}
+ return impression.New(b,map[string]impression.Credential{c.KeyID:{TenantID:c.Tenant,CreativeID:c.Creative,Secret:c.Secret}},c.Admission,c.DBTimeout)
+}
+
+func policyHTTP(auction,billingHandler http.Handler,trader,delivery,billing *sql.DB)http.Handler{
  metrics:=observe.New(observe.Pools{Trader:trader,Delivery:delivery,Billing:billing})
- business:=metrics.Wrap(policyMux(g,h))
+ business:=metrics.Wrap(policyMux(auction,billingHandler))
  return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
   if r.URL.Path=="/metrics"{metrics.ServeHTTP(w,r);return}
   business.ServeHTTP(w,r)
- }),nil
+ })
 }

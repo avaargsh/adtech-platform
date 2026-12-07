@@ -1,4 +1,10 @@
-# Budgeted gateway candidate
+# Budgeted gateway (historical intermediate design)
+
+This is the pre-durable-reservation design record. It remains useful for
+understanding the budget-only test seam, but is not the product entry point.
+Use the policy runtime and PostgreSQL authority described in the
+[current README](../../README.md); do not treat this intermediate constructor
+as a delivery or billing authorization API.
 
 The opt-in gateway.NewBudgeted constructor connects clearing to reservation.Store. The existing demo constructor remains unbudgeted and returns CANDIDATE only.
 

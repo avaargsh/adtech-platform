@@ -1,4 +1,8 @@
-# Auction foundation (M0/M1)
+# Auction foundation (M0/M1 historical design record)
+
+This document describes the initial clearing-only milestone, not the current
+project capabilities or release status. See the [current README](../../README.md)
+for the deployed reference and acceptance boundaries.
 
 The current package clears normalized bids for a single impression and one configured currency. `Price` is integer micro-currency CPM, not a monetary ledger amount. Currency syntax is checked; ISO currency allowlisting and decimal conversion belong to a later ingress adapter.
 
@@ -14,4 +18,6 @@ Go 1.23.2: test-first build failed because the implementation did not exist; aft
 2. Add bounded HTTP fan-out with deadline, cancellation, response size limits, and simulated DSPs.
 3. Add PostgreSQL-backed reservations and billable-event idempotency before any charging.
 
-No HTTP endpoint, real DSP, financial authority, deployment or load benchmark exists yet.
+At that initial milestone no HTTP endpoint, real DSP, financial authority,
+deployment or load benchmark existed. This statement is historical; see the
+current README for later synthetic integrations.

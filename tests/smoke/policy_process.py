@@ -52,7 +52,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="policy-process-") as directory:
         try:
             dsp, endpoint = start(directory, "mock-dsp", "-price", "0.000101")
-            proc, base = start(directory, "policy", "-dsp", endpoint + "/bid", "-timeout", "1s")
+            proc, base = start(directory, "legacy-policy", "-dsp", endpoint + "/bid", "-timeout", "1s")
             raw = b'{"auction_id":"a","impression_id":"i","currency":"USD","floor":0}'
             status, data = post(base, "/v1/auction", raw)
             result = json.loads(data)
@@ -62,7 +62,7 @@ def main():
             # Actual process restart and DSP outage: persisted decision is authority.
             stop(proc)
             stop(dsp)
-            proc, base = start(directory, "policy", "-dsp", endpoint + "/bid", "-timeout", "1s")
+            proc, base = start(directory, "legacy-policy", "-dsp", endpoint + "/bid", "-timeout", "1s")
             status, data = post(base, "/v1/auction", raw)
             assert status == 200 and json.loads(data)["authorization_id"] == grant
             occurred = sql(f"SELECT to_char(issued_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US') FROM adtech_budget.delivery_authorization WHERE tenant_id='{tenant}'")
@@ -82,7 +82,7 @@ def main():
                 assert sql(f"SELECT count(*) FROM adtech_budget.{table} WHERE tenant_id='{tenant}'") == "1"
             assert sql(f"SELECT count(*) FROM adtech_budget.reconciliation_violations") == "0"
             stop(proc)
-            invalid = subprocess.run([BINARY,"-mode","policy","-listen","0.0.0.0:0"],
+            invalid = subprocess.run([BINARY,"-mode","legacy-policy","-listen","0.0.0.0:0"],
                                      capture_output=True,timeout=5)
             assert invalid.returncode != 0 and b"loopback" in invalid.stderr
             print("PASS: separate processes, restart with DSP offline, signed evidence, exact billing replay and reconciliation")
