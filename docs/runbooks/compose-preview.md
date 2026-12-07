@@ -17,7 +17,7 @@ The bootstrap applies the exact 0001–0012 migration sequence on a **new** Post
 For the complete automated acceptance, use a new disposable project with no existing volume:
 
 ```sh
-COMPOSE_PROJECT_NAME=adtech-preview-test bash tests/smoke/compose_preview.sh
+COMPOSE_PROJECT_NAME=adtech-preview-test-$(date +%s) bash tests/smoke/compose_preview.sh
 ```
 
 **Warning:** the acceptance script removes that project's containers and volumes on exit. Do not run against a project containing valuable data. It tests container restart, signed billing and exact replay, periodic reclamation of both expired reservation classes, and database restart durability.
