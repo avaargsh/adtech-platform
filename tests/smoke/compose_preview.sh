@@ -52,7 +52,7 @@ client prometheus
 # DB volume restart must retain the committed ledger, not reinitialize.
 docker compose restart db
 for _ in $(seq 1 30); do
-  if [[ "$(sql "SELECT ready AND schema_version=16 FROM public.preview_bootstrap" 2>/dev/null || true)" == t ]]; then break; fi
+  if [[ "$(sql "SELECT ready AND schema_version=17 FROM public.preview_bootstrap" 2>/dev/null || true)" == t ]]; then break; fi
   sleep 1
 done
 [[ "$(sql "SELECT reserved_nano||':'||consumed_nano FROM adtech_budget.account WHERE tenant_id='preview'")" == 0:101 ]]

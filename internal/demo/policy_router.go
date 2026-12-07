@@ -19,6 +19,9 @@ import (
 // is established here. Multiple router instances may race on first absence;
 // the existing committed decision authority remains canonical.
 func NewSyntheticPolicyAuctionRouter(limit int,tenant string,history *decision.HistoricalReader,registry *configsnapshot.RuntimeRegistryReader,trader,delivery *sql.DB,first gateway.FirstAuctionSelector)(http.Handler,error){
+	return newSyntheticPolicyAuctionRouter(limit,tenant,history,registry,trader,delivery,first,false)
+}
+func newSyntheticPolicyAuctionRouter(limit int,tenant string,history *decision.HistoricalReader,registry *configsnapshot.RuntimeRegistryReader,trader,delivery *sql.DB,first gateway.FirstAuctionSelector,fenced bool)(http.Handler,error){
 	if len(tenant)<1||len(tenant)>128||history==nil||registry==nil||trader==nil||delivery==nil||trader==delivery{
 		return nil,errors.New("invalid synthetic router authority")
 	}
@@ -28,6 +31,7 @@ func NewSyntheticPolicyAuctionRouter(limit int,tenant string,history *decision.H
 		}
 	}
 	return gateway.NewHistoricalFirst(limit,func(ctx context.Context,req demand.Request)(http.Handler,bool,error){
+		if fenced{return PrepareFencedHistoricalReplayHandler(ctx,decision.HistoricalRequest{TenantID:tenant,AuctionID:req.AuctionID,ImpressionID:req.ImpressionID,Auction:req.Auction},history,registry,trader,delivery)}
 		return PrepareHistoricalReplayHandler(ctx,decision.HistoricalRequest{TenantID:tenant,AuctionID:req.AuctionID,ImpressionID:req.ImpressionID,Auction:req.Auction},history,registry,trader,delivery)
 	},first)
 }
@@ -49,4 +53,17 @@ func NewEffectivePolicyAuctionRouter(limit int,history *decision.HistoricalReade
 		if err:=ctx.Err();err!=nil{return nil,err}
 		return gate,nil
 	})
+}
+
+// NewFencedEffectivePolicyAuctionRouter uses the existing strict history-first
+// dispatch, but only accepts a gate that requires source-fenced worker tokens.
+// Historical replay uses the canonical reservation seam and no decision writes.
+func NewFencedEffectivePolicyAuctionRouter(limit int,history *decision.HistoricalReader,registry *configsnapshot.RuntimeRegistryReader,trader,delivery *sql.DB,gate *EffectiveAuctionGate)(http.Handler,error){
+	if gate==nil||gate.read==nil||!gate.requireFenced||gate.tenant==""||gate.worker==""||gate.timeout<=0{
+		return nil,errors.New("source-fenced effective gate required")
+	}
+	return newSyntheticPolicyAuctionRouter(limit,gate.tenant,history,registry,trader,delivery,func(ctx context.Context,_ demand.Request)(http.Handler,error){
+		if err:=ctx.Err();err!=nil{return nil,err}
+		return gate,nil
+	},true)
 }

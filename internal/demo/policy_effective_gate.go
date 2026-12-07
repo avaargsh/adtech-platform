@@ -18,6 +18,7 @@ type StagedWorkerRuntime struct {
  identity preparedConfirmation
  worker string
  handler http.Handler
+ sourceFenced bool
 }
 
 func(p *PreparedPolicyRuntime) BuildAndStageWorkerRuntime(ctx context.Context,worker string,acker *configsnapshot.RuntimePreparationAcker,trader,delivery,billing *sql.DB)(*StagedWorkerRuntime,error){
@@ -39,6 +40,7 @@ type EffectiveAuctionGate struct {
  timeout time.Duration
  read effectiveReceiptReader
  active atomic.Pointer[StagedWorkerRuntime]
+ requireFenced bool
 }
 
 func NewEffectiveAuctionGate(tenant,worker string,registry *configsnapshot.RuntimeRegistryReader,timeout time.Duration)(*EffectiveAuctionGate,error){
@@ -47,6 +49,15 @@ func NewEffectiveAuctionGate(tenant,worker string,registry *configsnapshot.Runti
   a,_,_,found,err:=registry.EffectiveRuntime(ctx,tenant)
   return a,found,err
  }},nil
+}
+
+// NewFencedEffectiveAuctionGate refuses legacy worker tokens. The selected
+// handler must use the source admission and canonical reservation functions.
+func NewFencedEffectiveAuctionGate(tenant,worker string,registry *configsnapshot.RuntimeRegistryReader,timeout time.Duration)(*EffectiveAuctionGate,error){
+ g,err:=NewEffectiveAuctionGate(tenant,worker,registry,timeout)
+ if err!=nil{return nil,err}
+ g.requireFenced=true
+ return g,nil
 }
 
 func(g *EffectiveAuctionGate) receipt(ctx context.Context)(configsnapshot.RuntimeActivation,error){
@@ -59,7 +70,7 @@ func(g *EffectiveAuctionGate) receipt(ctx context.Context)(configsnapshot.Runtim
  return a,nil
 }
 func(g *EffectiveAuctionGate) matches(a configsnapshot.RuntimeActivation,s *StagedWorkerRuntime)bool{
- if s==nil||s.handler==nil||s.identity.tenant!=g.tenant||s.worker!=g.worker||
+ if s==nil||s.handler==nil||(g.requireFenced&&!s.sourceFenced)||s.identity.tenant!=g.tenant||s.worker!=g.worker||
   s.identity.generation!=a.Generation||s.identity.snapshotVersion!=a.SnapshotVersion||s.identity.runtimeVersion!=a.RuntimeVersion{return false}
  for _,worker:=range a.WorkerIDs{if worker==g.worker{return true}}
  return false
