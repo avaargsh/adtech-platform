@@ -336,6 +336,20 @@ func testPostgresRegisteredPolicyRuntime(t *testing.T, decisionLookup, ackMode, 
 			if h,found,err:=PrepareHistoricalReplayHandler(ctx,bad,history,fresh,trader,delivery);err==nil||found||h!=nil{t.Fatal("mismatched request prepared")}
 			bad=request;bad.TenantID=tenant+"-other"
 			if h,found,err:=PrepareHistoricalReplayHandler(ctx,bad,history,fresh,trader,delivery);err==nil||found||h!=nil{t.Fatal("missing registry record became absence")}
+			// Independent authority outages must remain errors, not absence
+			// or a reason to fall back to a full auction handler.
+			if unavailable,found,err:=PrepareHistoricalReplayHandler(ctx,request,history,rr,trader,delivery);unavailable!=nil||found||err==nil{t.Fatal("closed registry prepared replay")}
+			closedTrader:=open("ADTECH_POLICY_GATEWAY_TRADER_DSN")
+			if err:=closedTrader.Close();err!=nil{t.Fatal(err)}
+			if unavailable,found,err:=PrepareHistoricalReplayHandler(ctx,request,history,fresh,closedTrader,delivery);unavailable!=nil||found||err==nil{t.Fatal("closed trader prepared replay")}
+			closedDelivery:=open("ADTECH_POLICY_DELIVERY_DSN")
+			if err:=closedDelivery.Close();err!=nil{t.Fatal(err)}
+			if unavailable,found,err:=PrepareHistoricalReplayHandler(ctx,request,history,fresh,trader,closedDelivery);unavailable!=nil||found||err==nil{t.Fatal("closed delivery authority prepared replay")}
+			cancelled,stop:=context.WithCancel(ctx);stop()
+			if unavailable,found,err:=PrepareHistoricalReplayHandler(cancelled,request,history,fresh,trader,delivery);unavailable!=nil||found||err!=context.Canceled{t.Fatal("cancelled replay prepared")}
+			if calls.Load()!=1||resolutions!=3{t.Fatal("failed replay preparation reached demand or credentials")}
+			checkEffective(fresh,2,secondVersion)
+			checkACK(fresh,2,secondVersion)
 			historicalHandler=h
 		}
 		if err:=sourceReaderDB.Close();err!=nil{t.Fatal(err)}
