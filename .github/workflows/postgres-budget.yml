@@ -189,3 +189,26 @@ jobs:
           go test -count=1 -v ./internal/gateway -run '^TestPostgresDurableGateway$'
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.auction_decision WHERE tenant_id='durable-gateway'" | grep -x 1
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
+      - name: Verify immutable delivery authorization and expiry
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f migrations/0007_delivery_authorization.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/postgres/delivery_authorization.sql
+      - name: Concurrent authorization calls preserve one grant
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          psql -X -v ON_ERROR_STOP=1 -c "INSERT INTO adtech_budget.account(tenant_id,campaign_id,currency,limit_nano) VALUES ('delivery-race','c','USD',1000)"
+          psql -X -v ON_ERROR_STOP=1 -c "SET ROLE adtech_budget_trader; SELECT adtech_budget.record_auction_decision('delivery-race','a','i','USD',1,'cfg1','dsp','bid','c','v1',100); SELECT adtech_budget.reserve_candidate('delivery-race','c','a','i','USD',100,'v1','dsp','bid')"
+          for attempt in a b; do
+            psql -X -At -v ON_ERROR_STOP=1 -c "SET ROLE adtech_budget_trader; SELECT authorization_id,expires_at FROM adtech_budget.issue_delivery_authorization('delivery-race','a','i','cfg1',60)" > "$tmp/$attempt" &
+            if [ "$attempt" = a ]; then a=$!; else b=$!; fi
+          done
+          wait "$a"
+          wait "$b"
+          diff -u "$tmp/a" "$tmp/b"
+          grep -E '^[0-9a-f-]{36}\|' "$tmp/a"
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.delivery_authorization WHERE tenant_id='delivery-race'" | grep -x 1
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT reserved_nano FROM adtech_budget.account WHERE tenant_id='delivery-race'" | grep -x 100
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
