@@ -60,3 +60,18 @@ func TestRuntimeManifestRejectsUnsupportedInput(t *testing.T){
  var installer PolicyInstaller
  if _,err:=installer.InstallVerified(context.Background(),&RuntimeManifest{},s);err==nil{t.Fatal("unverified manifest accepted")}
 }
+
+func TestRuntimeManifestProducerKeyContract(t *testing.T){
+ s,d:=runtimeFixture(t)
+ for _,key:=range []string{"producer.v1","producer:v1","bad key","é",strings.Repeat("a",65),""}{
+  x:=d;x.KeyID=key
+  if _,err:=CompileRuntime(s,x);err==nil{t.Fatal("unloadable producer key accepted")}
+ }
+ for _,key:=range []string{"producer-1_A",strings.Repeat("a",64)}{
+  x:=d;x.KeyID=key
+  m,err:=CompileRuntime(s,x);if err!=nil{t.Fatal(err)}
+  got,err:=m.Draft(s,s.TenantID(),m.Version())
+  if err!=nil||got!=x{t.Fatalf("draft restoration mismatch: %v",err)}
+  if _,err:=m.Draft(s,s.TenantID(),"runtime-"+contentVersion([]byte("wrong")));err==nil{t.Fatal("wrong expected runtime identity accepted")}
+ }
+}
