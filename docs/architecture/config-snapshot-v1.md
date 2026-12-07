@@ -284,3 +284,36 @@ dual-DB synthetic fixture repeats the historical replay with no supplied
 digest, using the distinct source reader and registry reader; admin SQL
 only asserts persisted state. Existing source-only, registered and
 confirmed-generation tests still run. No V0.2 preview schema change.
+
+## Request-bound historical replay-only entry (combined candidate)
+
+`PrepareHistoricalReplayHandler` uses the committed decision's normalized
+request identity to read its immutable runtime digest and restore the
+canonical manifest/projection. It derives the route and bounds from those
+artifacts. Unlike full historical runtime preparation, it does not resolve
+impression credentials, instantiate a DSP client, accept a billing pool,
+or expose impression/metrics/health endpoints. It returns an auction-only
+handler for that exact tenant, auction/impression IDs, currency, floor
+and recorded runtime version. No caller-selected version or active fallback.
+
+The replay gateway holds a decision-read interface, not a decision writer
+or demand engine. It rejects mismatching normalized bodies before any
+decision/budget call. It re-reads the committed canonical decision with
+the exact version before reserving/authorizing; an absent or failed read
+returns unavailable, never re-auctions. No-fill remains no-fill; an
+unfinished canonical decision may resume its existing idempotent reserve
+and authorize transition. This is not a financially read-only endpoint:
+the existing trader and delivery roles retain those authorities. Terminal
+reservations cannot expose a grant. The existing first-auction and full
+trusted synthetic runtime paths remain unchanged.
+
+The dedicated PG15/16 acceptance gate extends the persisted historical
+fixture: a newer configuration conflicts, a fresh historical reader
+constructs the request-bound handler, changed IDs/currency/floor and
+impression route fail, same grant is recovered with one DSP call, one
+decision/reservation/grant and no billing. Unit cases exercise a reader-only
+stub, absence/error/no-fill, terminal/unknown, bad route and grant.
+No full dispatcher, live serving, global request admission/cache, tenant
+authentication, ACK/activation, source identity attestation, real
+credentials, or V0.2 changes. Existing control 0006 ACK and source 0016
+history lookup remain distinct migrations.
