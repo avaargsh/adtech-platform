@@ -1,6 +1,7 @@
 package predict
 
 import (
+	"math"
 	"reflect"
 	"testing"
 
@@ -51,3 +52,27 @@ func TestBenchmarkRejectsInvalidSeeds(t *testing.T) {
 		}
 	}
 }
+
+func TestAggregateHoldoutMetricsUsesPopulationDeviation(t *testing.T) {
+	holds := []HoldoutReport{
+		{CTR: CalibrationTask{Raw: Metrics{AUC: .5, LogLoss: .9, Brier: .3, Calibration: Calibration{ECE: .09}}, Calibrated: Metrics{AUC: .5, LogLoss: .8, Brier: .25, Calibration: Calibration{ECE: .08}}}},
+		{CTR: CalibrationTask{Raw: Metrics{AUC: .7, LogLoss: .7, Brier: .2, Calibration: Calibration{ECE: .06}}, Calibrated: Metrics{AUC: .7, LogLoss: .7, Brier: .20, Calibration: Calibration{ECE: .06}}}},
+		{CTR: CalibrationTask{Raw: Metrics{AUC: .9, LogLoss: .5, Brier: .1, Calibration: Calibration{ECE: .03}}, Calibrated: Metrics{AUC: .9, LogLoss: .6, Brier: .15, Calibration: Calibration{ECE: .04}}}},
+	}
+	got := aggregateHoldouts(holds)
+	if got.HoldoutCount != 3 {
+		t.Fatalf("holdout count = %d", got.HoldoutCount)
+	}
+	check := func(name string, m MetricAggregate, mean, sd, min, max float64) {
+		t.Helper()
+		if math.Abs(m.Mean-mean)>1e-12 || math.Abs(m.StdDev-sd)>1e-12 || m.Min!=min || m.Max!=max {
+			t.Errorf("%s = %+v", name, m)
+		}
+	}
+	check("CTR raw AUC", got.CTR.Raw.AUC, .7, math.Sqrt(.08/3), .5, .9)
+	check("CTR raw LogLoss", got.CTR.Raw.LogLoss, .7, math.Sqrt(.08/3), .5, .9)
+	check("CTR raw Brier", got.CTR.Raw.Brier, .2, math.Sqrt(.02/300), .1, .3)
+	check("CTR raw ECE", got.CTR.Raw.ECE, .06, math.Sqrt(.0018/3), .03, .09)
+	check("CTR calibrated LogLoss", got.CTR.Calibrated.LogLoss, .7, math.Sqrt(.02/3), .6, .8)
+}
+

@@ -78,3 +78,38 @@ func TestDefaultReportCLI(t *testing.T) {
 		t.Fatalf("invalid report: %v", err)
 	}
 }
+
+func TestBenchmarkCLIReportsFrozenHoldoutsAndAggregate(t *testing.T) {
+	var out, diag bytes.Buffer
+	if code := run([]string{"-mode", "benchmark", "-holdout-seeds", "44,45,46"}, &out, &diag); code != 0 {
+		t.Fatalf("benchmark: %d %s", code, diag.String())
+	}
+	var got predict.BenchmarkReport
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Version != predict.BenchmarkVersion || len(got.Holdouts) != 3 || got.Aggregate.HoldoutCount != 3 {
+		t.Fatalf("incomplete benchmark report: %+v", got)
+	}
+	if got.Aggregate.CTR.Raw.AUC.Mean <= 0 || got.Aggregate.CVR.Raw.LogLoss.Mean <= 0 {
+		t.Fatal("missing aggregate metrics")
+	}
+}
+
+func TestBenchmarkCLIRejectsInvalidSeedListsAndModeMixing(t *testing.T) {
+	for _, args := range [][]string{
+		{"-mode", "benchmark", "-holdout-seeds", "44"},
+		{"-mode", "benchmark", "-holdout-seeds", "44,44"},
+		{"-mode", "benchmark", "-holdout-seeds", "42,45"},
+		{"-mode", "benchmark", "-holdout-seeds", "44,,46"},
+		{"-mode", "benchmark", "-holdout-seeds", "1,2,3,4,5,6,7,8,9"},
+		{"-mode", "report", "-holdout-seeds", "44,45"},
+		{"-mode", "benchmark", "-artifact", "model.json"},
+	} {
+		var out, diag bytes.Buffer
+		if code := run(args, &out, &diag); code == 0 || out.Len() != 0 || diag.Len() == 0 {
+			t.Fatalf("invalid benchmark arguments accepted: %v", args)
+		}
+	}
+}
+
