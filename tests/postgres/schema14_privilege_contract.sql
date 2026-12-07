@@ -81,6 +81,10 @@ BEGIN
        acldefault(CASE WHEN t.relkind='S' THEN 's'::"char" ELSE 'r'::"char" END,t.relowner))) a WHERE a.grantee=0) THEN
        RAISE EXCEPTION 'unsafe relation boundary %',t.relname;
      END IF;
+     IF EXISTS(SELECT 1 FROM pg_attribute c CROSS JOIN LATERAL aclexplode(c.attacl) a
+       WHERE c.attrelid=t.oid AND c.attnum>0 AND NOT c.attisdropped AND a.grantee=0) THEN
+       RAISE EXCEPTION 'public column grant %',t.relname;
+     END IF;
      IF t.relkind='S' THEN
        IF has_sequence_privilege(r.oid,t.oid,'USAGE,SELECT,UPDATE') THEN
          RAISE EXCEPTION 'unexpected sequence privilege % %',r.name,t.relname;
