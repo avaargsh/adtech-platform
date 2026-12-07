@@ -222,6 +222,8 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 -f migrations/0009_authorized_billing.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/postgres/authorized_billing.sql
+      - name: Observe actual billing and reclamation lock overlap across expiry
+        run: bash tests/postgres/authorized_billing_lock_race.sh
       - name: Verify policy-bound delivery authority cutover
         shell: bash
         run: |
@@ -256,3 +258,5 @@ jobs:
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.journal WHERE tenant_id='policy-billing'" | grep -x 1
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.billing_outbox WHERE tenant_id='policy-billing'" | grep -x 1
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
+      - name: Observe policy-bound billing and reclamation lock overlap after privilege cutover
+        run: bash tests/postgres/policy_billing_lock_race.sh
