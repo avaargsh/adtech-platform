@@ -129,16 +129,17 @@ cat > "$SEED_SQL"
         return subprocess.run(["bash", str(script)], cwd=self.root, env=self.env,
                               input=b"", capture_output=True, timeout=15)
 
-    def test_schema8_sequence_and_no_lease_identity(self):
+    def test_schema9_sequence_and_no_lease_identity(self):
         result = self.bootstrap()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.marker.read_text().splitlines(),
                          sorted(p.name for p in self.migrations.glob("*.sql")) + ["seed"])
         self.assertEqual(self.marker.read_text().splitlines()[-2],
-                         "0008_worker_incarnation_lease.sql")
-        self.assertIn("schema_version=8", self.seed.read_text())
+                         "0009_worker_lease_evidence.sql")
+        self.assertIn("schema_version=9", self.seed.read_text())
         self.assertNotIn("worker_lease_controller", self.seed.read_text())
         self.assertNotIn("worker_lease_reader", self.seed.read_text())
+        self.assertNotIn("worker_lease_evidence", self.seed.read_text())
 
     def test_missing_lease_migration_fails_before_sql(self):
         (self.migrations / "0008_worker_incarnation_lease.sql").unlink()
@@ -153,6 +154,13 @@ cat > "$SEED_SQL"
         result = self.bootstrap()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(b"Missing required preview config migration", result.stderr)
+        self.assertFalse(self.marker.exists())
+
+    def test_missing_evidence_migration_fails_before_sql(self):
+        (self.migrations / "0009_worker_lease_evidence.sql").unlink()
+        result = self.bootstrap()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"migration count mismatch", result.stderr)
         self.assertFalse(self.marker.exists())
 
     def test_incomplete_credentials_fail_before_sql(self):

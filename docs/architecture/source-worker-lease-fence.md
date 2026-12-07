@@ -1,6 +1,6 @@
 # AD-REC-003 — Source-local Worker Incarnation Lease fence
 
-**Status:** proposed successor contract; no serving or migration change.
+**Status:** proposed successor contract; control evidence read implemented as a candidate. No source grant or serving change.
 **Base:** AD-REC-002, PR #141, commit
 `9c42a2083b66749d1b040b8d83cf1936aadf2190`.
 **Prerequisites:** AD-REC-001 (source schema 18), AD-REC-002 (control schema
@@ -102,8 +102,10 @@ source timestamps without a clock contract. Proposed bounded handoff:
    restricted READ COMMITTED control observation. The control-side read
    must return the exact effective identity, lease revision and
    conservative remaining lifetime from a single database-clock sample,
-   or a non-live result. This is a new read contract; the current boolean
-   `worker_lease_live` is insufficient. No worker-supplied evidence,
+   or a non-live result. Control schema9 implements this read through a distinct function-only
+   evidence reader returning the exact activation operation, digests and
+   revision with whole milliseconds floored at the database sample. The
+   boolean `worker_lease_live` alone is insufficient. No worker-supplied evidence,
    stale read, local deadline, ACK alone or desired generation qualifies.
 3. If live, the projector submits that evidence with the challenge ID,
    expected source revision and an operation ID in a separate source

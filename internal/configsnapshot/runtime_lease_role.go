@@ -16,6 +16,7 @@ type workerLeaseRole string
 const (
 	workerLeaseControllerRole workerLeaseRole = "adtech_config_worker_lease_controller"
 	workerLeaseReaderRole     workerLeaseRole = "adtech_config_worker_lease_reader"
+	workerLeaseEvidenceRole   workerLeaseRole = "adtech_config_worker_lease_evidence_reader"
 )
 
 type workerLeaseRoleQueryer interface {
@@ -33,6 +34,8 @@ func requireWorkerLeaseRole(ctx context.Context, q workerLeaseRoleQueryer, role 
 		}
 	case workerLeaseReaderRole:
 		functions = []string{"adtech_config.worker_lease_live(text,bigint,text,text)"}
+	case workerLeaseEvidenceRole:
+		functions = []string{"adtech_config.read_worker_lease_evidence(text,bigint,text,text)"}
 	default:
 		return errors.New("unknown worker lease capability")
 	}

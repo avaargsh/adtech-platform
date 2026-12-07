@@ -137,3 +137,21 @@ jobs:
         run: |
           bash tests/postgres/schema8_worker_lease_upgrade.sh
           go test -count=1 -v ./internal/configsnapshot -run '^TestPostgresWorkerIncarnationLease$'
+
+      - name: Verify bounded control-only worker lease evidence read
+        env:
+          ADTECH_WORKER_LEASE_EVIDENCE_TEST: '1'
+          ADTECH_CONFIG_WRITER_DSN: postgres://adtech_config_writer_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_CONFIG_PUBLISHER_DSN: postgres://adtech_config_publisher_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_CONFIG_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_CONFIG_CONTROLLER_DSN: postgres://adtech_config_controller_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_RUNTIME_WRITER_DSN: postgres://adtech_runtime_writer_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_RUNTIME_READER_DSN: postgres://adtech_runtime_reader_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_RUNTIME_ACK_DSN: postgres://adtech_runtime_ack_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_RUNTIME_ACTIVATOR_DSN: postgres://adtech_runtime_activator_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_WORKER_LEASE_CONTROLLER_DSN: postgres://adtech_worker_lease_controller_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_WORKER_LEASE_READER_DSN: postgres://adtech_worker_lease_reader_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_WORKER_LEASE_EVIDENCE_DSN: postgres://adtech_worker_lease_evidence_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+        run: |
+          bash tests/postgres/schema9_worker_lease_evidence_upgrade.sh
+          go test -count=1 -v ./internal/configsnapshot -run '^TestPostgresWorkerLeaseEvidence$'
