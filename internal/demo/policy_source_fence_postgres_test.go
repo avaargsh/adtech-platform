@@ -186,6 +186,28 @@ func TestPostgresSourceDecisionFence(t *testing.T) {
 	}
 	if err:=pending.Rollback();err!=nil { t.Fatal(err) }
 	select {case err:=<-done:if err!=nil{t.Fatal(err)};case <-ctx.Done():t.Fatal(ctx.Err())}
+	// Repeat the interleaving, this time committing the cutover. The
+	// stale writer must observe 40001, not record even a no-fill.
+	committed,err:=cutoverDB.BeginTx(ctx,nil)
+	if err!=nil { t.Fatal(err) }
+	defer committed.Rollback()
+	if err:=committed.QueryRowContext(ctx,"SELECT pg_backend_pid()").Scan(&cutoverPID);err!=nil { t.Fatal(err) }
+	if err:=trader.QueryRowContext(ctx,"SELECT pg_backend_pid()").Scan(&traderPID);err!=nil { t.Fatal(err) }
+	if err:=committed.QueryRowContext(ctx,advance,tenant,3,2,"effective-three",s.Version(),m.Version(),s.Canonical()).Scan(&gen);err!=nil||gen!=3 { t.Fatalf("commit fence %d %v",gen,err) }
+	stale:=r;stale.AuctionID="committed-fence-nofill"
+	lateRecord:=make(chan error,1)
+	go func(){ _,err:=d2.Record(ctx,stale,nil);lateRecord<-err }()
+	deadline=time.Now().Add(5*time.Second)
+	for {
+		var waits bool
+		if err:=source.QueryRowContext(ctx,"SELECT $1::integer=ANY(pg_blocking_pids($2::integer))",cutoverPID,traderPID).Scan(&waits);err!=nil { t.Fatal(err) }
+		if waits { break }
+		select {case err:=<-lateRecord:t.Fatalf("no observed commit overlap %v",err);default:}
+		if time.Now().After(deadline){t.Fatal("late decision did not wait for committing source cutover")}
+		time.Sleep(20*time.Millisecond)
+	}
+	if err:=committed.Commit();err!=nil { t.Fatal(err) }
+	select {case err:=<-lateRecord:code(err,"40001");case <-ctx.Done():t.Fatal(ctx.Err())}
 	if err:=cutover.Advance(ctx,tenant,3,2);err!=nil { t.Fatal(err) }
 	if got,found,err:=d2.Read(ctx,r);err!=nil||!found||got.Winner!=nil { t.Fatalf("historical no-fill %+v %v %v",got,found,err) }
 	_,err=d2.Record(ctx,r,nil);code(err,"40001")
@@ -204,5 +226,5 @@ func TestPostgresSourceDecisionFence(t *testing.T) {
 	 (SELECT count(*) FROM adtech_budget.journal WHERE tenant_id=$1)
 	 FROM adtech_budget.account WHERE tenant_id=$1 AND campaign_id='campaign'`,tenant).Scan(&reserved,&consumed,&decisions,&grants,&journal);err!=nil||reserved!=202||consumed!=0||decisions!=3||grants!=2||journal!=0 { t.Fatalf("financial state %d %d %d %d %d: %v",reserved,consumed,decisions,grants,journal,err) }
 	if err:=source.QueryRowContext(ctx,"SELECT count(*) FROM adtech_budget.reconciliation_violations").Scan(&drift);err!=nil||drift!=0 { t.Fatalf("financial drift %d %v",drift,err) }
-	t.Log("PASS: separate source fence, real in-flight stale DSP rejection, same-digest generation, historical winner and no-fill, observed rollback lock, exact roles, two synthetic grants and zero drift")
+	t.Log("PASS: separate source fence, real in-flight stale DSP rejection, same-digest generation, historical winner and no-fill, observed commit and rollback locks, exact roles, two synthetic grants and zero drift")
 }

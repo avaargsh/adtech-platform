@@ -8,7 +8,7 @@ import (
 
 // SourceDecisionFence bridges an exact observed effective receipt to a
 // separate source authority. Its source CAS is monotonic, not a distributed
-// transaction: control can advance before source and vice versa on retry.
+// transaction: the independently authoritative source head can lag control.
 type SourceDecisionFence struct {
 	db *sql.DB
 	registry *RuntimeRegistryReader

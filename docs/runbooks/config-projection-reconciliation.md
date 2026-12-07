@@ -279,3 +279,49 @@ an exact current retry converges without adding evidence. Fresh reader
 connections recover the committed target. Fixture confirmations and ACKs
 are trusted claims, not source or worker health evidence; the separate
 source/handler acceptance remains mandatory. No serving permission is added.
+
+## Source decision admission fence (source 0017 candidate)
+
+Control EffectiveRuntime is not the data-plane cutover point. The source
+controller reads the explicitly requested effective generation with canonical
+manifest and projection, then advances an independent source head by CAS.
+The source transaction verifies exact already-installed projection bytes and
+records an immutable receipt referencing that installation. Exact current
+operation retries converge; conflicting/stale operation IDs and predecessor
+CAS fail closed. The cross-database observation is trusted and not atomic;
+the source head may lag the control head. No generation rewind is allowed.
+A newer control effective observation can supersede a pending replication;
+the source enforces only its own monotonic head, not current control liveness.
+
+For the new restricted fenced trader, absence of a committed decision
+requires a matching source generation before starting demand. That check is
+advisory: source cutover can occur while DSP is in flight. The first-decision
+commit takes a shared source head row lock and rechecks exact generation and
+runtime digest in the same transaction as the original canonical decision
+function. Cutover takes an exclusive lock. Once cutover commits, stale
+first-decision calls fail (even no-fill and same-digest generations). Calls
+committed before cutover may complete via their immutable canonical decision;
+historical replay never requires an active generation. Canonical reservation
+wrapper admits only an exact registered committed winner, not an arbitrary
+unbound proposal. Delivery retains its independent existing policy/lease
+authority. This is decision admission, not cancellation or drain of in-flight
+DSP work, a request lease, worker authentication, or per-decision generation
+attribution. The new handler is auction-only, selected from explicit trusted
+worker metadata, and is not a listener or production deployment.
+
+The two new source capabilities have no raw table rights or membership in
+legacy trader roles. Legacy V0.2 and synthetic preview Trader privileges
+are deliberately preserved for compatibility; they can bypass the fence
+and MUST NOT be supplied to the new serving path. The preview only applies
+schema17 bootstrap, without configuring the source head or new logins.
+Production cutover, real credential rotation/revocation, worker authentication,
+tenant isolation and in-flight drain remain future gates.
+
+PG15/16 checks preserve all 12 preexisting row fingerprints on quiescent
+schema16->17, audit exact restricted privileges and empty new tables. The
+runtime fixture separately stages control and source, tests future and absent
+fence refusal before demand, a real in-process synthetic DSP call crossing
+cutover, exact old grant reuse, fresh new grant, actual blocked decision
+backend on tentative cutover (commit and rollback), same-digest refusal,
+canonical reservation, role isolation and zero drift. Fixture ACK assertions
+are trusted; parent gates separately prove handler construction before ACK.

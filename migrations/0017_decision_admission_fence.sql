@@ -27,6 +27,7 @@ CREATE TABLE adtech_budget.decision_fence_head (
 ALTER TABLE adtech_budget.decision_fence_receipt OWNER TO adtech_budget_owner;
 ALTER TABLE adtech_budget.decision_fence_head OWNER TO adtech_budget_owner;
 REVOKE ALL ON adtech_budget.decision_fence_receipt,adtech_budget.decision_fence_head FROM PUBLIC;
+GRANT SELECT ON adtech_budget.decision_fence_receipt,adtech_budget.decision_fence_head TO adtech_budget_auditor;
 CREATE TRIGGER decision_fence_receipt_immutable BEFORE UPDATE OR DELETE ON adtech_budget.decision_fence_receipt
  FOR EACH ROW EXECUTE FUNCTION adtech_budget.reject_journal_mutation();
 
