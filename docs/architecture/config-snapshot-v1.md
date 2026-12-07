@@ -71,3 +71,25 @@ services, restricted actual login connections, and verifies eight concurrent
 exact writes, read-after-reconnect, absence, direct SQL permission denials,
 digest mismatch rejection and semantic restore rejection. It does not
 change the source migrations or V0.2 Compose profile.
+
+## Desired publication intent (not activation)
+
+Config migration 0002 adds a per-tenant generation fence and an immutable
+operation journal. A distinct trusted publisher role can request a desired
+snapshot already present in that tenant's registry. Expected generation zero
+means no prior intent. The head row serializes compare-and-swap operations.
+An exact operation replay returns its original generation even after later
+requests; a different payload for that operation fails. A stale generation
+fails; choosing a previous snapshot requires a new operation and advances
+the generation. A returned generation is not evidence that it remains current.
+
+The Go publisher verifies the supplied snapshot and commits explicitly; the
+reader resolves the desired pointer and immutable bytes within a read-only
+repeatable-read transaction and runs Restore. A trusted SQL publisher can
+reference a digest-valid but semantically malformed registry entry, so a
+desired pointer is never authority to activate. Reader validation fails
+closed. No source financial policy installation, complete auction config
+binding, active version, worker ACK, tenant authentication or cross-database
+atomicity is provided. A subsequent activation protocol must obtain evidence
+of authoritative policy installation and runtime adoption for the same
+generation before marking anything effective. No V0.2 runtime change.
