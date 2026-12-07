@@ -2,9 +2,9 @@ package demo
 
 import (
  "context"
- "crypto/sha256"
- "encoding/hex"
  "database/sql"
+ "crypto/sha256"
+ "fmt"
  "errors"
  "os"
  "reflect"
@@ -154,26 +154,6 @@ func TestPostgresEffectiveRuntimeActivation(t *testing.T){
  effective(fresh,4,first.Version(),[]string{"worker-a"})
  code(activator.Activate(ctx,tenant,three),"40001")
 
- // A trusted SQL assertion of digest-consistent noncanonical content must
- // not become a usable Go effective observation or typed activation.
- badTenant:="effective-activation-noncanonical"
- bs,bd:=policyManifestFixture(t,badTenant,"http://127.0.0.1:8080/bid")
- bm,err:=configsnapshot.CompileRuntime(bs,bd);if err!=nil{t.Fatal(err)}
- if err:=writer.Put(ctx,bs);err!=nil{t.Fatal(err)}
- raw:=append([]byte(" "),bm.Canonical()...)
- digest:=sha256.Sum256(raw);badVersion:="runtime-sha256:"+hex.EncodeToString(digest[:])
- if _,err:=rwDB.ExecContext(ctx,"SELECT adtech_config.put_runtime_manifest($1,$2,$3,$4)",badTenant,badVersion,bs.Version(),raw);err!=nil{t.Fatal(err)}
- if g,err:=publisher.Request(ctx,"noncanonical-activation",0,bs);err!=nil||g!=1{t.Fatalf("bad publish %d %v",g,err)}
- if _,err:=controllerDB.ExecContext(ctx,"SELECT adtech_config.bind_registered_projection($1,1,$2,$3)",badTenant,bs.Version(),badVersion);err!=nil{t.Fatal(err)}
- if _,err:=controllerDB.ExecContext(ctx,"SELECT adtech_config.confirm_projection($1,1,$2,$3,1)",badTenant,bs.Version(),badVersion);err!=nil{t.Fatal(err)}
- if err:=acker.Record(ctx,badTenant,1,"worker-a",bs.Version(),badVersion);err!=nil{t.Fatal(err)}
- bad:=configsnapshot.RuntimeActivation{Generation:1,OperationID:"activate-bad",ExpectedEffectiveGeneration:0,SnapshotVersion:bs.Version(),RuntimeVersion:badVersion,WorkerIDs:[]string{"worker-a"}}
- if err:=activator.Activate(ctx,badTenant,bad);err==nil{t.Fatal("typed activation accepted noncanonical ACK target")}
- var badCount int
- if err:=admin.QueryRowContext(ctx,"SELECT count(*) FROM adtech_config.runtime_activation WHERE tenant_id=$1",badTenant).Scan(&badCount);err!=nil||badCount!=0{t.Fatalf("invalid activation persisted %d %v",badCount,err)}
- if _,err:=actDB.ExecContext(ctx,"SELECT adtech_config.activate_runtime($1,1,'activate-bad',0,$2,$3,$4)",badTenant,bs.Version(),badVersion,pq.Array(bad.WorkerIDs));err!=nil{t.Fatal(err)}
- if a,m,sp,found,err:=fresh.EffectiveRuntime(ctx,badTenant);err==nil||found||m!=nil||sp!=nil||a.Generation!=0{t.Fatalf("noncanonical selection became usable %+v %v %v",a,found,err)}
-
  closedDB:=open("ADTECH_RUNTIME_READER_DSN")
  closedReader,err:=configsnapshot.NewRuntimeRegistryReader(closedDB);if err!=nil{t.Fatal(err)}
  closedActivator,err:=configsnapshot.NewRuntimeActivator(actDB,closedReader);if err!=nil{t.Fatal(err)}
@@ -193,5 +173,28 @@ func TestPostgresEffectiveRuntimeActivation(t *testing.T){
  if err:=admin.QueryRowContext(ctx,"SELECT count(*) FROM adtech_config.runtime_activation_worker WHERE tenant_id=$1",tenant).Scan(&workers);err!=nil||workers!=5{t.Fatalf("worker evidence count %d %v",workers,err)}
  if err:=source.QueryRowContext(ctx,"SELECT count(*) FROM adtech_budget.account WHERE tenant_id=$1 AND (reserved_nano<>0 OR consumed_nano<>0)",tenant).Scan(&drift);err!=nil||drift!=0{t.Fatalf("unexpected money mutation %d %v",drift,err)}
  if err:=source.QueryRowContext(ctx,"SELECT count(*) FROM adtech_budget.reconciliation_violations").Scan(&drift);err!=nil||drift!=0{t.Fatalf("financial drift %d %v",drift,err)}
- t.Log("PASS: exact worker ACK set, activation CAS/idempotency, old effective retained, atomic receipt and pointer, observed publisher rollback and commit, same-digest re-ACK, noncanonical/unavailable read rejection, monotonic historical rollback, role isolation and zero financial drift")
+ // The SQL capabilities are trusted assertion seams. A structurally
+ // correlated but noncanonical manifest must not pass the typed activator
+ // or become a usable effective runtime, even if SQL receipts exist.
+ const badTenant="effective-activation-noncanonical"
+ badS,badD:=policyManifestFixture(t,badTenant,"http://127.0.0.1:8080/bid")
+ badM,err:=configsnapshot.CompileRuntime(badS,badD);if err!=nil{t.Fatal(err)}
+ if err:=writer.Put(ctx,badS);err!=nil{t.Fatal(err)}
+ raw:=append([]byte(" "),badM.Canonical()...)
+ badVersion:=fmt.Sprintf("runtime-sha256:%x",sha256.Sum256(raw))
+ if _,err:=rwDB.ExecContext(ctx,"SELECT adtech_config.put_runtime_manifest($1,$2,$3,$4)",badTenant,badVersion,badS.Version(),raw);err!=nil{t.Fatal(err)}
+ if g,err:=publisher.Request(ctx,"bad-publish",0,badS);err!=nil||g!=1{t.Fatalf("bad fixture publication %d %v",g,err)}
+ for _,sqlText:=range []string{
+  "SELECT adtech_config.bind_registered_projection($1,1,$2,$3)",
+  "SELECT adtech_config.confirm_projection($1,1,$2,$3,1)",
+ }{if _,err:=controllerDB.ExecContext(ctx,sqlText,badTenant,badS.Version(),badVersion);err!=nil{t.Fatal(err)}}
+ if err:=acker.Record(ctx,badTenant,1,"worker-bad",badS.Version(),badVersion);err!=nil{t.Fatal(err)}
+ badReq:=configsnapshot.RuntimeActivation{Generation:1,OperationID:"bad-activate",SnapshotVersion:badS.Version(),RuntimeVersion:badVersion,WorkerIDs:[]string{"worker-bad"}}
+ if err:=activator.Activate(ctx,badTenant,badReq);err==nil{t.Fatal("typed activation accepted noncanonical manifest")}
+ if a,m,sp,found,err:=fresh.EffectiveRuntime(ctx,badTenant);err!=nil||found||m!=nil||sp!=nil||a.Generation!=0{t.Fatalf("typed rejection changed effective pointer: %+v %v %v",a,found,err)}
+ if _,err:=actDB.ExecContext(ctx,"SELECT adtech_config.activate_runtime($1,1,'bad-activate',0,$2,$3,$4)",badTenant,badS.Version(),badVersion,pq.Array([]string{"worker-bad"}));err!=nil{t.Fatal(err)}
+ if a,m,sp,found,err:=fresh.EffectiveRuntime(ctx,badTenant);err==nil||found||m!=nil||sp!=nil||a.Generation!=0{t.Fatalf("noncanonical effective receipt usable: %+v %v %v",a,found,err)}
+ // A failed read of another tenant must not substitute the good effective head.
+ effective(fresh,4,first.Version(),[]string{"worker-a"})
+ t.Log("PASS: exact worker ACK set, activation CAS/idempotency, old effective retained, atomic receipt and pointer, observed publication rollback and commit, same-digest re-ACK, unavailable reader rejection, monotonic historical rollback, role isolation, canonical effective readback and zero financial drift")
 }
