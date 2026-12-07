@@ -41,14 +41,14 @@ func TestPostgresRegisteredPolicyRuntime(t *testing.T) {
 	if os.Getenv("ADTECH_REGISTERED_RUNTIME_TEST") != "1" {
 		t.Skip("explicit disposable two-database runtime integration required")
 	}
-	testPostgresRegisteredPolicyRuntime(t, false, false)
+	testPostgresRegisteredPolicyRuntime(t, false, false, false)
 }
 
 func TestPostgresHistoricalDecisionRuntime(t *testing.T) {
 	if os.Getenv("ADTECH_HISTORICAL_RUNTIME_TEST") != "1" {
 		t.Skip("explicit disposable decision recovery integration required")
 	}
-	testPostgresRegisteredPolicyRuntime(t, true, false)
+	testPostgresRegisteredPolicyRuntime(t, true, false, false)
 }
 
 // Combine both independent authority chains without treating ACK as serving
@@ -57,10 +57,17 @@ func TestPostgresACKHistoricalDecisionRuntime(t *testing.T) {
 	if os.Getenv("ADTECH_ACK_HISTORICAL_RUNTIME_TEST") != "1" {
 		t.Skip("explicit disposable ACK and historical decision integration required")
 	}
-	testPostgresRegisteredPolicyRuntime(t, true, true)
+	testPostgresRegisteredPolicyRuntime(t, true, true, false)
 }
 
-func testPostgresRegisteredPolicyRuntime(t *testing.T, decisionLookup, ackMode bool) {
+func TestPostgresHistoricalReplayOnly(t *testing.T) {
+	if os.Getenv("ADTECH_HISTORICAL_REPLAY_TEST") != "1" {
+		t.Skip("explicit disposable replay-only integration required")
+	}
+	testPostgresRegisteredPolicyRuntime(t, true, true, true)
+}
+
+func testPostgresRegisteredPolicyRuntime(t *testing.T, decisionLookup, ackMode, replayOnly bool) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -102,6 +109,7 @@ func testPostgresRegisteredPolicyRuntime(t *testing.T, decisionLookup, ackMode b
 	tenant := "registered-prepared-runtime-go"
 	if decisionLookup { tenant = "decision-history-runtime-go" }
 	if ackMode { tenant = "ack-history-runtime-go" }
+	if replayOnly { tenant = "decision-replay-only-go" }
 	if _, err := admin.ExecContext(ctx, "INSERT INTO adtech_budget.account(tenant_id,campaign_id,currency,limit_nano) VALUES ($1,'campaign','USD',1000)", tenant); err != nil { t.Fatal(err) }
 
 	mock, err := MockDSP("USD", "0.000101")
@@ -254,8 +262,38 @@ func testPostgresRegisteredPolicyRuntime(t *testing.T, decisionLookup, ackMode b
 		}
 		historicalHandler,err=p.BuildHandler(ctx,trader,delivery,billing)
 		if err!=nil{t.Fatal(err)}
+		if replayOnly {
+			// No secret resolver, billing pool, demand engine or decision writer
+			// is needed by this entry point. It returns only a bound auction handler.
+			h,found,err:=PrepareHistoricalReplayHandler(ctx,request,history,fresh,trader,delivery)
+			if err!=nil||!found||h==nil||resolutions!=3{t.Fatalf("replay-only preparation failed %v %v",found,err)}
+			for _,badBody:=range []string{
+				`{"auction_id":"new","impression_id":"i","currency":"USD","floor":0.000001}`,
+				`{"auction_id":"a","impression_id":"new","currency":"USD","floor":0.000001}`,
+				`{"auction_id":"a","impression_id":"i","currency":"EUR","floor":0.000001}`,
+				`{"auction_id":"a","impression_id":"i","currency":"USD","floor":0.000002}`,
+			}{
+				r:=httptest.NewRequest(http.MethodPost,"/v1/auction",strings.NewReader(badBody)).WithContext(ctx)
+				r.Header.Set("Content-Type","application/json")
+				w:=httptest.NewRecorder();h.ServeHTTP(w,r)
+				if w.Code!=http.StatusServiceUnavailable||calls.Load()!=1{t.Fatalf("unbound request escaped replay gateway %d",w.Code)}
+			}
+			w:=httptest.NewRecorder()
+			h.ServeHTTP(w,httptest.NewRequest(http.MethodPost,"/v1/impressions",strings.NewReader("{}")).WithContext(ctx))
+			if w.Code!=http.StatusNotFound{t.Fatalf("replay gateway exposed impression route %d",w.Code)}
+			bad:=request;bad.AuctionID="absent"
+			if h,found,err:=PrepareHistoricalReplayHandler(ctx,bad,history,fresh,trader,delivery);err!=nil||found||h!=nil{t.Fatal("absence was not distinct")}
+			bad=request;bad.Auction.Floor++
+			if h,found,err:=PrepareHistoricalReplayHandler(ctx,bad,history,fresh,trader,delivery);err==nil||found||h!=nil{t.Fatal("mismatched request prepared")}
+			bad=request;bad.TenantID=tenant+"-other"
+			if h,found,err:=PrepareHistoricalReplayHandler(ctx,bad,history,fresh,trader,delivery);err==nil||found||h!=nil{t.Fatal("missing registry record became absence")}
+			historicalHandler=h
+		}
 		if err:=sourceReaderDB.Close();err!=nil{t.Fatal(err)}
 		if p,found,err:=PrepareHistoricalDecisionRuntime(ctx,request,history,fresh,resolve("rev1"));p!=nil||found||err==nil||resolutions!=3{t.Fatal("closed decision reader was treated as absence")}
+		if replayOnly {
+			if h,found,err:=PrepareHistoricalReplayHandler(ctx,request,history,fresh,trader,delivery);h!=nil||found||err==nil{t.Fatal("closed decision reader prepared replay")}
+		}
 	} else {
 		historicalHandler=build(fresh, recordedVersion, "rev1")
 	}
