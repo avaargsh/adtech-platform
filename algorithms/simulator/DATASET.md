@@ -90,3 +90,95 @@ These are synthetic predictive plumbing checks under an intentionally strong
 feature signal; they do not demonstrate real traffic generalization, causal
 lift, budget optimization, market efficiency or online inference readiness.
 For censored lower-bid behavior, metrics describe only observed outcomes.
+
+## Model-driven bidding with a prefix budget (AD-ALG-003a)
+
+```sh
+go run ./cmd/rtb-sim -scenario-version rtb-sim/v2 -seed 42 -requests 10000 \
+  -budget-nano 10000000000 -bid-eval-seed 43 > bid-43.json
+```
+
+The training behavior uses a separate fixed bid of 900001 micro-CPM with
+enough synthetic budget to observe every request; the experiment fails if
+any training observation is missing. The group estimator from AD-ALG-002b
+is reused, fit on only the 60% training split; conditional CVR learns only
+from clicks. Smoothed rates are rounded *down* to integer basis points,
+and the frozen six-group model plus training config and scenario digest are
+included in the output. The independent evaluation seed is selected before
+scoring. The same ordered scenario and integer budget cap are used by four
+policies, with independent spend counters:
+
+- fixed-v1: unchanged constant candidate.
+- expected-value-v1: unchanged oracle probability candidate (not deployable).
+- learned-value-v1: value times the two fitted context probabilities; it
+  cannot see oracle probabilities, competitor prices or latent outcomes.
+- learned-paced-v1: identical learned candidate, with a cumulative prefix
+  spending cap floor(budget * request_index / request_count). Unused
+  allowance carries forward. When the candidate exceeds prefix allowance,
+  abstain (do not clip). Global budget blocks take precedence over pacing
+  blocks; both exclude a candidate before the existing first-price clearance.
+
+The prefix cap is deterministic request-count pacing, not a wall-clock
+production controller. It enforces the envelope, not target spend, and can
+prefer lower-priced/low-value contexts while allowance is small. A zero
+evaluation budget still trains the synthetic model but cannot spend. The
+same invocation replays byte-identically, and v1 report fields remain
+unchanged because new pacing fields are omitted when zero.
+
+### Executed comparison, Go 1.27.4
+
+Seed 42 training; 10,000 requests per scenario, evaluation budget CNY 10,
+fixed bid 400000 micro-CPM, value CNY 1 per conversion. Spend below is CNY
+(nano counters divided by 1e9); synthetic ROAS is value/spend. All policies
+use equal caps, **not equal realized spend**.
+
+| Eval seed | Policy | Wins | Conversions | Spend | Spend at 25% of requests | Synthetic ROAS |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 43 | fixed | 277 | 9 | 0.110800 | 0.026800 | 81.2274 |
+| 43 | oracle | 214 | 6 | 9.999790 | 9.999790 | 0.6000 |
+| 43 | learned | 244 | 6 | 9.998087 | 9.998087 | 0.6001 |
+| 43 | paced | 2120 | 5 | 9.997577 | 2.498618 | 0.5001 |
+| 999 | fixed | 315 | 12 | 0.126000 | 0.026800 | 95.2381 |
+| 999 | oracle | 215 | 9 | 9.999741 | 9.999741 | 0.9000 |
+| 999 | learned | 240 | 9 | 9.999618 | 9.999618 | 0.9000 |
+| 999 | paced | 2169 | 8 | 9.996842 | 2.491052 | 0.8003 |
+
+The simple prefix rule addresses early budget exhaustion but **does not
+improve conversion yield or ROAS** in these two synthetic experiments.
+First-price bids at unconstrained estimated conversion value can be much
+higher than synthetic market prices; the low fixed bid leaves most budget
+unused. Do not infer algorithm superiority from this table. A future
+experiment should introduce a train/validation-only, price-aware or shaded
+bid policy and evaluate on new independent seeds under spend-matched
+comparisons. This experiment is not production financial authority.
+
+## Canonical export convergence (AD-ALG-002)
+
+The same dataset schema also accepts a previously generated paired report:
+
+```sh
+go run ./cmd/rtb-sim -scenario-version rtb-sim/v2 -seed 42 -requests 10000 \
+  -budget-nano 10000000000 -fixed-bid-micro-cpm 900001 > report.json
+go run ./cmd/rtb-sim -report-stdin -dataset-strategy fixed-v1 < report.json > imported.json
+go run ./cmd/rtb-sim -scenario-version rtb-sim/v2 -seed 42 -requests 10000 \
+  -budget-nano 10000000000 -fixed-bid-micro-cpm 900001 -dataset-strategy fixed-v1 > generated.json
+cmp imported.json generated.json
+```
+
+The input mode rejects generator/holdout flags, missing/duplicate/unknown JSON
+fields, trailing documents, noncanonical field representation/order and input
+above 32 MiB. It replays the source config and checks the complete report,
+including the policy not selected for export; this is deterministic synthetic
+validation, not authentication of external events. Both modes use one dataset
+constructor. The source hash is SHA-256 of the compact canonical full report,
+not the raw file's whitespace. Retain the report to audit per-request cost and
+bid details by source hash + strategy + request ID; market, bid, clearing price
+and oracle scores remain out of training rows.
+
+The additive manifest diagnostics `splits` record request, impression, click,
+conversion and spend counts and whether both observed CTR/CVR label classes
+are present in each split. Empty or one-class cohorts are explicitly identified.
+These booleans do not establish sufficient sample size or real model quality.
+The established 60/20/20 boundaries, row labels, and scenario versions remain
+the sole dataset contract. This absorbs the replay verification and split
+diagnostics of #133 without introducing a second dataset package or CLI.
