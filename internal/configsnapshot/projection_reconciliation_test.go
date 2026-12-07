@@ -24,6 +24,10 @@ func TestPostgresProjectionReconciliation(t *testing.T) {
   t.Cleanup(func(){db.Close()});if err:=db.PingContext(ctx);err!=nil{t.Fatal(err)}
   dbs[i]=db
  }
+ var controlDB,sourceDB string
+ if err:=dbs[4].QueryRowContext(ctx,"SELECT current_database()").Scan(&controlDB);err!=nil{t.Fatal(err)}
+ if err:=dbs[7].QueryRowContext(ctx,"SELECT current_database()").Scan(&sourceDB);err!=nil{t.Fatal(err)}
+ if controlDB==sourceDB{t.Fatal("control and source must be distinct databases")}
  writer,_:=NewRegistryWriter(dbs[0]);reader,_:=NewRegistryReader(dbs[1]);publisher,_:=NewPublisher(dbs[2])
  installer,_:=NewPolicyInstaller(dbs[5]);verifier,_:=NewPolicyVerifier(dbs[6])
  controller,err:=NewProjectionReconciler(dbs[3],reader,installer,verifier);if err!=nil{t.Fatal(err)}
@@ -52,6 +56,16 @@ func TestPostgresProjectionReconciliation(t *testing.T) {
  // target on retry, even before any source rows have been installed.
  code(controller.Reconcile(ctx,tenant,1,a.Version(),runtimeB),"23505")
  exec(dbs[7],"INSERT INTO adtech_budget.account(tenant_id,campaign_id,currency,limit_nano) VALUES ($1,'c2','USD',1000)",tenant)
+ // Simulate an unavailable verifier after the source install commits. The
+ // binding remains recoverable, but no control confirmation may be recorded.
+ closed,err:=sql.Open("postgres",os.Getenv(keys[6]));if err!=nil{t.Fatal(err)}
+ if err:=closed.Close();err!=nil{t.Fatal(err)}
+ unavailable,_:=NewPolicyVerifier(closed)
+ incomplete,err:=NewProjectionReconciler(dbs[3],reader,installer,unavailable);if err!=nil{t.Fatal(err)}
+ if err:=incomplete.Reconcile(ctx,tenant,1,a.Version(),runtimeA);err==nil{t.Fatal("unavailable readback confirmed")}
+ absent()
+ count(dbs[7],"SELECT count(*) FROM adtech_budget.policy_projection_installation WHERE tenant_id=$1",1)
+ count(dbs[4],"SELECT count(*) FROM adtech_config.projection_confirmation WHERE tenant_id=$1",0)
  for i:=0;i<2;i++{if err:=controller.Reconcile(ctx,tenant,1,a.Version(),runtimeA);err!=nil{t.Fatal(err)}}
  confirmed(1,a,runtimeA)
  request("second",1,b)
@@ -75,11 +89,13 @@ func TestPostgresProjectionReconciliation(t *testing.T) {
  count(dbs[7],"SELECT count(*) FROM adtech_budget.policy_projection_installation WHERE tenant_id=$1",2)
  count(dbs[7],"SELECT count(*) FROM adtech_budget.delivery_policy WHERE tenant_id=$1",4)
  count(dbs[7],"SELECT count(*) FROM adtech_budget.account WHERE tenant_id=$1 AND (reserved_nano<>0 OR consumed_nano<>0)",0)
- count(dbs[7],"SELECT count(*) FROM adtech_budget.reconciliation_violations WHERE tenant_id=$1",0)
+ var drift int
+ if err:=dbs[7].QueryRowContext(ctx,"SELECT count(*) FROM adtech_budget.reconciliation_violations").Scan(&drift);err!=nil||drift!=0{t.Fatalf("financial drift %d %v",drift,err)}
  // Actual restricted logins: writer, reader and publisher cannot forge
  // confirmation; controller cannot modify tables or publish new generations.
  for _,db:=range dbs[:3]{
   _,err:=db.ExecContext(ctx,"SELECT adtech_config.confirm_projection($1,3,$2,$3,2)",tenant,a.Version(),runtimeA);code(err,"42501")
+  _,err=db.ExecContext(ctx,"SELECT adtech_config.bind_projection($1,3,$2,$3)",tenant,a.Version(),runtimeA);code(err,"42501")
  }
  for _,q:=range []string{"SELECT * FROM adtech_config.projection_binding","DELETE FROM adtech_config.projection_confirmation","SELECT adtech_config.request_publication($1,'forged',3,$2)"}{
   var err error

@@ -1,0 +1,93 @@
+package configsnapshot
+
+import (
+ "context"
+ "database/sql"
+ "errors"
+ "fmt"
+ "strings"
+)
+
+// ProjectionConfirmation records source installation evidence observed for
+// one desired generation. It is not activation, a worker ACK, or proof of a
+// complete runtime hash.
+type ProjectionConfirmation struct {
+ Generation int64
+ SnapshotVersion string
+ RuntimeVersion string
+ RouteCount int
+}
+
+type ProjectionReconciler struct {
+ db *sql.DB
+ reader *RegistryReader
+ installer *PolicyInstaller
+ verifier *PolicyVerifier
+}
+
+func NewProjectionReconciler(db *sql.DB,reader *RegistryReader,installer *PolicyInstaller,verifier *PolicyVerifier)(*ProjectionReconciler,error){
+ if db==nil||reader==nil||reader.db==nil||installer==nil||installer.db==nil||verifier==nil||verifier.db==nil {
+  return nil,errors.New("missing projection reconciliation authority")
+ }
+ return &ProjectionReconciler{db:db,reader:reader,installer:installer,verifier:verifier},nil
+}
+
+func validRuntimeTarget(version string)bool{
+ return strings.HasPrefix(version,"runtime-")&&validVersion(strings.TrimPrefix(version,"runtime-"))
+}
+
+// Reconcile attempts the caller's exact desired identity, never silently
+// adopts a newer generation or chooses a runtime version. A committed binding
+// survives failed/uncertain source installation. Retry the same tuple. A
+// superseded attempt may leave staged source rows but cannot confirm that
+// generation as current. This is not a distributed transaction.
+func(r *ProjectionReconciler) Reconcile(ctx context.Context,tenant string,generation int64,snapshotVersion,runtimeVersion string)error{
+ if !validID(tenant)||generation<=0||!validVersion(snapshotVersion)||!validRuntimeTarget(runtimeVersion){
+  return errors.New("invalid projection reconciliation identity")
+ }
+ current,s,found,err:=r.reader.Desired(ctx,tenant)
+ if err!=nil{return fmt.Errorf("read desired: %w",err)}
+ if !found||current!=generation||s.Version()!=snapshotVersion{return errors.New("desired projection superseded or mismatched")}
+ if err:=r.bind(ctx,generation,s,runtimeVersion);err!=nil{return fmt.Errorf("bind projection: %w",err)}
+ if _,err:=r.installer.Install(ctx,runtimeVersion,s);err!=nil{return fmt.Errorf("install projection: %w",err)}
+ count,err:=r.verifier.Verify(ctx,runtimeVersion,s)
+ if err!=nil{return fmt.Errorf("verify projection: %w",err)}
+ if err:=r.confirm(ctx,generation,s,runtimeVersion,count);err!=nil{return fmt.Errorf("confirm projection: %w",err)}
+ return nil
+}
+
+func(r *ProjectionReconciler) bind(ctx context.Context,generation int64,s *Snapshot,runtime string)error{
+ return r.record(ctx,generation,"SELECT adtech_config.bind_projection($1,$2,$3,$4)",s.TenantID(),generation,s.Version(),runtime)
+}
+func(r *ProjectionReconciler) confirm(ctx context.Context,generation int64,s *Snapshot,runtime string,count int)error{
+ if count!=len(s.Routes()){return errors.New("unexpected verified route count")}
+ return r.record(ctx,generation,"SELECT adtech_config.confirm_projection($1,$2,$3,$4,$5)",s.TenantID(),generation,s.Version(),runtime,count)
+}
+func(r *ProjectionReconciler) record(ctx context.Context,generation int64,q string,args ...any)error{
+ tx,err:=r.db.BeginTx(ctx,&sql.TxOptions{Isolation:sql.LevelReadCommitted})
+ if err!=nil{return err};defer tx.Rollback()
+ var recorded int64
+ if err:=tx.QueryRowContext(ctx,q,args...).Scan(&recorded);err!=nil{return err}
+ if recorded!=generation{return errors.New("unexpected recorded projection generation")}
+ if err:=tx.Commit();err!=nil{return err}
+ return ctx.Err()
+}
+
+// CurrentProjectionConfirmation returns evidence only for the desired
+// generation visible in this read snapshot; absence does not imply source
+// rows are absent. Never use this observational result as activation authority.
+func(r *RegistryReader) CurrentProjectionConfirmation(ctx context.Context,tenant string)(ProjectionConfirmation,bool,error){
+ if !validID(tenant){return ProjectionConfirmation{},false,errors.New("invalid projection tenant")}
+ tx,err:=r.db.BeginTx(ctx,&sql.TxOptions{Isolation:sql.LevelRepeatableRead,ReadOnly:true})
+ if err!=nil{return ProjectionConfirmation{},false,err};defer tx.Rollback()
+ var c ProjectionConfirmation
+ err=tx.QueryRowContext(ctx,"SELECT generation,snapshot_version,runtime_version,route_count FROM adtech_config.read_current_projection_confirmation($1)",tenant).Scan(&c.Generation,&c.SnapshotVersion,&c.RuntimeVersion,&c.RouteCount)
+ if err!=nil&&err!=sql.ErrNoRows{return ProjectionConfirmation{},false,err}
+ found:=err==nil
+ if found&&(c.Generation<=0||!validVersion(c.SnapshotVersion)||!validRuntimeTarget(c.RuntimeVersion)||c.RouteCount<1||c.RouteCount>MaxRoutes){
+  return ProjectionConfirmation{},false,errors.New("invalid projection confirmation")
+ }
+ if err:=tx.Commit();err!=nil{return ProjectionConfirmation{},false,err}
+ if err:=ctx.Err();err!=nil{return ProjectionConfirmation{},false,err}
+ return c,found,nil
+}
