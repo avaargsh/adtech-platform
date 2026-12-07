@@ -95,15 +95,17 @@ func RequireFencedTrader(ctx context.Context, db *sql.DB) error {
 		)
 		AND has_schema_privilege(current_user,'adtech_budget','USAGE')
 		AND NOT has_schema_privilege(current_user,'adtech_budget','CREATE')
+		AND NOT has_schema_privilege(current_user,'adtech_budget','USAGE WITH GRANT OPTION')
 		AND NOT EXISTS (
 			SELECT 1 FROM pg_proc p WHERE p.pronamespace='adtech_budget'::regnamespace
-			AND has_function_privilege(current_user,p.oid,'EXECUTE') IS DISTINCT FROM
+			AND (has_function_privilege(current_user,p.oid,'EXECUTE WITH GRANT OPTION') OR
+			has_function_privilege(current_user,p.oid,'EXECUTE') IS DISTINCT FROM
 			(p.oid IN (
 				'adtech_budget.read_auction_decision(text,text,text,text,bigint,text)'::regprocedure,
 				'adtech_budget.claim_first_auction(text,text,text,text,bigint,text,bigint,text,text)'::regprocedure,
 				'adtech_budget.record_claimed_auction(text,text,text,text,bigint,text,bigint,text,text,text,text,text,text,bigint)'::regprocedure,
 				'adtech_budget.reserve_canonical_candidate(text,text,text,text,text,bigint,text,text,text)'::regprocedure
-			))
+			)))
 		)
 		AND NOT EXISTS (
 			SELECT 1 FROM pg_class t WHERE t.relnamespace='adtech_budget'::regnamespace
