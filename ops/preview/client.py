@@ -51,12 +51,14 @@ def main():
                 time.sleep(0.5)
         raise RuntimeError("private services not ready")
     if phase == "authorize":
-        print(auction("paid"))
+        aid = sys.argv[2] if len(sys.argv) == 3 else "paid"
+        print(auction(aid))
     elif phase == "bill":
         grant, occurred = sys.argv[2:4]
-        assert auction("paid") == grant
-        event = json.dumps(dict(tenant_id="preview", auction_id="paid", impression_id="i",
-            authorization_id=grant, event_id="event-paid", creative_id="creative",
+        aid = sys.argv[4] if len(sys.argv) == 5 else "paid"
+        assert auction(aid) == grant
+        event = json.dumps(dict(tenant_id="preview", auction_id=aid, impression_id="i",
+            authorization_id=grant, event_id="event-" + aid, creative_id="creative",
             occurred_at=occurred), separators=(",", ":")).encode()
         assert post("/v1/impressions", event)[0] == 401
         assert post("/v1/impressions", event, signed(event))[0] == 200

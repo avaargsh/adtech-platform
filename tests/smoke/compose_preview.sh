@@ -80,3 +80,25 @@ docker compose --profile delivery restart publisher
 [[ "$(sql "SELECT reserved_nano||':'||consumed_nano FROM adtech_budget.account WHERE tenant_id='preview'")" == 0:101 ]]
 [[ "$(sql "SELECT count(*) FROM adtech_budget.reconciliation_violations")" == 0 ]]
 echo 'PASS: Compose trading, automatic reclaim, independent durable consumer, source ACK and restart persistence'
+# Persistence alone does not establish post-restart liveness. Submit a fresh
+# signed impression through the gateway and require a second durable receipt.
+client ready
+grant2=$(client authorize paid-after-restart)
+[[ "$grant2" =~ ^[a-f0-9-]{36}$ && "$grant2" != "$grant" ]]
+occurred2=$(sql "SELECT to_char(issued_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US') FROM adtech_budget.delivery_authorization WHERE tenant_id='preview' AND auction_id='paid-after-restart'")
+occurred2=$(python3 -c 'import sys; a,b=sys.argv[1].split("."); b=b.rstrip("0"); print(a+("." + b if b else "")+"Z")' "$occurred2")
+client bill "$grant2" "$occurred2" paid-after-restart
+for _ in $(seq 1 40); do
+  if [[ "$(sql "SELECT count(*) FROM adtech_budget.billing_outbox WHERE tenant_id='preview' AND event_id='event-paid-after-restart' AND acked_at IS NOT NULL")" == 1 ]]; then break; fi
+  sleep 1
+done
+[[ "$(sql "SELECT count(*) FROM adtech_budget.billing_outbox WHERE tenant_id='preview' AND event_id='event-paid-after-restart' AND acked_at IS NOT NULL AND lease_until IS NULL AND attempts>=1")" == 1 ]]
+[[ "$(inbox "SELECT count(*) FROM adtech_inbox.ledger_receipt WHERE tenant_id='preview' AND event_id='event-paid-after-restart' AND payload->>'amount_nano'='101' AND payload->>'fee_nano'='15' AND payload->>'publisher_nano'='86'")" == 1 ]]
+[[ "$(inbox "SELECT accepted_at::text||'|'||payload::text FROM adtech_inbox.ledger_receipt WHERE tenant_id='preview' AND event_id='event-paid'")" == "$receipt" ]]
+[[ "$(inbox "SELECT count(*) FROM adtech_inbox.ledger_receipt")" == 2 ]]
+for table in impression_evidence journal billing_outbox; do
+  [[ "$(sql "SELECT count(*) FROM adtech_budget.$table WHERE tenant_id='preview'")" == 2 ]]
+done
+[[ "$(sql "SELECT reserved_nano||':'||consumed_nano FROM adtech_budget.account WHERE tenant_id='preview'")" == 0:202 ]]
+[[ "$(sql "SELECT count(*) FROM adtech_budget.reconciliation_violations")" == 0 ]]
+echo 'PASS: Compose post-restart new signed billing, durable delivery and zero financial drift'
