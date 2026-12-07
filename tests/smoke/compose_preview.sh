@@ -9,6 +9,7 @@ if [[ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$COMPOSE_PR
   exit 1
 fi
 sql(){ docker compose exec -T db psql -X -U postgres -d adtech -v ON_ERROR_STOP=1 -qAt -c "$1"; }
+config_sql(){ docker compose exec -T config psql -X -U postgres -d adtech_config -v ON_ERROR_STOP=1 -qAt -c "$1"; }
 inbox(){ docker compose --profile delivery exec -T consumer psql -X -U postgres -d adtech_consumer -v ON_ERROR_STOP=1 -qAt -c "$1"; }
 client(){ docker compose run --rm -T --no-deps client "$@"; }
 # Keep the original failure visible even if diagnostics or cleanup fails.
@@ -18,7 +19,7 @@ cleanup(){
   trap - EXIT
   if (( status != 0 )); then
     docker compose --profile monitoring --profile delivery ps -a || true
-    docker compose --profile monitoring --profile delivery logs --no-color db dsp policy reclaimer prometheus publisher consumer || true
+    docker compose --profile monitoring --profile delivery logs --no-color db config dsp policy reclaimer prometheus publisher consumer || true
   fi
   local cleanup_status=0
   docker compose --profile monitoring --profile delivery down -v --remove-orphans || cleanup_status=$?
@@ -27,13 +28,26 @@ cleanup(){
 }
 trap cleanup EXIT
 docker compose build dsp
-docker compose up -d --wait --wait-timeout 120 --no-build db dsp policy reclaimer
+docker compose up -d --wait --wait-timeout 120 --no-build db config dsp policy reclaimer
+[[ "$(sql "SELECT count(*) FROM adtech_budget.auction_admission_epoch")" == 0 ]]
+[[ "$(sql "SELECT count(*) FROM adtech_budget.delivery_policy")" == 0 ]]
+# No implicit publish/activation during worker startup.
+docker compose run --rm -T --no-deps configure
 client ready
+# Exact operator retry must not allocate another generation.
+docker compose run --rm -T --no-deps configure
+[[ "$(sql "SELECT count(*) FROM adtech_budget.auction_admission_epoch WHERE tenant_id='preview'")" == 1 ]]
+[[ "$(sql "SELECT count(*) FROM adtech_budget.auction_admission_epoch WHERE tenant_id='preview' AND generation=1 AND worker_ids=ARRAY['preview-worker']")" == 1 ]]
+[[ "$(sql "SELECT pg_has_role('preview_trader','adtech_budget_fenced_trader','USAGE') AND NOT pg_has_role('preview_trader','adtech_budget_trader','MEMBER')")" == t ]]
 [[ "$(sql "SELECT schema_version FROM public.preview_bootstrap WHERE ready")" == 17 ]]
 docker compose --profile monitoring up -d --no-build prometheus
 client prometheus
 grant=$(client authorize)
+[[ "$(sql "SELECT count(*) FROM adtech_budget.auction_admission_claim WHERE tenant_id='preview' AND auction_id='paid' AND generation=1 AND worker_id='preview-worker'")" == 1 ]]
+[[ "$(sql "SELECT (d.config_version=e.runtime_version) FROM adtech_budget.auction_decision d JOIN adtech_budget.auction_admission_epoch e ON e.tenant_id=d.tenant_id AND e.generation=1 WHERE d.tenant_id='preview' AND d.auction_id='paid'")" == t ]]
 [[ "$grant" =~ ^[a-f0-9-]{36}$ ]]
+docker compose run --rm -T --no-deps audit | python3 -c 'import json,sys; p=json.load(sys.stdin); assert p["tenant_id"]=="preview"; assert len(p["entries"])==1; e=p["entries"][0]; assert e["key"]=={"auction_id":"paid","impression_id":"i"} and e["state"]=="COMMITTED_WINNER" and e["claim_generation"]==1; assert "token_digest" not in e'
+
 [[ "$(sql "SELECT count(*) FROM adtech_budget.journal WHERE tenant_id='preview'")" == 0 ]]
 occurred=$(sql "SELECT to_char(issued_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US') FROM adtech_budget.delivery_authorization WHERE tenant_id='preview' AND auction_id='paid'")
 occurred=$(python3 -c 'import sys; a,b=sys.argv[1].split("."); b=b.rstrip("0"); print(a+("."+b if b else "")+"Z")' "$occurred")
@@ -48,9 +62,25 @@ for table in impression_evidence journal billing_outbox; do
 done
 # Let the independent periodic worker reclaim an issued but unbilled grant.
 client expire
-# Also create a canonical reservation without a grant through the existing
-# restricted trader API (simulates a failed delivery stage).
-docker compose exec -T db bash -c 'PGPASSWORD="$ADTECH_TRADER_PASSWORD" psql -X -h 127.0.0.1 -U preview_trader -d adtech -v ON_ERROR_STOP=1 -qAt -c "SELECT adtech_budget.record_auction_decision('\''preview'\'','\''unissued'\'','\''i'\'','\''USD'\'',0,'\''cfg'\'','\''mock'\'','\''mock-bid'\'','\''c'\'','\''v1'\'',101); SELECT adtech_budget.reserve_candidate('\''preview'\'','\''c'\'','\''unissued'\'','\''i'\'','\''USD'\'',101,'\''v1'\'','\''mock'\'','\''mock-bid'\'')"'
+# Simulate a failed delivery stage using the same restricted claim / record /
+# canonical reserve capabilities. No legacy trader exists in this preview.
+version=$(sql "SELECT runtime_version FROM adtech_budget.auction_admission_epoch WHERE tenant_id='preview' AND generation=1")
+[[ "$version" =~ ^runtime-sha256:[a-f0-9]{64}$ ]]
+# Each psql command is separately committed; never hold a transaction across DSP.
+fenced_sql() {
+  docker compose exec -T db bash -c 'PGPASSWORD="$ADTECH_TRADER_PASSWORD" psql -X -h 127.0.0.1 -U preview_trader -d adtech -v ON_ERROR_STOP=1 -qAt -c "$1"' -- "$1"
+}
+token=$(printf 'a%.0s' {1..64})
+[[ "$(fenced_sql "SELECT adtech_budget.claim_first_auction('preview','unissued','i','USD',0,'$version',1,'preview-worker','$token')")" == t ]]
+[[ "$(fenced_sql "SELECT count(*) FROM adtech_budget.record_claimed_auction('preview','unissued','i','USD',0,'$version',1,'preview-worker','$token','mock','mock-bid','c','v1',101)")" == 1 ]]
+fenced_sql "SELECT adtech_budget.reserve_canonical_candidate('preview','c','unissued','i','USD',101,'v1','mock','mock-bid')" >/dev/null
+# Direct legacy record and arbitrary reserve must be denied by this login.
+if fenced_sql "SELECT adtech_budget.record_auction_decision('preview','legacy-bypass','i','USD',0,'$version',NULL,NULL,NULL,NULL,NULL)" >/dev/null 2>&1; then
+  echo 'legacy record unexpectedly accessible' >&2; exit 1
+fi
+if fenced_sql "SELECT adtech_budget.reserve_candidate('preview','c','legacy-bypass','i','USD',101,'v1','mock','mock-bid')" >/dev/null 2>&1; then
+  echo 'legacy reserve unexpectedly accessible' >&2; exit 1
+fi
 for _ in $(seq 1 90); do
   if [[ "$(sql "SELECT count(*) FROM adtech_budget.reservation WHERE tenant_id='preview' AND auction_id IN ('expires','unissued') AND state='released'")" == 2 ]]; then break; fi
   sleep 1
@@ -64,11 +94,14 @@ client prometheus
 # Outbox is durable but no external publisher is enabled in this preview.
 [[ "$(sql "SELECT count(*) FROM adtech_budget.billing_outbox WHERE tenant_id='preview' AND acked_at IS NULL AND claim_token IS NULL AND attempts=0")" == 1 ]]
 # DB volume restart must retain the committed ledger, not reinitialize.
-docker compose restart db
+docker compose restart db config
 for _ in $(seq 1 30); do
-  if [[ "$(sql "SELECT ready AND schema_version=17 FROM public.preview_bootstrap" 2>/dev/null || true)" == t ]]; then break; fi
+  if [[ "$(sql "SELECT ready AND schema_version=17 FROM public.preview_bootstrap" 2>/dev/null || true)" == t && "$(config_sql "SELECT ready AND schema_version=7 FROM public.preview_config_bootstrap" 2>/dev/null || true)" == t ]]; then break; fi
   sleep 1
 done
+[[ "$(config_sql "SELECT ready AND schema_version=7 FROM public.preview_config_bootstrap")" == t ]]
+docker compose restart policy
+client ready
 [[ "$(sql "SELECT reserved_nano||':'||consumed_nano FROM adtech_budget.account WHERE tenant_id='preview'")" == 0:101 ]]
 [[ "$(sql "SELECT count(*) FROM adtech_budget.reconciliation_violations")" == 0 ]]
 [[ "$(sql "SELECT count(*) FROM adtech_budget.billing_outbox WHERE tenant_id='preview' AND acked_at IS NULL AND claim_token IS NULL AND attempts=0")" == 1 ]]

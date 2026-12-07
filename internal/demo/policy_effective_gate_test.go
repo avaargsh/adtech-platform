@@ -99,4 +99,3 @@ func TestEffectiveAuctionGateRejectsExpiredReadAndSameGenerationReplacement(t *t
  send(ctx,http.MethodPost,"/v1/auction",http.StatusOK)
  if served!=1{t.Fatalf("recovered request count %d",served)}
 }
-

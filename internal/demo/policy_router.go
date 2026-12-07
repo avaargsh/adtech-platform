@@ -54,4 +54,3 @@ func NewEffectivePolicyAuctionRouter(limit int,history *decision.HistoricalReade
 		return gate,nil
 	})
 }
-

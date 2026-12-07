@@ -3,7 +3,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"encoding/hex"
 	"errors"
 	"flag"
@@ -24,7 +23,7 @@ func main() {
 	if err := run(); err != nil { log.Fatal(err) }
 }
 func run() error {
-	mode := flag.String("mode", "gateway", "gateway, mock-dsp or policy")
+	mode := flag.String("mode", "policy", "gateway, mock-dsp, policy, configure-preview or legacy-policy (test only)")
 	listen := flag.String("listen", "", "literal loopback address; default depends on mode")
 	endpoint := flag.String("dsp", "http://127.0.0.1:8081/bid", "trusted synthetic DSP endpoint")
 	currency := flag.String("currency", "USD", "mock DSP currency")
@@ -41,11 +40,21 @@ func run() error {
 	case "gateway":
 		if *listen == "" { *listen = "127.0.0.1:8080" }
 		h, err = demo.Trading(*endpoint, *admission, *fanout, *timeout)
+	case "configure-preview":
+		if err := previewFlags(false); err != nil { return err }
+		return configurePreview(ctx)
 	case "policy":
+		if err := previewFlags(true); err != nil { return err }
 		if *listen == "" { *listen = "127.0.0.1:8080" }
 		if err := demo.ValidateListen(*listen); err != nil { return err }
 		var closePools func()
-		h, closePools, err = policyRuntime(ctx,*endpoint,*currency,*admission,*fanout,*timeout)
+		h, closePools, err = effectivePreviewRuntime(ctx)
+		if closePools != nil { defer closePools() }
+	case "legacy-policy":
+		if *listen == "" { *listen = "127.0.0.1:8080" }
+		if err := demo.ValidateListen(*listen); err != nil { return err }
+		var closePools func()
+		h, closePools, err = legacyPolicyRuntime(ctx,*endpoint,*currency,*admission,*fanout,*timeout)
 		if closePools != nil { defer closePools() }
 	case "mock-dsp":
 		if *listen == "" { *listen = "127.0.0.1:8081" }
@@ -61,25 +70,25 @@ func run() error {
 	return demo.Serve(ctx, l, h)
 }
 
-func policyRuntime(ctx context.Context,endpoint,currency string,admission,fanout int,timeout time.Duration)(http.Handler,func(),error){
+func legacyPolicyRuntime(ctx context.Context,endpoint,currency string,admission,fanout int,timeout time.Duration)(http.Handler,func(),error){
  secret,err:=hex.DecodeString(os.Getenv("ADTECH_DEMO_HMAC_HEX"))
  if err!=nil{return nil,nil,errors.New("invalid policy demo HMAC secret encoding")}
  c:=demo.PolicyConfig{Endpoint:endpoint,Currency:currency,Admission:admission,Fanout:fanout,DemandTimeout:timeout,DBTimeout:time.Second,
   Tenant:os.Getenv("ADTECH_DEMO_TENANT"),Campaign:os.Getenv("ADTECH_DEMO_CAMPAIGN"),Contract:os.Getenv("ADTECH_DEMO_CONTRACT"),Version:os.Getenv("ADTECH_DEMO_CONFIG"),Creative:os.Getenv("ADTECH_DEMO_CREATIVE"),KeyID:os.Getenv("ADTECH_DEMO_KEY_ID"),Secret:secret}
- names:=[]string{"ADTECH_DEMO_TRADER_DSN","ADTECH_DEMO_DELIVERY_DSN","ADTECH_DEMO_BILLING_DSN"}
- seen:=map[string]bool{}
- pools:=make([]*sql.DB,0,3)
- closePools:=func(){for _,db:=range pools{_ = db.Close()}}
- for _,name:=range names{
-  dsn:=os.Getenv(name)
-  if dsn==""||seen[dsn]{closePools();return nil,nil,errors.New("three distinct demo DSNs required")}
-  seen[dsn]=true
-  db,err:=sql.Open("postgres",dsn)
-  if err!=nil{closePools();return nil,nil,errors.New("invalid policy database configuration")}
-  db.SetMaxOpenConns(8);db.SetMaxIdleConns(4);db.SetConnMaxLifetime(5*time.Minute)
-  pools=append(pools,db)
- }
- h,err:=demo.PolicyTrading(ctx,c,pools[0],pools[1],pools[2])
+ pools,closePools,err:=capabilityPools("ADTECH_DEMO_","TRADER","DELIVERY","BILLING")
+ if err!=nil{return nil,nil,err}
+ h,err:=demo.PolicyTrading(ctx,c,pools["TRADER"],pools["DELIVERY"],pools["BILLING"])
  if err!=nil{closePools();return nil,nil,err}
  return h,closePools,nil
+}
+
+// Effective policy settings come from the registered manifest, not old CLI
+// flags. Reject overrides rather than silently pretending to apply them.
+func previewFlags(listenAllowed bool) error {
+	var invalid bool
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name != "mode" && !(listenAllowed && f.Name == "listen") { invalid = true }
+	})
+	if invalid || flag.NArg() != 0 { return errors.New("preview settings are manifest-bound; unsupported command override") }
+	return nil
 }

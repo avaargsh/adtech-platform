@@ -24,7 +24,8 @@ Prerequisites: Docker Engine with Compose v2, OpenSSL and a shell. Use a new pro
 ```sh
 sh ops/preview/init-env.sh
 docker compose build dsp
-docker compose up -d --wait --no-build db dsp policy reclaimer
+docker compose up -d --wait --no-build db config dsp policy reclaimer
+docker compose run --rm -T --no-deps configure
 docker compose run --rm -T --no-deps client ready
 docker compose run --rm -T --no-deps client authorize
 ```
@@ -45,7 +46,7 @@ docker compose --profile monitoring up -d prometheus
 docker compose run --rm -T --no-deps client prometheus
 ```
 
-The current V0.3 development source bootstrap requires schema 17 (the frozen V0.2 preview at ebd15a5 uses schema 14) and restricted source logins. The consumer uses a separate database and its own schema 1. No automatic upgrade of existing volumes is provided. No host port is published; all processes in the shared loopback namespace must be trusted. Keep the generated .env private and with its volumes.
+The V0.3 preview uses one source schema 17, a separate configuration database at schema 7, and an optional independent consumer at schema 1. The explicit configure command registers the fixed synthetic manifest, publishes and verifies its projection, waits for the worker's ACK, activates generation 1 and projects the source epoch. The policy process uses only the restricted claimed trader; historical replay and signed billing share the same HTTP service. The frozen V0.2 preview at ebd15a5 uses schema 14. No automatic upgrade of existing volumes is provided. No host port is published; all processes in the shared loopback namespace must be trusted. Keep the generated .env private and with its volumes.
 
 ### Engineering evidence and operations
 
