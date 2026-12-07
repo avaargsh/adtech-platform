@@ -19,6 +19,7 @@ import (
  "unicode/utf8"
 
  "github.com/avaargsh/adtech-platform/internal/policyservice"
+ "github.com/avaargsh/adtech-platform/internal/producerkey"
 )
 
 const MaxBody = 16 << 10
@@ -32,7 +33,6 @@ type Handler struct {
  timeout time.Duration
  now func()time.Time
 }
-var keyPattern=regexp.MustCompile("^[A-Za-z0-9_-]{1,64}$")
 var uuidPattern=regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 var hexPattern=regexp.MustCompile("^[0-9a-f]{64}$")
 func validID(s string)bool{return len(s)>0&&len(s)<=128&&utf8.ValidString(s)&&strings.TrimSpace(s)==s&&!strings.ContainsRune(s,0)}
@@ -40,7 +40,7 @@ func New(p Poster,credentials map[string]Credential,limit int,timeout time.Durat
  if p==nil||len(credentials)==0||len(credentials)>MaxCredentials||limit<1||limit>4096||timeout<=0||timeout>5*time.Second{return nil,errors.New("invalid impression configuration")}
  snapshot:=make(map[string]Credential,len(credentials))
  for id,c:=range credentials{
-  if !keyPattern.MatchString(id)||!validID(c.TenantID)||!validID(c.CreativeID)||len(c.Secret)<32||len(c.Secret)>128{return nil,errors.New("invalid producer credential")}
+  if !producerkey.Valid(id)||!validID(c.TenantID)||!validID(c.CreativeID)||len(c.Secret)<32||len(c.Secret)>128{return nil,errors.New("invalid producer credential")}
   c.Secret=append([]byte(nil),c.Secret...)
   snapshot[id]=c
  }
@@ -54,7 +54,7 @@ func header(r *http.Request,name string)string{
 func(h *Handler) authenticate(r *http.Request,raw []byte)(Credential,bool){
  id,stamp,sig:=header(r,"X-Adtech-Key-ID"),header(r,"X-Adtech-Timestamp"),header(r,"X-Adtech-Signature")
  c,ok:=h.credentials[id]
- if !ok||!keyPattern.MatchString(id)||!hexPattern.MatchString(sig)||len(stamp)>12{return Credential{},false}
+ if !ok||!producerkey.Valid(id)||!hexPattern.MatchString(sig)||len(stamp)>12{return Credential{},false}
  sec,err:=strconv.ParseInt(stamp,10,64)
  if err!=nil||sec<=0||strconv.FormatInt(sec,10)!=stamp{return Credential{},false}
  age:=h.now().Sub(time.Unix(sec,0))
