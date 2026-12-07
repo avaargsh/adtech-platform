@@ -182,3 +182,70 @@ These booleans do not establish sufficient sample size or real model quality.
 The established 60/20/20 boundaries, row labels, and scenario versions remain
 the sole dataset contract. This absorbs the replay verification and split
 diagnostics of #133 without introducing a second dataset package or CLI.
+
+## Historical market quantiles and spend comparison (AD-ALG-003b)
+
+```sh
+go run ./cmd/rtb-sim -scenario-version rtb-sim/v2 -seed 42 -requests 10000 \
+  -budget-nano 3000000000 -market-validation-seed 101 -market-eval-seed 202
+```
+
+No additional proposal arithmetic module or serving path is introduced.
+The existing observed-label response estimator and first-price replay are
+reused. Historical market evidence in the **training scenario only** gives
+the minimum focal winning price (including floor and deterministic identity
+tie rules). The same 60% training prefix used for fitting CTR/CVR estimates
+the empirical distribution in each of six context groups. For each group,
+the report records nearest-rank quantiles 10/25/50/75/90/100, the historical
+threshold price and the count of historical auctions winnable at that
+price. The distribution assumes fully observed competing offers: it is
+synthetic benchmark evidence, not an available production feature.
+
+At inference the candidate is min(frozen modeled conversion value,
+historical context quantile price). Current competitors, current floor,
+oracle probabilities and outcomes are not passed to this proposal. Existing
+prefix pacing and global budget admission remain authoritative for the
+synthetic replay. This is a quantile-based first-price shading baseline,
+not a calibrated probability-of-win model for real exchanges.
+
+The quantile grid is fixed before experiments. A distinct validation
+seed runs all six paced candidates at a common budget cap; choose maximum
+conversions, then lower spend, then lower quantile. Only that frozen choice
+is evaluated on each independent holdout. The report contains training,
+validation and evaluation digests, fitted rates, historical group evidence,
+all validation summaries, and fixed, learned-paced and market-paced holdout
+summaries. No held-out selection or re-fitting. Scores use synthetic
+immediate response labels; no actual financial authority.
+
+The spend comparison is against learned-paced: it is marked comparable
+only if both realized spends are positive and their absolute difference is
+no greater than floor(1% of the larger realized spend), in integer nano
+currency units. The conversion-count delta is omitted otherwise. This is
+a predeclared tolerance, not exact spend matching or a causal test.
+
+### Executed synthetic experiment
+
+Go 1.27.4; 10,000 requests per seed, train 42, validation 101, held-out
+seeds 202 and 303, per-policy evaluation cap CNY 3; one synthetic CNY of
+value per conversion. Validation chose quantile 50, converting 185 times
+on 2.998196301 CNY. Candidates at 10, 25, 75, 90 and 100 converted 32, 101,
+173, 159 and 159 times respectively.
+
+| Evaluation seed | Policy | Wins | Conversions | Spend (CNY) | Synthetic ROAS |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 202 | fixed | 344 | 7 | 0.137600000 | 50.8721 |
+| 202 | learned-paced | 995 | 1 | 2.993584500 | 0.3340 |
+| 202 | market-paced | 4229 | 181 | 2.999360316 | 60.3462 |
+| 303 | fixed | 303 | 9 | 0.121200000 | 74.2574 |
+| 303 | learned-paced | 976 | 2 | 2.997897940 | 0.6671 |
+| 303 | market-paced | 4230 | 175 | 2.999795567 | 58.3373 |
+
+Both comparisons versus learned-paced meet the 1% spend tolerance. Fixed
+spends substantially less and is not comparable. The original learned-paced
+baseline overbids relative to the generated market; the historical cap
+reduces overbidding and changes context selection under pacing. The large
+synthetic improvement is **not** a real-world conversion lift, benchmark
+against an optimized commercial DSP, calibrated win probability, or evidence
+of causal advertising effectiveness. A fresh synthetic holdout and eventually
+authorized logged auction feedback with censoring-aware estimation would be
+needed for stronger conclusions.
