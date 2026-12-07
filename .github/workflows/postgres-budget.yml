@@ -365,7 +365,7 @@ jobs:
           ADTECH_RECLAIMER_DSN: postgres://adtech_reclaimer_test:test-only@localhost:5432/adtech_test?sslmode=disable
           ADTECH_RECLAIMER_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_test?sslmode=disable
         run: |
-          psql -X -v ON_ERROR_STOP=1 -f migrations/0014_reclaim_rotation.sql
+          bash tests/postgres/schema14_upgrade_preservation.sh
           go test -count=1 -v ./internal/reclaim
           go build -o "$RUNNER_TEMP/adtech-reclaimer" ./cmd/adtech-reclaimer
           "$RUNNER_TEMP/adtech-reclaimer" -tenant sweep-test -batch 1 -once
