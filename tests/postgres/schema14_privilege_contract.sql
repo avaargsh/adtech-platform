@@ -26,6 +26,7 @@ BEGIN
    ('adtech_lease_reclaimer_test','reclaimer',true),
    ('adtech_budget_outbox','outbox',false),('adtech_outbox_test','outbox',true)
  ) v(name,cap,login_expected) LEFT JOIN pg_roles p ON p.rolname=v.name
+ ORDER BY v.login_expected,v.name
  LOOP
    IF r.oid IS NULL OR r.rolcanlogin IS DISTINCT FROM r.login_expected
    OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls THEN
