@@ -277,7 +277,11 @@ calibrated commercial-exchange win model. Ties choose the lower bid, then the
 lower quantile. A candidate with no positive expected surplus abstains.
 
 The proposal reads only the frozen training response model, historical
-market curve, pre-auction placement/device context and conversion value.
+market curve, pre-auction placement/device context and conversion value. The
+response value is the simulator's smoothed six-group `BidModel`; it does not
+consume the separate calibrated logistic `predict.CalibratedArtifact` from
+#132 because the two feature schemas are not yet aligned. No calibration or
+model-artifact interoperability is claimed.
 Current competitor offers, current floor, current outcomes, oracle response
 probabilities and validation/test labels do not enter the proposal. Existing
 first-price clearing, global budget and request-prefix pacing remain the
