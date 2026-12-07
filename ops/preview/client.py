@@ -62,6 +62,22 @@ def main():
         assert post("/v1/impressions", event, signed(event))[0] == 200
         assert post("/v1/impressions", event, signed(event))[0] == 200
         print("PASS: restart replay and signed billing")
+    elif phase == "metrics":
+        with OPENER.open(BASE + "/metrics", timeout=3) as resp:
+            assert resp.status == 200
+            content = resp.read().decode()
+        for sample in [
+            'adtech_http_requests_total{route="auction",outcome="2xx"} 1',
+            'adtech_http_requests_total{route="impression",outcome="2xx"} 2',
+            'adtech_http_requests_total{route="impression",outcome="4xx"} 1',
+            'adtech_http_request_duration_seconds_count{route="impression"} 3',
+        ]:
+            assert sample in content.splitlines(), sample
+        for pool in ("trader", "delivery", "billing"):
+            assert f'adtech_db_open_connections{{pool="{pool}"}}' in content
+        for secret in ("event-paid", "preview_trader", "authorization_id", "X-Adtech-Signature"):
+            assert secret not in content
+        print("PASS: process-local HTTP and database pool metrics after restart")
     elif phase == "expire":
         auction("expires")
     else:
