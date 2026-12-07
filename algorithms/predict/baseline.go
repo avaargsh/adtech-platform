@@ -37,6 +37,7 @@ type Report struct {
 	Config  contextdata.Config `json:"config"`
 	CTR     TaskReport         `json:"ctr"`
 	CVR     TaskReport         `json:"conditional_cvr"`
+	JointConversion []Evaluation `json:"joint_conversion"`
 }
 
 type example struct {
@@ -230,6 +231,13 @@ func Run(ds contextdata.Dataset) (Report, error) {
 			}
 			t.Evaluations = append(t.Evaluations, e)
 		}
+	}
+	for _, s := range ds.Splits[1:] {
+		e, err := evaluateJoint(out.CTR.Model, out.CVR.Model, s)
+		if err != nil {
+			return Report{}, err
+		}
+		out.JointConversion = append(out.JointConversion, e)
 	}
 	return out, nil
 }
