@@ -622,3 +622,26 @@ jobs:
           go test -count=1 -v ./internal/decision -run '^TestPostgresHistoricalRuntimeReader$'
           go test -count=1 -v ./internal/demo -run '^TestPostgresHistoricalDecisionRuntime$'
           go test -count=1 -v ./internal/demo -run '^TestPostgresACKHistoricalDecisionRuntime$'
+      - name: Verify fenced single-worker runtime activation
+        env:
+          ADTECH_RUNTIME_ACTIVATION_TEST: '1'
+          ADTECH_PROJECTION_WRITER_DSN: postgres://adtech_projection_writer_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+          ADTECH_PROJECTION_READER_DSN: postgres://adtech_projection_reader_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+          ADTECH_PROJECTION_PUBLISHER_DSN: postgres://adtech_projection_publisher_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+          ADTECH_PROJECTION_CONTROLLER_DSN: postgres://adtech_projection_controller_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+          ADTECH_PROJECTION_CONFIG_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+          ADTECH_RUNTIME_WRITER_DSN: postgres://adtech_runtime_writer_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+          ADTECH_RUNTIME_READER_DSN: postgres://adtech_runtime_reader_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+          ADTECH_RUNTIME_ACTIVATION_DSN: postgres://adtech_runtime_activation_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+          ADTECH_RUNTIME_ACK_DSN: postgres://adtech_runtime_ack_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+          ADTECH_POLICY_INSTALLER_DSN: postgres://adtech_policy_installer_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_POLICY_VERIFIER_DSN: postgres://adtech_policy_verifier_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_POLICY_INSTALL_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_POLICY_GATEWAY_TRADER_DSN: postgres://adtech_go_trader:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_POLICY_DELIVERY_DSN: postgres://adtech_policy_delivery_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_POLICY_BILLING_DSN: postgres://adtech_policy_evidence_test:test-only@localhost:5432/adtech_test?sslmode=disable
+        run: |
+          export PGDATABASE=adtech_projection_config_test
+          psql -X -v ON_ERROR_STOP=1 -f migrations/config/0007_runtime_activation.sql
+          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_runtime_activation_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_runtime_activator"
+          go test -count=1 -v ./internal/demo -run '^TestPostgresRuntimeActivation$'

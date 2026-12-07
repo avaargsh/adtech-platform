@@ -234,3 +234,38 @@ advances without any ACK row. A different tenant can publish while this
 head is held. The fixture asserts source confirmation through the trusted
 controller capability, so the existing source/handler gate is still
 required. This test adds no activation or source schema change.
+
+## Single-worker control activation selection (config 0007 candidate)
+
+Activation is intentionally separate from preparation. The synthetic candidate
+selects exactly one acknowledged worker instance for one tenant/desired
+generation. It inserts immutable evidence referencing the exact ACK identity,
+which is already linked to a registered manifest and confirmation. The
+restricted activator cannot write ACKs, publish, read raw tables or load
+credentials. Exact same-current retries converge; a different prepared worker
+for the same generation conflicts. To replace the selected worker, publish a
+new generation (even when the snapshot and runtime digests are unchanged).
+This deliberate single-worker fail-closed contract is not a rolling deployment,
+HA election, health check or multi-worker serving roster.
+
+The activation writer first reads the exact canonical ACK through the
+independent runtime reader, then commits the exact tuple under the same
+publication head lock. Missing, malformed, stale or conflicting evidence
+cannot produce a successful typed activation. Trusted direct SQL can still
+assert a selection for structurally correlated but noncanonical ACKs; the
+current Go activation reader restores both canonical documents and refuses
+such evidence. A rolled-back activation stays invisible to other connections.
+On a newer committed desired generation, current activation reads return
+absence until that generation is explicitly activated; there is no silent
+fallback. Historical immutable receipts remain in control storage.
+
+The PG15/16 integration stages real source projection confirmations and builds
+handlers without invoking them, tests absent ACKs, exact retry and conflicting
+workers, rollback and observed publisher/activation backend contention with
+both commit and rollback, same-digest supersession, readback via a fresh pool,
+permissions, noncanonical activation rejection, unavailable read and zero financial drift. The control migration does not change
+source schema 16 (the independent #104 upgrade) or V0.2. A current selection can become stale immediately
+after read or commit. Do not use it as a request-level gate: traffic admission,
+in-flight drain, source-side fencing and committed historical replay need an
+explicit protocol. No listener, traffic authorization, process authentication
+or live funds are introduced.
