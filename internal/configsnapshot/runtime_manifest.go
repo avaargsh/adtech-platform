@@ -11,6 +11,8 @@ import (
  "net/url"
  "strconv"
  "time"
+
+ "github.com/avaargsh/adtech-platform/internal/producerkey"
 )
 
 const MaxRuntimeBytes = 4096
@@ -72,7 +74,7 @@ func CompileRuntime(s *Snapshot,d RuntimeDraft)(*RuntimeManifest,error){
  if err!=nil{return nil,err}
  routes:=verified.Routes()
  if len(routes)!=1||routes[0].BidderID!="mock"{return nil,errors.New("unsupported runtime routes")}
- if !validRuntimeEndpoint(d.Endpoint)||!validID(d.KeyID)||!validID(d.CredentialRevision)||
+ if !validRuntimeEndpoint(d.Endpoint)||!producerkey.Valid(d.KeyID)||!validID(d.CredentialRevision)||
   d.Admission<1||d.Admission>4096||d.Fanout<1||d.Fanout>64||
   d.DemandTimeout<=0||d.DemandTimeout>time.Second||d.DBTimeout<=0||d.DBTimeout>2*time.Second{
   return nil,errors.New("invalid synthetic runtime configuration")
@@ -114,4 +116,19 @@ func(p *PolicyInstaller) InstallVerified(ctx context.Context,m *RuntimeManifest,
  if err!=nil{return 0,err}
  if p==nil||p.db==nil{return 0,errors.New("missing policy installer database")}
  return p.Install(ctx,verified.Version(),s)
+}
+
+// Draft returns the exact supported runtime settings only after revalidating
+// the manifest against independently trusted identity and projection. It
+// exposes credential references, never credential values.
+func(m *RuntimeManifest) Draft(s *Snapshot,expectedTenant,expectedVersion string)(RuntimeDraft,error){
+ if m==nil||m.TenantID()!=expectedTenant||m.Version()!=expectedVersion{
+  return RuntimeDraft{},errors.New("runtime manifest metadata mismatch")
+ }
+ verified,err:=RestoreRuntime(s,expectedTenant,expectedVersion,m.Canonical())
+ if err!=nil{return RuntimeDraft{},err}
+ var doc runtimeDocument
+ if err:=json.Unmarshal(verified.canonical,&doc);err!=nil{return RuntimeDraft{},errors.New("invalid verified runtime document")}
+ return RuntimeDraft{Endpoint:doc.Endpoint,KeyID:doc.KeyID,CredentialRevision:doc.CredentialRevision,
+  Admission:doc.Admission,Fanout:doc.Fanout,DemandTimeout:doc.DemandTimeout,DBTimeout:doc.DBTimeout},nil
 }
