@@ -26,11 +26,16 @@ type Decision struct {
 	Reason            Reason
 }
 
-// Propose rounds expected value down, applies the bid cap, then rejects bids
-// below the floor or above the supplied budget snapshot. One micro-CPM equals
-// one nano currency unit per impression. No currency conversion is performed.
+// Propose is the unshaded expected-value policy.
 func Propose(i Input) (Decision, error) {
+	return ProposeWithShading(i, probabilityScale)
+}
+
+// ProposeWithShading applies a [0, 10000] basis-point discount to expected
+// value before the campaign cap, floor and remaining-budget gates.
+func ProposeWithShading(i Input, shadingBPS int64) (Decision, error) {
 	if i.CTRBPS < 0 || i.CTRBPS > probabilityScale || i.CVRBPS < 0 || i.CVRBPS > probabilityScale ||
+		shadingBPS < 0 || shadingBPS > probabilityScale ||
 		i.ConversionValueNano <= 0 || i.ConversionValueNano > MaxValueNano ||
 		i.MaxBidMicroCPM <= 0 || i.MaxBidMicroCPM > MaxValueNano || i.RemainingNano < 0 || i.FloorMicroCPM < 0 {
 		return Decision{}, fmt.Errorf("invalid offline bid input")
@@ -40,8 +45,9 @@ func Propose(i Input) (Decision, error) {
 	v := i.ConversionValueNano
 	// Split the multiplication to keep all intermediate values within int64.
 	expected := (v/scale)*product + (v%scale)*product/scale
+	shaded := expected * shadingBPS / probabilityScale
 	d := Decision{ExpectedValueNano: expected}
-	bid := min(expected, i.MaxBidMicroCPM)
+	bid := min(shaded, i.MaxBidMicroCPM)
 	switch {
 	case bid == 0:
 		d.Reason = ZeroValue
