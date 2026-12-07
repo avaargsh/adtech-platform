@@ -175,7 +175,31 @@ client ready
 [[ "$(sql "SELECT count(*) FROM adtech_budget.reconciliation_violations")" == 0 ]]
 [[ "$(sql "SELECT count(*) FROM adtech_budget.billing_outbox WHERE tenant_id='preview' AND acked_at IS NULL AND claim_token IS NULL AND attempts=0")" == 1 ]]
 # Start the optional delivery profile only after proving the source row is pending.
+# A mis-mounted source migration tree must be rejected without any DB
+# connection. This uses the actual consumer bootstrap in a networkless,
+# read-only disposable container, not a second migration implementation.
+if diagnostic=$(docker run --rm --network none --read-only --entrypoint bash \
+  -v "$PWD/migrations:/consumer:ro" \
+  -v "$PWD/ops/preview/consumer-bootstrap.sh:/bootstrap.sh:ro" \
+  postgres:16-bookworm /bootstrap.sh 2>&1); then
+  echo 'consumer bootstrap accepted source migrations' >&2; exit 1
+fi
+[[ "$diagnostic" == 'Preview consumer migration count mismatch: expected 1, found 17' ]]
 docker compose --profile delivery up -d --wait --wait-timeout 120 --no-build consumer publisher
+# An already initialized volume must still reject incomplete credentials
+# before attempting a migration or emitting a password value.
+if diagnostic=$(docker compose --profile delivery exec -T consumer env -u ADTECH_INBOX_PASSWORD bash /docker-entrypoint-initdb.d/10-bootstrap.sh 2>&1); then
+  echo 'consumer bootstrap accepted missing credential' >&2; exit 1
+fi
+[[ "$diagnostic" == 'Missing or invalid preview consumer credential: ADTECH_INBOX_PASSWORD' ]]
+[[ "$(inbox "SELECT count(*)=1 AND bool_and(rolcanlogin AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)
+  AND pg_has_role(rolname,'adtech_inbox_consumer','USAGE')
+  AND has_function_privilege(rolname,'adtech_inbox.accept_ledger_posted(text,text,jsonb)','EXECUTE')
+  AND has_table_privilege(rolname,'adtech_inbox.ledger_receipt','SELECT')
+  AND NOT has_table_privilege(rolname,'adtech_inbox.ledger_receipt','INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+  AND NOT has_any_column_privilege(rolname,'adtech_inbox.ledger_receipt','INSERT,UPDATE,REFERENCES'))
+  FROM pg_roles WHERE left(rolname,8)='preview_'")" == t ]]
+echo 'PASS: consumer preflight and restricted append-only service capability'
 for _ in $(seq 1 40); do
   if [[ "$(sql "SELECT count(*) FROM adtech_budget.billing_outbox WHERE tenant_id='preview' AND event_id='event-paid' AND acked_at IS NOT NULL")" == 1 ]]; then break; fi
   sleep 1
