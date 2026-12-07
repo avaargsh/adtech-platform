@@ -11,7 +11,21 @@ fi
 sql(){ docker compose exec -T db psql -X -U postgres -d adtech -v ON_ERROR_STOP=1 -qAt -c "$1"; }
 inbox(){ docker compose --profile delivery exec -T consumer psql -X -U postgres -d adtech_consumer -v ON_ERROR_STOP=1 -qAt -c "$1"; }
 client(){ docker compose run --rm -T --no-deps client "$@"; }
-trap 'docker compose --profile monitoring --profile delivery logs --no-color dsp policy reclaimer prometheus publisher consumer || true; docker compose --profile monitoring --profile delivery down -v --remove-orphans' EXIT
+# Keep the original failure visible even if diagnostics or cleanup fails.
+# This script runs only in a disposable project, not against production DBs.
+cleanup(){
+  local status=$?
+  trap - EXIT
+  if (( status != 0 )); then
+    docker compose --profile monitoring --profile delivery ps -a || true
+    docker compose --profile monitoring --profile delivery logs --no-color db dsp policy reclaimer prometheus publisher consumer || true
+  fi
+  local cleanup_status=0
+  docker compose --profile monitoring --profile delivery down -v --remove-orphans || cleanup_status=$?
+  if (( status != 0 )); then exit "$status"; fi
+  exit "$cleanup_status"
+}
+trap cleanup EXIT
 docker compose build dsp
 docker compose up -d --wait --wait-timeout 120 --no-build db dsp policy reclaimer
 client ready
