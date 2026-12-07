@@ -4,7 +4,17 @@ set -euo pipefail
 # Fail if the expected exact migration set is absent or a competing migration appears.
 expected=(0001_budget_reservation.sql 0002_atomic_billing.sql 0003_financial_roles.sql 0004_reconciliation.sql 0005_candidate_binding.sql 0006_auction_decision.sql 0007_delivery_authorization.sql 0008_authorization_reclaim.sql 0009_delivery_policy_binding.sql 0010_authorized_billing.sql 0011_reservation_lease.sql 0012_reclaim_discovery.sql 0013_outbox_delivery.sql 0014_reclaim_rotation.sql 0015_policy_projection_installation.sql 0016_historical_decision_runtime.sql 0017_decision_admission_fence.sql)
 actual=(/migrations/*.sql)
-[[ "${#actual[@]}" -eq "${#expected[@]}" ]]
+if [[ "${#actual[@]}" -ne "${#expected[@]}" ]]; then
+  printf 'Preview source migration count mismatch: expected %d, found %d\n' "${#expected[@]}" "${#actual[@]}" >&2
+  exit 1
+fi
+# Diagnose the exact allowlist mismatch before applying any migration.
+for migration in "${expected[@]}"; do
+  if [[ ! -f "/migrations/$migration" ]]; then
+    printf 'Missing required preview source migration: %s\n' "$migration" >&2
+    exit 1
+  fi
+done
 for migration in "${expected[@]}"; do
   psql -X -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" -f "/migrations/$migration"
 done
