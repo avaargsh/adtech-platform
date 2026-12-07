@@ -43,10 +43,12 @@ PostgreSQL integration runs cover PostgreSQL 15 and 16.
 | DB stage attribution | #60 1e1189a | [PG run 47752314933](https://github.com/avaargsh/adtech-platform/actions/runs/47752314933): 512 successful operations, eight independent accounts vs one hot account |
 | Optional account admission | #69 61663f2; main alignment dcbe533 | [original run 47753884962](https://github.com/avaargsh/adtech-platform/actions/runs/47753884962), [aligned run 47755185370](https://github.com/avaargsh/adtech-platform/actions/runs/47755185370) |
 
-Original #69 measured 1024 unique identities, all completed, no exhausted
-retries or financial drift. Limit 2 increased arithmetic mean unique
-throughput about 14% in each CI environment, but 653 HTTP attempts for 256
-identities (397 generic HTTP 503 responses). Keep admission default disabled;
+The aligned #69 push run 47755178255 measured 1024 unique identities,
+all completed, zero exhaustion and zero financial drift. Limit 2 improved
+matched goodput by 4.93–22.17%, but worsened P99 in all four cohorts and
+required 86–147 retries per 64 identities. The aligned PR run also observed
+8/64 exhausted identities in PG15 limit 1 trial 0; successful push results
+do not establish reliable completion across repeated runs. Keep admission default disabled;
 no production tuning or capacity claim. The #69 code is separate from #74
 8c8ddeb and must not be advertised as included until its exact blobs and
 combined CI are confirmed.
@@ -73,7 +75,7 @@ The smoke test destroys its project's volumes; use a separate fresh
 disposable checkout/project with generated credentials and no valuable data.
 
 ```sh
-COMPOSE_PROJECT_NAME=adtech-rc-test-$(date +%s) bash tests/smoke/compose_preview.sh
+COMPOSE_PROJECT_NAME=adtech-preview-test-$(date +%s) bash tests/smoke/compose_preview.sh
 ```
 
 Stop services without deleting data with `docker compose --profile delivery
