@@ -364,3 +364,53 @@ standalone history-first tests are retained.
 This is an in-process opt-in composition, not a live listener, source-side
 generation fence, global first-decision serialization, worker lease,
 authenticated identity or liveness. No production latency or traffic claim.
+
+## Source-local first-auction admission (opt-in V0.3)
+
+The control effective receipt is not a source write fence. Source migration
+0017 adds a separate, append-only source epoch receipt, bound to an installed,
+verified policy projection, and an append-only first-auction claim by
+(tenant, auction, impression). A restricted admission projector supplies
+the exact independently verified effective generation, runtime/snapshot
+digests and selected worker set, with an explicit expected source generation.
+The projector is a trusted assertion boundary, not worker authentication or
+a distributed transaction. No automatic control-to-source projection is
+wired in this candidate.
+
+For a projected tenant, epoch CAS, first claim, claimed record and legacy
+record share a short transaction-scoped tenant lock. A source epoch never
+rewinds; same digests under a fresh generation still fence old workers.
+READ COMMITTED is mandatory for these writes; repeatable-read snapshots
+must not bypass a newer epoch. Unprojected tenants keep the legacy record
+path; after an epoch is present the old record function rejects direct
+writes, including previously admitted legacy proposals.
+
+The explicit fenced gateway first reads a canonical committed decision,
+then attempts a new claim if absent. Only a newly committed claim grants
+one demand fan-out; a conflicting or already claimed request fails closed.
+It does not hold a source transaction during demand. Before recording the
+decision it rechecks the source epoch, selected worker, normalized request
+and private claim token in a new transaction. A stale in-flight proposal
+cannot create a decision. The original canonical reserve/authorize path
+runs only after successful commit. A previously committed decision may
+finish idempotent delivery under its original version, including via the
+separate restricted historical replay path.
+
+An uncertain claim, timeout, process failure or subsequent epoch change
+can leave an uncommitted claim permanently blocked. No automatic reclaim,
+timeout-based token reuse or second demand call is authorized. Operational
+recovery/reconciliation is deferred; this sacrifices availability to
+avoid duplicate demand while outcome is unknown. The source epoch does
+not fence an already committed canonical reservation/authorization,
+does not prove global atomic control/source cutover, and does not prevent
+legacy handlers from calling demand before the now-fenced record fails.
+Use only the explicit fenced gateway on the new path. Migration 0017 alone
+does not activate any tenant or change V0.2 releases. Compose schema 17
+still runs the unfenced synthetic preview, using disposable fresh volumes.
+
+PG15/16 acceptance additionally fingerprints the existing 12 tables over
+the quiescent 16-to-17 upgrade, tests actual independent restricted sessions,
+simultaneous claims, same-digest generation advance while a mock demand
+request is blocked, legacy bypass/role/isolation rejection, exact replay,
+four claims (including an abandoned claim), four decisions (two no-fill),
+two grants, 202 synthetic reserved nano and no billing/ledger drift.
