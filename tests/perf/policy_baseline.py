@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bounded loopback policy auction benchmark; disposable PostgreSQL only.
+"""Bounded legacy-policy regression benchmark; disposable PostgreSQL only.
 
 Measure client-observed HTTP latency (including new TCP connection), no
 billing traffic. Compare fresh authorization and exact durable replay with
@@ -112,7 +112,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="policy-perf-") as directory:
         try:
             dsp, endpoint = start(directory, "mock-dsp", "-price", "0.000101")
-            proc, base = start(directory, "policy", "-dsp", endpoint+"/bid",
+            proc, base = start(directory, "legacy-policy", "-dsp", endpoint+"/bid",
                                "-timeout", "1s", "-admission", "16", "-fanout", "16")
             warmup = request(base, "warmup")
             assert warmup["ok"], warmup
