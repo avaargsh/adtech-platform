@@ -152,3 +152,24 @@ jobs:
         run: bash tests/postgres/terminal_race.sh
       - name: Verify backend termination before and after commit
         run: bash tests/postgres/session_failure.sh
+      - name: Verify durable canonical auction decision
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f migrations/0006_auction_decision.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/postgres/auction_decision.sql
+      - name: Concurrent different candidates converge on one decision
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          psql -X -At -v ON_ERROR_STOP=1 -c "SET ROLE adtech_budget_trader; SELECT bidder_id,bid_id,price_micro_cpm FROM adtech_budget.record_auction_decision('decision-race','a','i','USD',100,'cfg1','dsp-a','bid-a','c','v1',1000)" > "$tmp/a" &
+          a=$!
+          psql -X -At -v ON_ERROR_STOP=1 -c "SET ROLE adtech_budget_trader; SELECT bidder_id,bid_id,price_micro_cpm FROM adtech_budget.record_auction_decision('decision-race','a','i','USD',100,'cfg1','dsp-b','bid-b','c','v1',2000)" > "$tmp/b" &
+          b=$!
+          wait "$a"
+          wait "$b"
+          diff -u "$tmp/a" "$tmp/b"
+          grep -Ex 'dsp-a\|bid-a\|1000|dsp-b\|bid-b\|2000' "$tmp/a"
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.auction_decision WHERE tenant_id='decision-race'" | grep -x 1
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reservation WHERE tenant_id='decision-race'" | grep -x 0
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
