@@ -27,7 +27,7 @@ type admissionBidder func(context.Context, demand.Request)(demand.Quote,bool,err
 func (f admissionBidder) Bid(ctx context.Context,r demand.Request)(demand.Quote,bool,error){return f(ctx,r)}
 
 func TestPostgresSourceAuctionAdmission(t *testing.T) {
-	if os.Getenv("ADTECH_SOURCE_ADMISSION_TEST")!="1" { t.Skip("explicit disposable schema17 integration required") }
+	if os.Getenv("ADTECH_SOURCE_ADMISSION_TEST")!="1" { t.Skip("explicit disposable schema18 admission/observer integration required") }
 	ctx,cancel:=context.WithTimeout(context.Background(),45*time.Second)
 	defer cancel()
 	open:=func(key string)*sql.DB{
@@ -54,6 +54,26 @@ func TestPostgresSourceAuctionAdmission(t *testing.T) {
 	projector,err:=decision.NewEpochProjector(projectDB)
 	if err!=nil{t.Fatal(err)}
 	const tenant="source-auction-admission-go"
+	observerDB:=open("ADTECH_ADMISSION_OBSERVER_DSN")
+	observer,err:=decision.NewAdmissionObserver(ctx,observerDB,tenant)
+	if err!=nil{t.Fatal(err)}
+	for _,db:=range []*sql.DB{admin,legacyDB,aDB,projectDB}{
+		if _,err:=decision.NewAdmissionObserver(ctx,db,tenant);err==nil{t.Fatal("non-observer pool accepted")}
+	}
+	// A login with the correct role but additional authority is not a reader.
+	for _,change:=range [][2]string{
+		{"GRANT EXECUTE ON FUNCTION adtech_budget.reserve_candidate(text,text,text,text,text,bigint,text,text,text) TO adtech_admission_observer_test","REVOKE EXECUTE ON FUNCTION adtech_budget.reserve_candidate(text,text,text,text,text,bigint,text,text,text) FROM adtech_admission_observer_test"},
+		{"GRANT SELECT(token_digest) ON adtech_budget.auction_admission_claim TO adtech_admission_observer_test","REVOKE SELECT(token_digest) ON adtech_budget.auction_admission_claim FROM adtech_admission_observer_test"},
+		{"GRANT adtech_budget_delivery TO adtech_admission_observer_test","REVOKE adtech_budget_delivery FROM adtech_admission_observer_test"},
+	}{
+		if _,err:=admin.ExecContext(ctx,change[0]);err!=nil{t.Fatal(err)}
+		_,badErr:=decision.NewAdmissionObserver(ctx,observerDB,tenant)
+		unsafeLookup,lookupErr:=observer.Lookup(ctx,"absent","i",auction.Request{Currency:"USD",Floor:1})
+		unsafeList,listErr:=observer.OldestUnresolved(ctx,time.Now(),1)
+		if _,err:=admin.ExecContext(ctx,change[1]);err!=nil{t.Fatal(err)}
+		if badErr==nil||lookupErr==nil||unsafeLookup.State!=""||listErr==nil||unsafeList!=nil{t.Fatal("observer privilege drift accepted")}
+	}
+	if _,err:=decision.NewAdmissionObserver(ctx,observerDB,tenant);err!=nil{t.Fatal(err)}
 	if _,err:=admin.ExecContext(ctx,"INSERT INTO adtech_budget.account(tenant_id,campaign_id,currency,limit_nano) VALUES($1,'campaign','USD',1000)",tenant);err!=nil{t.Fatal(err)}
 	s,d:=policyManifestFixture(t,tenant,"http://127.0.0.1:8080/bid")
 	m,err:=configsnapshot.CompileRuntime(s,d)
@@ -66,6 +86,19 @@ func TestPostgresSourceAuctionAdmission(t *testing.T) {
 	request:=func(id string)decision.Request{
 		return decision.Request{TenantID:tenant,AuctionID:id,ImpressionID:"i",ConfigVersion:m.Version(),Auction:auction.Request{Currency:"USD",Floor:1}}
 	}
+	observe:=func(id string,state decision.AdmissionState,current,claimed int64)decision.AdmissionObservation{
+		t.Helper()
+		r:=request(id)
+		got,err:=observer.Lookup(ctx,r.AuctionID,r.ImpressionID,r.Auction)
+		if err!=nil||got.State!=state||got.SourceGeneration!=current||got.ClaimGeneration!=claimed||got.ClosedGeneration!=0{
+			t.Fatalf("admission observation %s: %+v %v, want %s %d %d",id,got,err,state,current,claimed)
+		}
+		if (claimed>0)!=(!got.ClaimedAt.IsZero())||(claimed>0&&got.ClaimRuntime!=m.Version()){
+			t.Fatalf("claim evidence mismatch: %+v",got)
+		}
+		return got
+	}
+	observe("absent",decision.AdmissionAbsent,0,0)
 	legacy,err:=decision.New(legacyDB)
 	if err!=nil{t.Fatal(err)}
 	// A preexisting legacy committed no-fill survives the first source epoch;
@@ -74,6 +107,8 @@ func TestPostgresSourceAuctionAdmission(t *testing.T) {
 	if _,err:=legacy.Record(ctx,legacyReq,nil);err!=nil{t.Fatal(err)}
 	other:=request("legacy");other.TenantID="source-unfenced-go"
 	if _,err:=legacy.Record(ctx,other,nil);err!=nil{t.Fatal(err)}
+	if got:=observe("preexisting",decision.AdmissionCommittedNoFill,0,0);got.DecisionRuntime!=m.Version(){t.Fatal("legacy decision runtime lost")}
+	observe("legacy",decision.AdmissionAbsent,0,0) // same key only exists in another tenant
 	fenced:=func(db *sql.DB,g int64,worker string)*decision.FencedStore{
 		t.Helper()
 		f,err:=decision.NewFencedStore(db,tenant,g,m.Version(),worker)
@@ -86,6 +121,19 @@ func TestPostgresSourceAuctionAdmission(t *testing.T) {
 	if c,err:=a.Claim(ctx,request("absent"));err==nil||c!=nil{t.Fatal("no epoch granted admission")}
 	one:=sourceEpoch(1,0,"worker-b","worker-a")
 	if err:=projector.Project(ctx,one);err!=nil{t.Fatal(err)}
+	observe("absent",decision.AdmissionAbsent,1,0)
+	for _,query:=range []string{
+		"SELECT * FROM adtech_budget.auction_admission_claim",
+		"SELECT * FROM adtech_budget.auction_decision",
+		"SELECT adtech_budget.claim_first_auction('t','a','i','USD',1,'r',1,'w','token')",
+		"SELECT adtech_budget.reserve_candidate('t','c','a','i','USD',1,'v','b','bid')",
+		"SELECT adtech_budget.project_auction_admission_epoch('t',1,0,'o','r','s',NULL,NULL)",
+	}{
+		_,err:=observerDB.ExecContext(ctx,query);code(err,"42501")
+	}
+	for _,db:=range []*sql.DB{aDB,projectDB,legacyDB}{
+		_,err:=db.ExecContext(ctx,"SELECT * FROM adtech_budget.observe_auction_admission($1,'absent','i','USD',1)",tenant);code(err,"42501")
+	}
 	if err:=projector.Project(ctx,sourceEpoch(1,0,"worker-a","worker-b"));err!=nil{t.Fatal(err)}
 	code(projector.Project(ctx,sourceEpoch(1,0,"worker-a")),"23505")
 	badBytes:=one;badBytes.Canonical=append([]byte(nil),one.Canonical...);badBytes.Canonical[0]^=1
@@ -139,6 +187,9 @@ func TestPostgresSourceAuctionAdmission(t *testing.T) {
 		}
 	}
 	if count!=1{t.Fatalf("concurrent first claims=%d",count)}
+	observe("claim-race",decision.AdmissionUnresolvedCurrent,1,1)
+	conflict:=auction.Request{Currency:"USD",Floor:2}
+	if got,err:=observer.Lookup(ctx,"claim-race","i",conflict);err==nil||got.State!=""{t.Fatal("claim request conflict accepted")}else{code(err,"23505")}
 	otherStore:=a
 	if winner.store==a{otherStore=b}
 	if _,err:=otherStore.Commit(ctx,winner.claim,nil);err==nil{t.Fatal("opaque claim transferred to another store")}
@@ -150,6 +201,8 @@ func TestPostgresSourceAuctionAdmission(t *testing.T) {
 	code(err,"23514")
 	if res,err:=winner.store.Commit(ctx,winner.claim,nil);err!=nil||res.Winner!=nil{t.Fatalf("canonical no-fill %v",err)}
 	if res,found,err:=b.Read(ctx,request("claim-race"));err!=nil||!found||res.Winner!=nil{t.Fatalf("committed no-fill unavailable: %v",err)}
+	if got:=observe("claim-race",decision.AdmissionCommittedNoFill,1,1);got.DecisionRuntime!=m.Version(){t.Fatal("no-fill version lost")}
+	if got,err:=observer.Lookup(ctx,"claim-race","i",auction.Request{Currency:"EUR",Floor:1});err==nil||got.State!=""{t.Fatal("decision request conflict accepted")}else{code(err,"23505")}
 
 	firstEntered,firstRelease:=make(chan struct{}),make(chan struct{})
 	staleEntered,staleRelease:=make(chan struct{}),make(chan struct{})
@@ -194,19 +247,28 @@ func TestPostgresSourceAuctionAdmission(t *testing.T) {
 	first:=make(chan *httptest.ResponseRecorder,1)
 	go func(){first<-send(ga,"same")}()
 	wait(firstEntered)
+	observe("same",decision.AdmissionUnresolvedCurrent,1,1)
+	var cutoff time.Time
+	if err:=admin.QueryRowContext(ctx,"SELECT clock_timestamp()").Scan(&cutoff);err!=nil{t.Fatal(err)}
+	pendingRows,err:=observer.OldestUnresolved(ctx,cutoff,10)
+	if err!=nil||len(pendingRows)!=1||pendingRows[0].AuctionID!="same"||pendingRows[0].Observation.State!=decision.AdmissionUnresolvedCurrent{t.Fatalf("in-flight backlog %+v %v",pendingRows,err)}
 	want(send(gb,"same"),503)
 	if calls.Load()!=1{t.Fatal("duplicate worker entered demand")}
 	close(firstRelease)
 	granted:=finished(first);want(granted,200)
+	if got:=observe("same",decision.AdmissionCommittedWinner,1,1);got.DecisionRuntime!=m.Version(){t.Fatal("winner version lost")}
 	replay:=send(gb,"same");want(replay,200)
 	if replay.Body.String()!=granted.Body.String()||!strings.Contains(granted.Body.String(),"DELIVERY_AUTHORIZED")||calls.Load()!=1{t.Fatal("canonical grant replay changed")}
 	stale:=make(chan *httptest.ResponseRecorder,1)
 	go func(){stale<-send(ga,"stale")}()
 	wait(staleEntered)
+	observe("stale",decision.AdmissionUnresolvedCurrent,1,1)
 	// Same digest, NEW generation: source cutover must proceed while demand
 	// waits (nothing holds the source transaction lock during the call).
 	two:=sourceEpoch(2,1,"worker-b")
 	if err:=projector.Project(ctx,two);err!=nil{t.Fatal(err)}
+	observe("stale",decision.AdmissionUnresolvedStale,2,1)
+	observe("same",decision.AdmissionCommittedWinner,2,1)
 	close(staleRelease)
 	want(finished(stale),503)
 	want(send(ga,"never-admitted"),503)
@@ -234,6 +296,12 @@ func TestPostgresSourceAuctionAdmission(t *testing.T) {
 		if err:=pending.QueryRowContext(ctx,"SELECT pg_backend_pid()").Scan(&projectorPID);err!=nil{t.Fatal(err)}
 		var generation int64
 		if err:=pending.QueryRowContext(ctx,projectSQL,tenant,three.Generation,three.Expected,three.OperationID,three.Runtime,three.Snapshot,three.Canonical,pq.Array(three.Workers)).Scan(&generation);err!=nil||generation!=3{t.Fatalf("pending epoch %d %v",generation,err)}
+		// A read-only observer sees the last committed snapshot even while
+		// the pending projector holds the tenant admission lock.
+		readCtx,readCancel:=context.WithTimeout(ctx,2*time.Second)
+		got,readErr:=observer.Lookup(readCtx,id,"i",request(id).Auction)
+		readCancel()
+		if readErr!=nil||got.SourceGeneration!=2||got.State!=decision.AdmissionUnresolvedCurrent{t.Fatalf("pending epoch leaked or blocked observer: %+v %v",got,readErr)}
 		done:=make(chan error,1)
 		go func(){_,err:=next.Commit(ctx,claim,nil);done<-err}()
 		deadline:=time.Now().Add(5*time.Second)
@@ -256,6 +324,31 @@ func TestPostgresSourceAuctionAdmission(t *testing.T) {
 	if err:=projector.Project(ctx,three);err!=nil{t.Fatal(err)}
 	if _,found,err:=next.Read(ctx,request("cutover-rollback"));err!=nil||!found{t.Fatalf("canonical no-fill after cutover %v %v",found,err)}
 	if _,found,err:=next.Read(ctx,request("cutover-commit"));err!=nil||found{t.Fatalf("stale commit persisted %v %v",found,err)}
+	observe("cutover-rollback",decision.AdmissionCommittedNoFill,3,2)
+	observe("cutover-commit",decision.AdmissionUnresolvedStale,3,2)
+	observe("stale",decision.AdmissionUnresolvedStale,3,1)
+	observe("never-admitted",decision.AdmissionAbsent,3,0)
+	if err:=admin.QueryRowContext(ctx,"SELECT clock_timestamp()").Scan(&cutoff);err!=nil{t.Fatal(err)}
+	rows,err:=observer.OldestUnresolved(ctx,cutoff,100)
+	if err!=nil||len(rows)!=2{t.Fatalf("unresolved sample %+v %v",rows,err)}
+	seen:=map[string]bool{}
+	for _,row:=range rows{
+		if row.Observation.State!=decision.AdmissionUnresolvedStale||row.Observation.SourceGeneration!=3||row.ImpressionID!="i"||row.Auction.Currency!="USD"||row.Auction.Floor!=1{t.Fatalf("bad backlog row %+v",row)}
+		seen[row.AuctionID]=true
+	}
+	if !seen["stale"]||!seen["cutover-commit"]{t.Fatalf("unexpected backlog %+v",rows)}
+	limited,err:=observer.OldestUnresolved(ctx,cutoff,1)
+	if err!=nil||len(limited)!=1||limited[0].AuctionID!=rows[0].AuctionID||!limited[0].Observation.ClaimedAt.Equal(rows[0].Observation.ClaimedAt){t.Fatalf("limit/order %+v %v",limited,err)}
+	empty,err:=observer.OldestUnresolved(ctx,rows[0].Observation.ClaimedAt.Add(-time.Microsecond),100)
+	if err!=nil||len(empty)!=0{t.Fatalf("cutoff ignored %+v %v",empty,err)}
+	if got,err:=observer.OldestUnresolved(ctx,cutoff,101);err==nil||got!=nil{t.Fatal("oversized backlog accepted")}
+	_,err=observerDB.ExecContext(ctx,"SELECT * FROM adtech_budget.list_unresolved_auction_admissions($1,$2,101)",tenant,cutoff);code(err,"23514")
+	cancelled,cancelRead:=context.WithCancel(ctx);cancelRead()
+	if got,err:=observer.Lookup(cancelled,"stale","i",request("stale").Auction);err==nil||got.State!=""{t.Fatal("cancelled observation appeared authoritative")}
+	if err:=observerDB.Close();err!=nil{t.Fatal(err)}
+	if got,err:=observer.Lookup(ctx,"stale","i",request("stale").Auction);err==nil||got.State!=""{t.Fatal("observer outage appeared absent")}
+	if got,err:=observer.OldestUnresolved(ctx,cutoff,10);err==nil||got!=nil{t.Fatal("observer outage appeared empty")}
+	if calls.Load()!=3{t.Fatal("observation changed demand call count")}
 	var claims,decisions,grants,reserved,consumed,journal,drift int64
 	err=admin.QueryRowContext(ctx,`SELECT
 	 (SELECT count(*) FROM adtech_budget.auction_admission_claim WHERE tenant_id=$1),
