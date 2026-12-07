@@ -1,0 +1,20 @@
+name: Trading process smoke
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build demo
+        run: go build -o "$RUNNER_TEMP/adtech-demo" ./cmd/adtech-demo
+      - name: Independent process smoke
+        run: python3 tests/smoke/trading_process.py "$RUNNER_TEMP/adtech-demo"
