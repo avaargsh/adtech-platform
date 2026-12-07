@@ -75,3 +75,46 @@ func TestRTBReportCLIRejectsInvalidFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestRTBBenchmarkCLI(t *testing.T) {
+	cfg := simulator.DefaultConfig()
+	cfg.ScenarioVersion = simulator.ContextVersion
+	cfg.Requests = 5000
+	cfg.FixedBidMicroCPM = 850000
+	cfg.BudgetNano = 10_000_000_000
+	r, err := simulator.Run(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "source.json")
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	base := []string{"-mode", "rtb-benchmark", "-rtb-source", path, "-rtb-strategy", "fixed-v1"}
+	var out, diag bytes.Buffer
+	args := append(append([]string{}, base...), "-holdout-seeds", "43,44")
+	if run(args, &out, &diag) != 0 {
+		t.Fatal(diag.String())
+	}
+	var report predict.RTBBenchmarkReport
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.Version != predict.RTBBenchmarkVersion || report.Aggregate.HoldoutCount != 2 || report.Holdouts[0].Seed != 43 || report.Fit.CTR.CalibrationN == 0 {
+		t.Fatal("incomplete benchmark report")
+	}
+	if _, err := predict.DecodeCalibratedArtifact(out.Bytes()); err == nil {
+		t.Fatal("benchmark report accepted as scoring artifact")
+	}
+	for _, extra := range [][]string{nil, {"-holdout-seeds", "42,44"}, {"-holdout-seeds", "43,43"}, {"-holdout-seeds", "43,44", "-device", "mobile"}} {
+		out.Reset()
+		diag.Reset()
+		if run(append(append([]string{}, base...), extra...), &out, &diag) == 0 || out.Len() != 0 || diag.Len() == 0 {
+			t.Fatal("invalid benchmark arguments accepted", extra)
+		}
+	}
+}

@@ -16,7 +16,9 @@ import (
 const maxRequestBytes = 1 << 20
 
 
-func rejectDuplicateJSONKeys(raw []byte) error {
+// All request JSON field names are ASCII lower snake_case. Reject aliases
+// before encoding/json can match them case-insensitively.
+func rejectAmbiguousJSONKeys(raw []byte) error {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	var value func() error
@@ -40,6 +42,11 @@ func rejectDuplicateJSONKeys(raw []byte) error {
 				key, ok := keyToken.(string)
 				if !ok {
 					return fmt.Errorf("JSON object key is not a string")
+				}
+				for _, c := range key {
+					if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' {
+						return fmt.Errorf("noncanonical JSON object key %q", key)
+					}
 				}
 				if _, exists := seen[key]; exists {
 					return fmt.Errorf("duplicate JSON object key %q", key)
@@ -115,7 +122,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(input) == 0 || len(input) > maxRequestBytes {
 		return fail(fmt.Errorf("request must be between 1 byte and %d bytes", maxRequestBytes))
 	}
-	if err := rejectDuplicateJSONKeys(input); err != nil {
+	if err := rejectAmbiguousJSONKeys(input); err != nil {
 		return fail(err)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(input))

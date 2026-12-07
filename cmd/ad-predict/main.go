@@ -51,7 +51,7 @@ func loadCalibratedArtifact(path string) (predict.CalibratedArtifact, error) {
 func run(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("ad-predict", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	mode := flags.String("mode", "report", "report, artifact, calibrated-artifact, score, calibrated-score, propose, benchmark or rtb-report (offline only)")
+	mode := flags.String("mode", "report", "report, artifact, calibrated-artifact, score, calibrated-score, propose, benchmark, rtb-report or rtb-benchmark (offline only)")
 	rtbSource := flags.String("rtb-source", "", "replay-verified rtb-sim/v2 paired report JSON file")
 	rtbStrategy := flags.String("rtb-strategy", "", "one observed behavior strategy: fixed-v1 or expected-value-v1")
 	path := flags.String("artifact", "", "canonical model JSON file")
@@ -72,24 +72,27 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fail := func(err error) int { fmt.Fprintln(stderr, err); return 1 }
 	if flags.NArg() != 0 { return fail(fmt.Errorf("unexpected positional arguments")) }
 	hasProposalArgs := *candidateID != "" || *valueNano != 0 || *maxBid != 0 || *remaining != -1 || *floor != -1 || *shading != 10000
+	isRTB := *mode == "rtb-report" || *mode == "rtb-benchmark"
 	var invalidRTBFlags bool
 	flags.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "mode":
 		case "rtb-source", "rtb-strategy":
-			invalidRTBFlags = invalidRTBFlags || *mode != "rtb-report"
-		default:
+			invalidRTBFlags = invalidRTBFlags || !isRTB
+		case "holdout-seeds":
 			invalidRTBFlags = invalidRTBFlags || *mode == "rtb-report"
+		default:
+			invalidRTBFlags = invalidRTBFlags || isRTB
 		}
 	})
 	if invalidRTBFlags {
-		return fail(fmt.Errorf("RTB source/strategy flags are exclusive to rtb-report mode"))
+		return fail(fmt.Errorf("incompatible RTB benchmark/report flags"))
 	}
 	var raw []byte
 	switch *mode {
-	case "rtb-report":
+	case "rtb-report", "rtb-benchmark":
 		if *rtbSource == "" || *rtbStrategy == "" {
-			return fail(fmt.Errorf("rtb-report requires rtb-source and rtb-strategy"))
+			return fail(fmt.Errorf("RTB modes require rtb-source and rtb-strategy"))
 		}
 		f, err := os.Open(*rtbSource)
 		if err != nil {
@@ -100,7 +103,17 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if err != nil {
 			return fail(err)
 		}
-		report, err := predict.RunRTB(source, simulator.Strategy(*rtbStrategy))
+		var report any
+		strategy := simulator.Strategy(*rtbStrategy)
+		if *mode == "rtb-benchmark" {
+			seeds, parseErr := parseHoldoutSeeds(*holdoutSeeds)
+			if parseErr != nil {
+				return fail(parseErr)
+			}
+			report, err = predict.BenchmarkRTB(source, strategy, seeds)
+		} else {
+			report, err = predict.RunRTB(source, strategy)
+		}
 		if err != nil {
 			return fail(err)
 		}

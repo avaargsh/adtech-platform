@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/avaargsh/adtech-platform/algorithms/addecision"
@@ -86,5 +87,28 @@ func TestCLIRejectsDuplicateJSONKeysWithoutOutput(t *testing.T) {
 		if code := run([]string{"-artifact", path}, bytes.NewBufferString(input), &out, &diag); code == 0 || out.Len() != 0 || diag.Len() == 0 {
 			t.Fatalf("duplicate JSON key accepted: %s", input)
 		}
+	}
+}
+
+func TestCLIRejectsCaseAliasedJSONKeysWithoutOutput(t *testing.T) {
+	path := artifactFile(t)
+	candidate := `{"id":"x","context":{"device":"mobile","placement":"feed","category":"grocery"},"conversion_value_nano":1000000000,"max_bid_micro_cpm":1000000000,"remaining_nano":1000000000,"floor_micro_cpm":1,"shading_bps":10000}`
+	inputs := map[string]string{
+		"top level alias": `{"CANDIDATES":[],"candidates":[` + candidate + `]}`,
+		"candidate alias": `{"candidates":[{"ID":"ignored",` + candidate[1:] + `]}`,
+		"context alias": `{"candidates":[` + strings.Replace(candidate, `"device":"mobile"`, `"DEVICE":"desktop","device":"mobile"`, 1) + `]}`,
+		"budget alias": `{"candidates":[` + strings.Replace(candidate, `"remaining_nano":1000000000`, `"REMAINING_NANO":0,"remaining_nano":1000000000`, 1) + `]}`,
+		"single alias": `{"CANDIDATES":[` + candidate + `]}`,
+		"escaped case alias": `{"candidates":[` + strings.Replace(candidate, `"id":"x"`, `"\u0049D":"ignored","id":"x"`, 1) + `]}`,
+		"escaped duplicate": `{"candidates":[` + strings.Replace(candidate, `"id":"x"`, `"\u0069d":"ignored","id":"x"`, 1) + `]}`,
+		"unicode fold alias": `{"candidates":[` + strings.Replace(candidate, `"shading_bps":10000`, `"ſhading_bps":0,"shading_bps":10000`, 1) + `]}`,
+	}
+	for name, input := range inputs {
+		t.Run(name, func(t *testing.T) {
+			var out, diag bytes.Buffer
+			if code := run([]string{"-artifact", path}, bytes.NewBufferString(input), &out, &diag); code == 0 || out.Len() != 0 || diag.Len() == 0 {
+				t.Fatalf("aliased JSON key accepted: code=%d output=%d diagnostics=%q", code, out.Len(), diag.String())
+			}
+		})
 	}
 }

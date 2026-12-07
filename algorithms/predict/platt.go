@@ -89,15 +89,20 @@ func modelFingerprint(version string, config contextdata.Config, ctr, cvr Model)
 	return hex.EncodeToString(sum[:]), nil
 }
 
+func examplePredictions(m Model, es []example) ([]float64, []bool) {
+	p, y := make([]float64, len(es)), make([]bool, len(es))
+	for i, e := range es {
+		p[i], y[i] = probability(m.Weights, e.x), e.y
+	}
+	return p, y
+}
+
 func predictions(m Model, rows []contextdata.Row, cvr bool) ([]float64, []bool, error) {
 	es, err := examples(rows, cvr)
 	if err != nil {
 		return nil, nil, err
 	}
-	p, y := make([]float64, len(es)), make([]bool, len(es))
-	for i, e := range es {
-		p[i], y[i] = probability(m.Weights, e.x), e.y
-	}
+	p, y := examplePredictions(m, es)
 	return p, y, nil
 }
 
