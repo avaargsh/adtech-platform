@@ -436,3 +436,10 @@ jobs:
           PGDATABASE=adtech_consumer_test psql -X -v ON_ERROR_STOP=1 -f migrations/consumer/0001_ledger_inbox.sql
           psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_inbox_test LOGIN PASSWORD 'test-only' IN ROLE adtech_inbox_consumer"
           go test -count=1 -v ./internal/outbox -run '^TestPostgresInboxRecovery$'
+      - name: Verify actual publisher process crash and durable replay
+        env:
+          ADTECH_OUTBOX_DSN: postgres://adtech_outbox_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_INBOX_DSN: postgres://adtech_inbox_test:test-only@localhost:5432/adtech_consumer_test?sslmode=disable
+        run: |
+          go build -o "$RUNNER_TEMP/adtech-publisher" ./cmd/adtech-publisher
+          bash tests/postgres/outbox_process_recovery.sh "$RUNNER_TEMP/adtech-publisher"
