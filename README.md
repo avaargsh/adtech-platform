@@ -47,6 +47,22 @@ docker compose run --rm -T --no-deps client prometheus
 
 The current V0.3 development source bootstrap requires schema 16 (the frozen V0.2 preview at ebd15a5 uses schema 14) and restricted source logins. The consumer uses a separate database and its own schema 1. No automatic upgrade of existing volumes is provided. No host port is published; all processes in the shared loopback namespace must be trusted. Keep the generated .env private and with its volumes.
 
+### Runtime and product boundaries
+
+The supported runnable reference is the private `adtech-demo -mode policy`
+with the reclaimer and optional publisher/consumer. The candidate-only
+`-mode gateway` and `-mode mock-dsp` are development fixtures, not alternate
+financial authorities. PostgreSQL source migrations, not a Go in-memory
+balance model, define committed financial transitions.
+
+The configuration snapshot, publication, registered manifest, confirmation,
+preparation ACK and historical replay packages are independently tested
+building blocks on main. The disposable Compose profile still uses static
+synthetic configuration; it does not deploy the configuration control
+database, select an effective worker, or route live trading through a
+dynamic serving fence. Do not interpret a successful ACK or a registered
+manifest as permission to serve.
+
 ### Engineering evidence and operations
 
 - [Compose preview runbook](docs/runbooks/compose-preview.md)
@@ -56,7 +72,17 @@ The current V0.3 development source bootstrap requires schema 16 (the frozen V0.
 - [Reservation exposure audit](ops/sql/reservation_backlog.sql)
 - [Outbox backlog audit](ops/sql/outbox_backlog.sql)
 
-CI covers Go validation, independent process smoke, PostgreSQL 15/16 integration, and the disposable Compose lifecycle. The latest accepted integrated baseline is [PR #74](https://github.com/avaargsh/adtech-platform/pull/74); consult the workflow results for the exact revision being used.
+CI covers Go validation, independent process smoke, PostgreSQL 15/16
+financial integration, the independent configuration registry matrix and
+the disposable Compose lifecycle. Accepted V0.3 increments:
+[#85](https://github.com/avaargsh/adtech-platform/pull/85) (schema 15),
+[#98](https://github.com/avaargsh/adtech-platform/pull/98) (runtime registry
+and preparation ACK), and [#106](https://github.com/avaargsh/adtech-platform/pull/106)
+(schema 16 and historical replay). Each was merged with its tested tree
+unchanged. V0.2 stays pinned to its original accepted SHA. Consult CI for
+the exact revision being used; newer code is not automatically accepted.
+See [configuration architecture](docs/architecture/config-snapshot-v1.md)
+and [projection reconciliation](docs/runbooks/config-projection-reconciliation.md).
 
 ### Limits
 

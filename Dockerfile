@@ -2,7 +2,8 @@ FROM golang:1.23-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download && go mod verify
-COPY . .
+COPY cmd/ ./cmd/
+COPY internal/ ./internal/
 RUN CGO_ENABLED=0 go build -trimpath -o /out/adtech-demo ./cmd/adtech-demo && \
     CGO_ENABLED=0 go build -trimpath -o /out/adtech-reclaimer ./cmd/adtech-reclaimer && \
     CGO_ENABLED=0 go build -trimpath -o /out/adtech-publisher ./cmd/adtech-publisher
