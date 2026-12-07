@@ -47,3 +47,27 @@ persisted data to make verification pass. The returned snapshot owns its
 content; callers must not concurrently mutate raw during restoration.
 The fixed v1 golden encoding is covered by tests. This codec is not a
 persistent registry, signature scheme or rollout mechanism.
+
+## Independent registry
+
+Apply `migrations/config/0001_snapshot_registry.sql` in a separate control
+database, not the source financial or consumer database. The schema has a
+NOLOGIN owner, distinct trusted writer and reader capability roles, and
+no public access. Provision runtime logins separately. The registry stores
+exact bytea (not JSONB normalization) by (tenant_id, version), with a
+database SHA-256/length constraint and immutable row trigger. Repeated exact
+writes converge; conflicting bytes fail. A writer transaction with uncertain
+outcome must retry the same identity. The read adapter distinguishes absence
+from failure, verifies every returned payload through Restore, and returns
+no usable snapshot on failure. The SQL writer is trusted; SQL digest and
+size checks do not validate canonical v1 business fields. A caller with that
+capability can store malformed digest-consistent bytes, which Go Restore
+rejects. Neither writer nor reader role establishes tenant authorization.
+There is no mutable active version, policy publication, rollout ACK, cleanup,
+database CONNECT isolation or production migration runner in this step.
+
+The separate config-registry workflow provisions disposable PostgreSQL 15/16
+services, restricted actual login connections, and verifies eight concurrent
+exact writes, read-after-reconnect, absence, direct SQL permission denials,
+digest mismatch rejection and semantic restore rejection. It does not
+change the source migrations or V0.2 Compose profile.
