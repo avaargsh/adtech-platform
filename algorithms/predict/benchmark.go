@@ -2,6 +2,7 @@ package predict
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/avaargsh/adtech-platform/algorithms/contextdata"
 )
@@ -14,10 +15,66 @@ type HoldoutReport struct {
 	CVR  CalibrationTask `json:"conditional_cvr"`
 }
 
+type MetricAggregate struct {
+	Mean float64 `json:"mean"`
+	StdDev float64 `json:"std_dev"`
+	Min float64 `json:"min"`
+	Max float64 `json:"max"`
+}
+
+type MetricsAggregate struct {
+	AUC MetricAggregate `json:"auc"`
+	LogLoss MetricAggregate `json:"log_loss"`
+	Brier MetricAggregate `json:"brier"`
+	ECE MetricAggregate `json:"ece"`
+}
+
+type TaskAggregate struct {
+	Raw MetricsAggregate `json:"raw"`
+	Calibrated MetricsAggregate `json:"calibrated"`
+}
+
+type BenchmarkAggregate struct {
+	HoldoutCount int `json:"holdout_count"`
+	CTR TaskAggregate `json:"ctr"`
+	CVR TaskAggregate `json:"conditional_cvr"`
+}
+
 type BenchmarkReport struct {
-	Version  string          `json:"version"`
-	Artifact Artifact        `json:"artifact"`
+	Version string `json:"version"`
+	Artifact Artifact `json:"artifact"`
 	Holdouts []HoldoutReport `json:"holdouts"`
+	Aggregate BenchmarkAggregate `json:"aggregate"`
+}
+
+func summarize(values []float64) MetricAggregate {
+	if len(values) == 0 { return MetricAggregate{} }
+	out := MetricAggregate{Min: values[0], Max: values[0]}
+	for _, v := range values {
+		out.Mean += v
+		if v < out.Min { out.Min = v }
+		if v > out.Max { out.Max = v }
+	}
+	out.Mean /= float64(len(values))
+	for _, v := range values { d := v-out.Mean; out.StdDev += d*d }
+	out.StdDev = math.Sqrt(out.StdDev / float64(len(values)))
+	return out
+}
+
+func summarizeMetrics(values []Metrics) MetricsAggregate {
+	auc, loss, brier, ece := make([]float64,len(values)), make([]float64,len(values)), make([]float64,len(values)), make([]float64,len(values))
+	for i, v := range values { auc[i], loss[i], brier[i], ece[i] = v.AUC, v.LogLoss, v.Brier, v.Calibration.ECE }
+	return MetricsAggregate{AUC:summarize(auc), LogLoss:summarize(loss), Brier:summarize(brier), ECE:summarize(ece)}
+}
+
+func aggregateTask(holds []HoldoutReport, selectTask func(HoldoutReport) CalibrationTask) TaskAggregate {
+	raw, calibrated := make([]Metrics,len(holds)), make([]Metrics,len(holds))
+	for i, hold := range holds { task := selectTask(hold); raw[i], calibrated[i] = task.Raw, task.Calibrated }
+	return TaskAggregate{Raw:summarizeMetrics(raw), Calibrated:summarizeMetrics(calibrated)}
+}
+
+func aggregateHoldouts(holds []HoldoutReport) BenchmarkAggregate {
+	return BenchmarkAggregate{HoldoutCount:len(holds), CTR:aggregateTask(holds,func(h HoldoutReport) CalibrationTask{return h.CTR}), CVR:aggregateTask(holds,func(h HoldoutReport) CalibrationTask{return h.CVR})}
 }
 
 // Benchmark freezes LR weights after training and Platt parameters after
@@ -97,5 +154,6 @@ func Benchmark(cfg contextdata.Config, seeds []uint64) (BenchmarkReport, error) 
 		}
 		out.Holdouts = append(out.Holdouts, item)
 	}
+	out.Aggregate = aggregateHoldouts(out.Holdouts)
 	return out, nil
 }

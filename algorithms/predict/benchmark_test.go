@@ -71,7 +71,7 @@ func TestAggregateHoldoutMetricsUsesPopulationDeviation(t *testing.T) {
 	}
 	check("CTR raw AUC", got.CTR.Raw.AUC, .7, math.Sqrt(.08/3), .5, .9)
 	check("CTR raw LogLoss", got.CTR.Raw.LogLoss, .7, math.Sqrt(.08/3), .5, .9)
-	check("CTR raw Brier", got.CTR.Raw.Brier, .2, math.Sqrt(.02/300), .1, .3)
+	check("CTR raw Brier", got.CTR.Raw.Brier, .2, math.Sqrt(.02/3), .1, .3)
 	check("CTR raw ECE", got.CTR.Raw.ECE, .06, math.Sqrt(.0018/3), .03, .09)
 	check("CTR calibrated LogLoss", got.CTR.Calibrated.LogLoss, .7, math.Sqrt(.02/3), .6, .8)
 }
