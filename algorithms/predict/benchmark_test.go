@@ -37,7 +37,7 @@ func TestFrozenMultiSeedEvaluation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Artifact != reversed.Artifact || !reflect.DeepEqual(got.Holdouts[0], reversed.Holdouts[2]) ||
+	if got.Artifact != reversed.Artifact || !reflect.DeepEqual(got.Aggregate, reversed.Aggregate) || !reflect.DeepEqual(got.Holdouts[0], reversed.Holdouts[2]) ||
 		!reflect.DeepEqual(got.Holdouts[2], reversed.Holdouts[0]) {
 		t.Fatal("holdout order affected learned parameters or scores")
 	}
@@ -55,9 +55,9 @@ func TestBenchmarkRejectsInvalidSeeds(t *testing.T) {
 
 func TestAggregateHoldoutMetricsUsesPopulationDeviation(t *testing.T) {
 	holds := []HoldoutReport{
-		{CTR: CalibrationTask{Raw: Metrics{AUC: .5, LogLoss: .9, Brier: .3, Calibration: Calibration{ECE: .09}}, Calibrated: Metrics{AUC: .5, LogLoss: .8, Brier: .25, Calibration: Calibration{ECE: .08}}}},
-		{CTR: CalibrationTask{Raw: Metrics{AUC: .7, LogLoss: .7, Brier: .2, Calibration: Calibration{ECE: .06}}, Calibrated: Metrics{AUC: .7, LogLoss: .7, Brier: .20, Calibration: Calibration{ECE: .06}}}},
-		{CTR: CalibrationTask{Raw: Metrics{AUC: .9, LogLoss: .5, Brier: .1, Calibration: Calibration{ECE: .03}}, Calibrated: Metrics{AUC: .9, LogLoss: .6, Brier: .15, Calibration: Calibration{ECE: .04}}}},
+		{CTR: CalibrationTask{Raw: Metrics{AUC: .5, LogLoss: .9, Brier: .3, Calibration: Calibration{ECE: .09}}, Calibrated: Metrics{AUC: .5, LogLoss: .8, Brier: .25, Calibration: Calibration{ECE: .08}}}, CVR: CalibrationTask{Raw: Metrics{AUC: .4, LogLoss: .9, Brier: .3, Calibration: Calibration{ECE: .09}}, Calibrated: Metrics{AUC: .4, LogLoss: .8, Brier: .25, Calibration: Calibration{ECE: .08}}}},
+		{CTR: CalibrationTask{Raw: Metrics{AUC: .7, LogLoss: .7, Brier: .2, Calibration: Calibration{ECE: .06}}, Calibrated: Metrics{AUC: .7, LogLoss: .7, Brier: .20, Calibration: Calibration{ECE: .06}}}, CVR: CalibrationTask{Raw: Metrics{AUC: .6, LogLoss: .7, Brier: .2, Calibration: Calibration{ECE: .06}}, Calibrated: Metrics{AUC: .6, LogLoss: .7, Brier: .20, Calibration: Calibration{ECE: .06}}}},
+		{CTR: CalibrationTask{Raw: Metrics{AUC: .9, LogLoss: .5, Brier: .1, Calibration: Calibration{ECE: .03}}, Calibrated: Metrics{AUC: .9, LogLoss: .6, Brier: .15, Calibration: Calibration{ECE: .04}}}, CVR: CalibrationTask{Raw: Metrics{AUC: .8, LogLoss: .5, Brier: .1, Calibration: Calibration{ECE: .03}}, Calibrated: Metrics{AUC: .8, LogLoss: .6, Brier: .15, Calibration: Calibration{ECE: .04}}}},
 	}
 	got := aggregateHoldouts(holds)
 	if got.HoldoutCount != 3 {
@@ -74,5 +74,7 @@ func TestAggregateHoldoutMetricsUsesPopulationDeviation(t *testing.T) {
 	check("CTR raw Brier", got.CTR.Raw.Brier, .2, math.Sqrt(.02/3), .1, .3)
 	check("CTR raw ECE", got.CTR.Raw.ECE, .06, math.Sqrt(.0018/3), .03, .09)
 	check("CTR calibrated LogLoss", got.CTR.Calibrated.LogLoss, .7, math.Sqrt(.02/3), .6, .8)
+	check("CVR raw AUC", got.CVR.Raw.AUC, .6, math.Sqrt(.08/3), .4, .8)
+	check("CVR calibrated ECE", got.CVR.Calibrated.ECE, .06, math.Sqrt(.0008/3), .04, .08)
 }
 

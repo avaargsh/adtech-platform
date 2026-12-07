@@ -1,4 +1,4 @@
-// ad-predict runs a synthetic CPU benchmark or scores an offline model artifact.
+// ad-predict runs synthetic CPU model benchmarks or scores an offline model artifact.
 package main
 
 import (
@@ -16,13 +16,19 @@ import (
 
 func parseHoldoutSeeds(raw string) ([]uint64, error) {
 	parts := strings.Split(raw, ",")
-	if len(parts) < 2 || len(parts) > 8 { return nil, fmt.Errorf("holdout seeds must contain 2 to 8 values") }
+	if len(parts) < 2 || len(parts) > 8 {
+		return nil, fmt.Errorf("holdout seeds must contain 2 to 8 values")
+	}
 	out := make([]uint64, len(parts))
 	for i, part := range parts {
 		part = strings.TrimSpace(part)
-		if part == "" { return nil, fmt.Errorf("empty holdout seed") }
+		if part == "" {
+			return nil, fmt.Errorf("empty holdout seed")
+		}
 		seed, err := strconv.ParseUint(part, 10, 64)
-		if err != nil { return nil, fmt.Errorf("invalid holdout seed %q", part) }
+		if err != nil {
+			return nil, fmt.Errorf("invalid holdout seed %q", part)
+		}
 		out[i] = seed
 	}
 	return out, nil
@@ -44,7 +50,7 @@ func loadArtifact(path string) (predict.Artifact, error) {
 func run(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("ad-predict", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	mode := flags.String("mode", "report", "report, artifact or score (offline only)")
+	mode := flags.String("mode", "report", "report, artifact, benchmark or score (offline only)")
 	path := flags.String("artifact", "", "canonical model JSON file")
 	device := flags.String("device", "", "device")
 	placement := flags.String("placement", "", "placement")
@@ -67,7 +73,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	switch *mode {
 	case "report", "artifact":
 		if *path != "" || *device != "" || *placement != "" || *category != "" || *holdoutSeeds != "" {
-			return fail(fmt.Errorf("artifact path and context are only valid in score mode"))
+			return fail(fmt.Errorf("artifact path and scoring context are only valid in their respective modes"))
 		}
 		ds, err := contextdata.Generate(contextdata.DefaultConfig())
 		if err != nil {
@@ -98,13 +104,21 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return fail(fmt.Errorf("artifact path and scoring context are not valid in benchmark mode"))
 		}
 		seedText := *holdoutSeeds
-		if seedText == "" { seedText = "44,45,46" }
+		if seedText == "" {
+			seedText = "44,45,46"
+		}
 		seeds, err := parseHoldoutSeeds(seedText)
-		if err != nil { return fail(err) }
+		if err != nil {
+			return fail(err)
+		}
 		report, err := predict.Benchmark(contextdata.DefaultConfig(), seeds)
-		if err != nil { return fail(err) }
+		if err != nil {
+			return fail(err)
+		}
 		raw, err = json.MarshalIndent(report, "", "  ")
-		if err != nil { return fail(err) }
+		if err != nil {
+			return fail(err)
+		}
 		raw = append(raw, '\n')
 	case "score":
 		if *holdoutSeeds != "" || *path == "" || *device == "" || *placement == "" || *category == "" {

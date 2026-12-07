@@ -10,9 +10,9 @@ import (
 const BenchmarkVersion = "ad-frozen-holdouts/v1"
 
 type HoldoutReport struct {
-	Seed uint64          `json:"seed"`
-	CTR  CalibrationTask `json:"ctr"`
-	CVR  CalibrationTask `json:"conditional_cvr"`
+	Seed uint64 `json:"seed"`
+	CTR CalibrationTask `json:"ctr"`
+	CVR CalibrationTask `json:"conditional_cvr"`
 }
 
 type MetricAggregate struct {
@@ -48,33 +48,64 @@ type BenchmarkReport struct {
 }
 
 func summarize(values []float64) MetricAggregate {
-	if len(values) == 0 { return MetricAggregate{} }
+	if len(values) == 0 {
+		return MetricAggregate{}
+	}
 	out := MetricAggregate{Min: values[0], Max: values[0]}
 	for _, v := range values {
 		out.Mean += v
-		if v < out.Min { out.Min = v }
-		if v > out.Max { out.Max = v }
+		if v < out.Min {
+			out.Min = v
+		}
+		if v > out.Max {
+			out.Max = v
+		}
 	}
 	out.Mean /= float64(len(values))
-	for _, v := range values { d := v-out.Mean; out.StdDev += d*d }
+	for _, v := range values {
+		d := v - out.Mean
+		out.StdDev += d * d
+	}
 	out.StdDev = math.Sqrt(out.StdDev / float64(len(values)))
 	return out
 }
 
 func summarizeMetrics(values []Metrics) MetricsAggregate {
-	auc, loss, brier, ece := make([]float64,len(values)), make([]float64,len(values)), make([]float64,len(values)), make([]float64,len(values))
-	for i, v := range values { auc[i], loss[i], brier[i], ece[i] = v.AUC, v.LogLoss, v.Brier, v.Calibration.ECE }
-	return MetricsAggregate{AUC:summarize(auc), LogLoss:summarize(loss), Brier:summarize(brier), ECE:summarize(ece)}
+	auc := make([]float64, len(values))
+	loss := make([]float64, len(values))
+	brier := make([]float64, len(values))
+	ece := make([]float64, len(values))
+	for i, v := range values {
+		auc[i] = v.AUC
+		loss[i] = v.LogLoss
+		brier[i] = v.Brier
+		ece[i] = v.Calibration.ECE
+	}
+	return MetricsAggregate{
+		AUC: summarize(auc),
+		LogLoss: summarize(loss),
+		Brier: summarize(brier),
+		ECE: summarize(ece),
+	}
 }
 
 func aggregateTask(holds []HoldoutReport, selectTask func(HoldoutReport) CalibrationTask) TaskAggregate {
-	raw, calibrated := make([]Metrics,len(holds)), make([]Metrics,len(holds))
-	for i, hold := range holds { task := selectTask(hold); raw[i], calibrated[i] = task.Raw, task.Calibrated }
-	return TaskAggregate{Raw:summarizeMetrics(raw), Calibrated:summarizeMetrics(calibrated)}
+	raw := make([]Metrics, len(holds))
+	calibrated := make([]Metrics, len(holds))
+	for i, hold := range holds {
+		task := selectTask(hold)
+		raw[i] = task.Raw
+		calibrated[i] = task.Calibrated
+	}
+	return TaskAggregate{Raw: summarizeMetrics(raw), Calibrated: summarizeMetrics(calibrated)}
 }
 
 func aggregateHoldouts(holds []HoldoutReport) BenchmarkAggregate {
-	return BenchmarkAggregate{HoldoutCount:len(holds), CTR:aggregateTask(holds,func(h HoldoutReport) CalibrationTask{return h.CTR}), CVR:aggregateTask(holds,func(h HoldoutReport) CalibrationTask{return h.CVR})}
+	return BenchmarkAggregate{
+		HoldoutCount: len(holds),
+		CTR: aggregateTask(holds, func(h HoldoutReport) CalibrationTask { return h.CTR }),
+		CVR: aggregateTask(holds, func(h HoldoutReport) CalibrationTask { return h.CVR }),
+	}
 }
 
 // Benchmark freezes LR weights after training and Platt parameters after
@@ -140,7 +171,8 @@ func Benchmark(cfg contextdata.Config, seeds []uint64) (BenchmarkReport, error) 
 			if err != nil {
 				return BenchmarkReport{}, err
 			}
-			task.Parameters, task.CalibrationN = parameters[i], counts[i]
+			task.Parameters = parameters[i]
+			task.CalibrationN = counts[i]
 			q := make([]float64, len(p))
 			for j, v := range p {
 				q[j] = parameters[i].apply(v)
