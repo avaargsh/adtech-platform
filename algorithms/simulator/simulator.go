@@ -10,7 +10,6 @@ import (
 	"math/rand/v2"
 
 	"github.com/avaargsh/adtech-platform/internal/auction"
-	"github.com/avaargsh/adtech-platform/internal/budget"
 )
 
 const (
@@ -172,7 +171,8 @@ func propose(cfg Config, strategy Strategy, input Traffic) auction.Price {
 }
 
 func evaluate(cfg Config, strategy Strategy, scenario []fixture) (Result, error) {
-	balance := budget.Balance{Limit: cfg.BudgetNano}
+	// This counter is synthetic experiment state, not a reservation or ledger.
+	var spent int64
 	r := Result{Strategy: strategy, Decisions: make([]Decision, 0, len(scenario))}
 	for _, f := range scenario {
 		// The policy receives only features; market prices and labels do not
@@ -183,7 +183,7 @@ func evaluate(cfg Config, strategy Strategy, scenario []fixture) (Result, error)
 		for _, m := range f.Traffic.Market {
 			bids = append(bids, auction.Bid{BidderID: m.BidderID, BidID: f.Traffic.RequestID, Currency: "CNY", Price: m.MicroCPM})
 		}
-		if int64(d.CandidateMicroCPM) > balance.Limit-balance.Consumed-balance.Reserved {
+		if int64(d.CandidateMicroCPM) > cfg.BudgetNano-spent {
 			d.BudgetBlocked = true
 			r.Summary.BudgetBlocked++
 		} else if d.CandidateMicroCPM > 0 {
@@ -202,14 +202,11 @@ func evaluate(cfg Config, strategy Strategy, scenario []fixture) (Result, error)
 				// Synthetic delivery is immediate and certain after a focal
 				// win. Production authorization and billing are NOT simulated.
 				charge := int64(winner.Price)
-				balance, err = budget.Reserve(balance, charge)
-				if err != nil {
-					return Result{}, fmt.Errorf("reserve %s: %w", f.Traffic.RequestID, err)
+				// Subtract before addition to avoid overflow and fail closed.
+				if charge <= 0 || charge > cfg.BudgetNano-spent {
+					return Result{}, fmt.Errorf("invalid synthetic charge for %s", f.Traffic.RequestID)
 				}
-				balance, _, err = budget.Resolve(balance, budget.Reservation{Amount: charge, State: budget.Reserved}, budget.Consumed)
-				if err != nil {
-					return Result{}, fmt.Errorf("consume %s: %w", f.Traffic.RequestID, err)
-				}
+				spent += charge
 				d.ChargeNano = charge
 				d.Impression, d.Click, d.Conversion = true, f.Click, f.Conversion
 				r.Summary.Wins++
@@ -221,12 +218,12 @@ func evaluate(cfg Config, strategy Strategy, scenario []fixture) (Result, error)
 				}
 			}
 		}
-		d.RemainingNano = balance.Limit - balance.Consumed
+		d.RemainingNano = cfg.BudgetNano - spent
 		r.Decisions = append(r.Decisions, d)
 	}
 	r.Summary.Requests = len(scenario)
-	r.Summary.SpendNano = balance.Consumed
-	r.Summary.RemainingNano = balance.Limit - balance.Consumed
+	r.Summary.SpendNano = spent
+	r.Summary.RemainingNano = cfg.BudgetNano - spent
 	r.Summary.ValueNano = int64(r.Summary.Conversions) * cfg.ConversionValueNano
 	return r, nil
 }
