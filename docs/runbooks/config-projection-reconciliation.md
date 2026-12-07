@@ -223,3 +223,14 @@ SQL-only malformed-manifest ACK is deliberately inserted in a disposable
 fixture; canonical current readback must reject it, even when the stored
 digest matches those bytes. This is a verification of fail-closed readback,
 not proof that privileged SQL assertions are authenticated.
+
+The independent configuration registry PG15/16 gate exercises the reverse
+lock order using restricted ACK and publisher sessions: a tentative ACK
+holds the tenant head while a publisher waits, with actual overlap observed
+via pg_blocking_pids. A separate reader cannot observe uncommitted ACKs.
+When ACK commits, the waiting publication advances the generation and
+retains historical evidence only; when ACK rolls back, the successor
+advances without any ACK row. A different tenant can publish while this
+head is held. The fixture asserts source confirmation through the trusted
+controller capability, so the existing source/handler gate is still
+required. This test adds no activation or source schema change.
