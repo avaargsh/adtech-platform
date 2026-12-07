@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/avaargsh/adtech-platform/internal/adapters/httpdsp"
-	"github.com/avaargsh/adtech-platform/internal/auction"
 	"github.com/avaargsh/adtech-platform/internal/demand"
 	"github.com/avaargsh/adtech-platform/internal/reservation"
 	_ "github.com/lib/pq"
