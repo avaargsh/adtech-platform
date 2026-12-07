@@ -2,6 +2,8 @@ package demo
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"database/sql"
 	"errors"
 	"os"
@@ -192,6 +194,35 @@ func TestPostgresRuntimeActivation(t *testing.T) {
 	_,err = admin.ExecContext(ctx,"DELETE FROM adtech_config.runtime_activation WHERE tenant_id=$1",tenant)
 	code(err,"23514")
 	count(2)
+	// A trusted direct SQL ACK can refer to digest-consistent but noncanonical
+	// bytes. Neither the typed activation nor its reader may accept that as
+	// a usable selection. This intentionally asserts only control evidence.
+	badTenant := "runtime-activation-noncanonical"
+	bs, bd := policyManifestFixture(t,badTenant,"http://127.0.0.1:8080/bid")
+	bm, err := configsnapshot.CompileRuntime(bs,bd)
+	if err != nil { t.Fatal(err) }
+	if err := writer.Put(ctx,bs); err != nil { t.Fatal(err) }
+	raw := append([]byte(" "),bm.Canonical()...)
+	digest := sha256.Sum256(raw)
+	badVersion := "runtime-sha256:"+hex.EncodeToString(digest[:])
+	if _,err := runtimeWriterDB.ExecContext(ctx,"SELECT adtech_config.put_runtime_manifest($1,$2,$3,$4)",badTenant,badVersion,bs.Version(),raw); err != nil { t.Fatal(err) }
+	if g,err := publisher.Request(ctx,"noncanonical-activation",0,bs); err != nil || g != 1 { t.Fatalf("bad publish %d %v",g,err) }
+	if _,err := controllerDB.ExecContext(ctx,"SELECT adtech_config.bind_registered_projection($1,1,$2,$3)",badTenant,bs.Version(),badVersion); err != nil { t.Fatal(err) }
+	if _,err := controllerDB.ExecContext(ctx,"SELECT adtech_config.confirm_projection($1,1,$2,$3,1)",badTenant,bs.Version(),badVersion); err != nil { t.Fatal(err) }
+	if err := acker.Record(ctx,badTenant,1,"worker-1",bs.Version(),badVersion); err != nil { t.Fatal(err) }
+	badIdentity := configsnapshot.RuntimePreparationACK{Generation:1,WorkerID:"worker-1",SnapshotVersion:bs.Version(),RuntimeVersion:badVersion}
+	if err := activator.Activate(ctx,rr,badTenant,badIdentity); err == nil { t.Fatal("typed activation accepted noncanonical ACK") }
+	var badCount int
+	if err := admin.QueryRowContext(ctx,"SELECT count(*) FROM adtech_config.runtime_activation WHERE tenant_id=$1",badTenant).Scan(&badCount); err != nil || badCount != 0 { t.Fatalf("invalid activation persisted %d %v",badCount,err) }
+	if _,err := activationDB.ExecContext(ctx,statement,badTenant,1,"worker-1",bs.Version(),badVersion); err != nil { t.Fatal(err) }
+	if a,found,err := rr.CurrentRuntimeActivation(ctx,badTenant); err == nil || found || a != (configsnapshot.RuntimeActivation{}) { t.Fatalf("noncanonical selection became usable %+v %v %v",a,found,err) }
+	// Read failures are errors, never interpreted as absence.
+	closedDB := open("ADTECH_RUNTIME_READER_DSN")
+	closedReader, err := configsnapshot.NewRuntimeRegistryReader(closedDB)
+	if err != nil { t.Fatal(err) }
+	if err := closedDB.Close(); err != nil { t.Fatal(err) }
+	if a,found,err := closedReader.CurrentRuntimeActivation(ctx,tenant); err == nil || found || a != (configsnapshot.RuntimeActivation{}) { t.Fatalf("closed control read %+v %v %v",a,found,err) }
+	if err := activator.Activate(ctx,closedReader,tenant,identity(2,"worker-1")); err == nil { t.Fatal("activation ignored failed ACK read") }
 	var n int
 	if err := source.QueryRowContext(ctx,"SELECT count(*) FROM adtech_budget.account WHERE tenant_id=$1 AND (reserved_nano<>0 OR consumed_nano<>0)",tenant).Scan(&n); err != nil || n != 0 { t.Fatalf("activation changed funds %d %v",n,err) }
 	if err := source.QueryRowContext(ctx,"SELECT count(*) FROM adtech_budget.reconciliation_violations").Scan(&n); err != nil || n != 0 { t.Fatalf("financial drift %d %v",n,err) }

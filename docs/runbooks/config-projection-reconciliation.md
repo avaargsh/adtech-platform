@@ -224,6 +224,17 @@ fixture; canonical current readback must reject it, even when the stored
 digest matches those bytes. This is a verification of fail-closed readback,
 not proof that privileged SQL assertions are authenticated.
 
+The independent configuration registry PG15/16 gate exercises the reverse
+lock order using restricted ACK and publisher sessions: a tentative ACK
+holds the tenant head while a publisher waits, with actual overlap observed
+via pg_blocking_pids. A separate reader cannot observe uncommitted ACKs.
+When ACK commits, the waiting publication advances the generation and
+retains historical evidence only; when ACK rolls back, the successor
+advances without any ACK row. A different tenant can publish while this
+head is held. The fixture asserts source confirmation through the trusted
+controller capability, so the existing source/handler gate is still
+required. This test adds no activation or source schema change.
+
 ## Single-worker control activation selection (config 0007 candidate)
 
 Activation is intentionally separate from preparation. The synthetic candidate
@@ -252,7 +263,7 @@ The PG15/16 integration stages real source projection confirmations and builds
 handlers without invoking them, tests absent ACKs, exact retry and conflicting
 workers, rollback and observed publisher/activation backend contention with
 both commit and rollback, same-digest supersession, readback via a fresh pool,
-permissions and zero financial drift. The control migration does not change
+permissions, noncanonical activation rejection, unavailable read and zero financial drift. The control migration does not change
 source schema 15 or V0.2. A current selection can become stale immediately
 after read or commit. Do not use it as a request-level gate: traffic admission,
 in-flight drain, source-side fencing and committed historical replay need an
