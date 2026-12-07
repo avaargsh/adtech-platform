@@ -1,4 +1,4 @@
-// ad-predict runs synthetic CPU model benchmarks or scores an offline model artifact.
+// ad-predict runs synthetic CPU model benchmarks or scores offline model artifacts.
 package main
 
 import (
@@ -47,10 +47,23 @@ func loadArtifact(path string) (predict.Artifact, error) {
 	return predict.DecodeArtifact(raw)
 }
 
+func loadCalibratedArtifact(path string) (predict.CalibratedArtifact, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return predict.CalibratedArtifact{}, err
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, int64(predict.MaxCalibratedArtifactBytes)+1))
+	if err != nil {
+		return predict.CalibratedArtifact{}, err
+	}
+	return predict.DecodeCalibratedArtifact(raw)
+}
+
 func run(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("ad-predict", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	mode := flags.String("mode", "report", "report, artifact, benchmark or score (offline only)")
+	mode := flags.String("mode", "report", "report, artifact, calibrated-artifact, score, calibrated-score or benchmark (offline only)")
 	path := flags.String("artifact", "", "canonical model JSON file")
 	device := flags.String("device", "", "device")
 	placement := flags.String("placement", "", "placement")
@@ -71,9 +84,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	var raw []byte
 	switch *mode {
-	case "report", "artifact":
+	case "report", "artifact", "calibrated-artifact":
 		if *path != "" || *device != "" || *placement != "" || *category != "" || *holdoutSeeds != "" {
-			return fail(fmt.Errorf("flags are not valid in report or artifact mode"))
+			return fail(fmt.Errorf("artifact path, scoring context and holdout seeds are not valid in this mode"))
 		}
 		ds, err := contextdata.Generate(contextdata.DefaultConfig())
 		if err != nil {
@@ -83,21 +96,31 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if err != nil {
 			return fail(err)
 		}
-		if *mode == "artifact" {
+		switch *mode {
+		case "artifact":
 			a, err := predict.NewArtifact(report)
 			if err != nil {
 				return fail(err)
 			}
 			raw, err = predict.EncodeArtifact(a)
+		case "calibrated-artifact":
+			calibration, err := predict.Calibrate(ds)
 			if err != nil {
 				return fail(err)
 			}
-		} else {
+			a, err := predict.NewCalibratedArtifact(report, calibration)
+			if err != nil {
+				return fail(err)
+			}
+			raw, err = predict.EncodeCalibratedArtifact(a)
+		default:
 			raw, err = json.MarshalIndent(report, "", "  ")
-			if err != nil {
-				return fail(err)
+			if err == nil {
+				raw = append(raw, '\n')
 			}
-			raw = append(raw, '\n')
+		}
+		if err != nil {
+			return fail(err)
 		}
 	case "benchmark":
 		if *path != "" || *device != "" || *placement != "" || *category != "" {
@@ -120,19 +143,32 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return fail(err)
 		}
 		raw = append(raw, '\n')
-	case "score":
+	case "score", "calibrated-score":
 		if *holdoutSeeds != "" || *path == "" || *device == "" || *placement == "" || *category == "" {
 			return fail(fmt.Errorf("score requires artifact, device, placement and category"))
 		}
-		a, err := loadArtifact(*path)
-		if err != nil {
-			return fail(err)
+		ctx := predict.Context{Device: *device, Placement: *placement, Category: *category}
+		if *mode == "calibrated-score" {
+			a, err := loadCalibratedArtifact(*path)
+			if err != nil {
+				return fail(err)
+			}
+			scores, err := a.Score(ctx)
+			if err != nil {
+				return fail(err)
+			}
+			raw, err = json.MarshalIndent(scores, "", "  ")
+		} else {
+			a, err := loadArtifact(*path)
+			if err != nil {
+				return fail(err)
+			}
+			scores, err := a.Score(ctx)
+			if err != nil {
+				return fail(err)
+			}
+			raw, err = json.MarshalIndent(scores, "", "  ")
 		}
-		scores, err := a.Score(predict.Context{Device: *device, Placement: *placement, Category: *category})
-		if err != nil {
-			return fail(err)
-		}
-		raw, err = json.MarshalIndent(scores, "", "  ")
 		if err != nil {
 			return fail(err)
 		}
