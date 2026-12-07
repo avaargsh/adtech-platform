@@ -58,11 +58,17 @@ func TestRegisterJSONStoresExactRestoredSnapshot(t *testing.T) {
 
 func TestRegisterJSONRejectsInvalidArtifactsBeforeWriting(t *testing.T) {
 	valid := compiledArtifact(t)
+	var envelope struct {
+		Version string `json:"snapshot_version"`
+	}
+	if err := json.Unmarshal([]byte(valid), &envelope); err != nil {
+		t.Fatal(err)
+	}
 	cases := map[string]string{
 		"duplicate envelope key": strings.Replace(valid, `"tenant_id":"tenant-a"`, `"tenant_id":"other","tenant_id":"tenant-a"`, 1),
 		"case alias": strings.Replace(valid, `"tenant_id":"tenant-a"`, `"TENANT_ID":"tenant-a"`, 1),
 		"unknown envelope field": strings.Replace(valid, `"tenant_id":"tenant-a"`, `"tenant_id":"tenant-a","active":true`, 1),
-		"wrong version": strings.Replace(valid, `"snapshot_version":"sha256:`, `"snapshot_version":"sha256:0000000000000000000000000000000000000000000000000000000000000000","ignored":"sha256:`, 1),
+		"wrong version": strings.Replace(valid, envelope.Version, "sha256:"+strings.Repeat("0", 64), 1),
 		"noncanonical snapshot bytes": strings.Replace(valid, `"snapshot":{"format"`, `"snapshot":{ "format"`, 1),
 		"duplicate nested key": strings.Replace(valid, `"format":"adtech.route-policy/v1"`, `"format":"adtech.route-policy/v1","format":"adtech.route-policy/v1"`, 1),
 		"trailing document": valid + `{}`,
