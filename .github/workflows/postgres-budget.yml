@@ -364,3 +364,5 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_outbox_test LOGIN PASSWORD 'test-only' IN ROLE adtech_budget_outbox"
           PGUSER=adtech_outbox_test psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.claim_billing_outbox('policy-billing',1,30)" | grep -x 0
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
+      - name: Verify outbox concurrent claims and late ACK under observed lock overlap
+        run: bash tests/postgres/outbox_lock_race.sh
