@@ -46,10 +46,23 @@ func TestPostgresStoredRuntimeManifest(t *testing.T){
   if err!=nil||!found||p==nil||got==nil||p.Version()!=s.Version()||got.Version()!=want.Version()||!bytes.Equal(got.Canonical(),want.Canonical()){t.Fatalf("bound runtime mismatch %v %v",found,err)}
  }
  absent(rr,tenant,1)
+ // Explicitly abort the control transaction after both binding and link are
+ // inserted. Neither row may escape the publication transaction.
+ tx,err:=controllerDB.BeginTx(ctx,&sql.TxOptions{Isolation:sql.LevelReadCommitted})
+ if err!=nil{t.Fatal(err)}
+ defer tx.Rollback()
+ var bound int64
+ if err:=tx.QueryRowContext(ctx,"SELECT adtech_config.bind_registered_projection($1,1,$2,$3)",tenant,s.Version(),m.Version()).Scan(&bound);err!=nil||bound!=1{t.Fatalf("tentative binding %d %v",bound,err)}
+ if err:=tx.Rollback();err!=nil{t.Fatal(err)}
+ count(admin,"SELECT count(*) FROM adtech_config.projection_binding WHERE tenant_id=$1",0,tenant)
+ count(admin,"SELECT count(*) FROM adtech_config.registered_projection_binding WHERE tenant_id=$1",0,tenant)
+ count(admin,"SELECT count(*) FROM adtech_config.runtime_manifest WHERE tenant_id=$1",1,tenant)
+ absent(rr,tenant,1)
  if err:=controller.ReconcileBound(ctx,tenant,1,rr);err==nil{t.Fatal("missing registered binding reconciled")}
  // Atomic registered target+link survives a failed source transaction.
  if err:=controller.ReconcileRegistered(ctx,tenant,1,s.Version(),m.Version(),rr);err==nil{t.Fatal("missing account reconciled")}
  check(rr,1,m)
+ absent(rr,"different-stored-runtime-tenant",1)
  count(admin,"SELECT count(*) FROM adtech_config.projection_binding WHERE tenant_id=$1",1,tenant)
  count(admin,"SELECT count(*) FROM adtech_config.registered_projection_binding WHERE tenant_id=$1",1,tenant)
  count(admin,"SELECT count(*) FROM adtech_config.projection_confirmation WHERE tenant_id=$1",0,tenant)
