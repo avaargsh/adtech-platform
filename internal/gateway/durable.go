@@ -20,6 +20,7 @@ type DecisionStore interface {
 
 type durableConfig struct {
 	store DecisionStore
+	authorizer PolicyAuthorizer
 	tenant string
 	version string
 	timeout time.Duration
@@ -84,6 +85,7 @@ func(g *Gateway) durableAuction(parent context.Context,req demand.Request)(resul
 		out.BidderID=w.Bid.BidderID
 		out.BidID=w.Bid.BidID
 		out.Price=w.Bid.Price
+		if d.authorizer!=nil{return g.authorizeReserved(parent,req,out)}
 	}
 	return out,nil
 }
