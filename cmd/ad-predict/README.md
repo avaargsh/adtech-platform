@@ -89,3 +89,34 @@ sample counts, scenario/source digests and policy are recorded. This
 benchmark is not a deployment artifact, and calibration is not guaranteed
 to improve any particular metric. Synthetic observed-policy results do
 not establish counterfactual performance, efficacy or production serving.
+
+### Conservative calibration selection gate
+
+```sh
+go run ./cmd/ad-predict -mode rtb-calibration-gate -rtb-source rtb.json \
+  -rtb-strategy fixed-v1 -selection-seeds 501,502 \
+  -holdout-seeds 601,602,603 > rtb-calibration-gate.json
+```
+
+The gate (`rtb-calibration-gate/v1`) trains LR on source train and fits
+Platt and weighted pool-adjacent-violators isotonic maps on source validation
+only. Isotonic groups tied probabilities, uses upper-endpoint steps, extends
+endpoint blocks, and clips to [1e-6, 1-1e-6] by contract. Source test rows
+do not fit or select models.
+
+Selection and final evaluation each require 2–8 distinct seeds; neither
+may overlap the fitting seed or each other. All three candidates (identity,
+Platt, isotonic) are compared on every selection scenario. Choose a single
+calibration method for the CTR/CVR pair. A non-identity candidate must have
+no worsening LogLoss, Brier or ECE on **any** selection seed or task,
+including joint conversion, and strictly improve the equal-weight mean
+LogLoss across seed/task pairs. Among eligible candidates, maximize that
+improvement (ties prefer Platt). Otherwise retain identity. AUC is reported
+but not a gate criterion.
+
+Only the frozen selected method and identity are evaluated on independent
+final scenarios; these results cannot change the choice. Both record
+source/scenario digests, observed coverage, metrics and equal-weight
+per-seed aggregates. This diagnostic is not an artifact or production
+promotion grant. No repeated retuning on final seeds, no causal inference,
+real-money or real-traffic evidence.

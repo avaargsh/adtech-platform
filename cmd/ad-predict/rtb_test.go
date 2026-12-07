@@ -118,3 +118,52 @@ func TestRTBBenchmarkCLI(t *testing.T) {
 		}
 	}
 }
+
+func TestRTBCalibrationGateCLI(t *testing.T) {
+	cfg := simulator.DefaultConfig()
+	cfg.ScenarioVersion = simulator.ContextVersion
+	cfg.Requests = 5000
+	cfg.FixedBidMicroCPM = 850000
+	cfg.BudgetNano = 10_000_000_000
+	source, err := simulator.Run(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "source.json")
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	base := []string{"-mode", "rtb-calibration-gate", "-rtb-source", path, "-rtb-strategy", "fixed-v1"}
+	args := append(append([]string{}, base...), "-selection-seeds", "501,502", "-holdout-seeds", "601,602")
+	var out, diag bytes.Buffer
+	if run(args, &out, &diag) != 0 {
+		t.Fatal(diag.String())
+	}
+	var report predict.RTBCalibrationGateReport
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.Version != predict.RTBCalibrationGateVersion || len(report.Selection) != 2 || len(report.Evaluation) != 2 || report.Selected == "" {
+		t.Fatal("incomplete gate report")
+	}
+	if _, err := predict.DecodeCalibratedArtifact(out.Bytes()); err == nil {
+		t.Fatal("gate report accepted as serving artifact")
+	}
+	for _, a := range [][]string{
+		base,
+		append(append([]string{}, base...), "-selection-seeds", "501,502", "-holdout-seeds", "502,601"),
+		append(append([]string{}, base...), "-selection-seeds", "42,502", "-holdout-seeds", "601,602"),
+		append(append([]string{}, args...), "-device", "mobile"),
+		{"-mode", "rtb-benchmark", "-selection-seeds", "501,502"},
+	} {
+		out.Reset()
+		diag.Reset()
+		if run(a, &out, &diag) == 0 || out.Len() != 0 || diag.Len() == 0 {
+			t.Fatal("invalid gate flags accepted", a)
+		}
+	}
+}
