@@ -59,3 +59,44 @@ func TestEffectiveAuctionGatePinsInFlightAndRejectsStale(t *testing.T){
  if r:=send("/v1/auction");r.Code!=503{t.Fatal("authority failure fell back to cache")}
  if r:=send("/v1/impressions");r.Code!=404{t.Fatal("auction gate exposed billing")}
 }
+
+// A late successful receipt is not authority once the caller or bounded
+// read deadline has expired. A previously adopted handler must not run.
+func TestEffectiveAuctionGateRejectsExpiredReadAndSameGenerationReplacement(t *testing.T){
+ ctx:=context.Background()
+ const tenant="bounded-tenant"
+ const worker="bounded-worker.boot-1"
+ receipt:=configsnapshot.RuntimeActivation{Generation:1,SnapshotVersion:"snapshot",RuntimeVersion:"runtime",WorkerIDs:[]string{worker}}
+ slow:=false
+ reads,served:=0,0
+ gate:=&EffectiveAuctionGate{tenant:tenant,worker:worker,timeout:20*time.Millisecond,read:func(c context.Context,gotTenant string)(configsnapshot.RuntimeActivation,bool,error){
+  reads++
+  if gotTenant!=tenant{t.Fatal("wrong authority tenant")}
+  if slow{<-c.Done()} // simulate a reader returning success after its deadline
+  return receipt,true,nil
+ }}
+ identity:=preparedConfirmation{tenant:tenant,generation:1,snapshotVersion:"snapshot",runtimeVersion:"runtime"}
+ original:=&StagedWorkerRuntime{identity:identity,worker:worker,handler:http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){served++;w.WriteHeader(http.StatusOK)})}
+ replacement:=&StagedWorkerRuntime{identity:identity,worker:worker,handler:http.HandlerFunc(func(http.ResponseWriter,*http.Request){t.Fatal("same-generation replacement served")})}
+ if err:=gate.Adopt(ctx,original);err!=nil{t.Fatal(err)}
+ if err:=gate.Adopt(ctx,replacement);err==nil||gate.active.Load()!=original{t.Fatal("same-generation handler replaced")}
+ send:=func(c context.Context,method,path string,want int){
+  t.Helper();w:=httptest.NewRecorder();gate.ServeHTTP(w,httptest.NewRequest(method,path,nil).WithContext(c))
+  if w.Code!=want{t.Fatalf("status %d want %d",w.Code,want)}
+ }
+ before:=reads
+ send(ctx,http.MethodGet,"/v1/auction",http.StatusMethodNotAllowed)
+ send(ctx,http.MethodPost,"/v1/impressions",http.StatusNotFound)
+ if reads!=before||served!=0{t.Fatal("non-auction route accessed authority or handler")}
+ cancelled,stop:=context.WithCancel(ctx);stop()
+ if err:=gate.Adopt(cancelled,original);!errors.Is(err,context.Canceled){t.Fatalf("cancelled adoption: %v",err)}
+ send(cancelled,http.MethodPost,"/v1/auction",http.StatusServiceUnavailable)
+ slow=true
+ if err:=gate.Adopt(ctx,original);!errors.Is(err,context.DeadlineExceeded){t.Fatalf("late adoption receipt: %v",err)}
+ send(ctx,http.MethodPost,"/v1/auction",http.StatusServiceUnavailable)
+ if served!=0||gate.active.Load()!=original{t.Fatal("expired receipt ran or changed handler")}
+ slow=false
+ send(ctx,http.MethodPost,"/v1/auction",http.StatusOK)
+ if served!=1{t.Fatalf("recovered request count %d",served)}
+}
+
