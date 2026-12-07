@@ -359,8 +359,8 @@ requests even with a healthy gate; a separate closed gate reader refuses
 new requests without breaking independent historical reads. The final
 effective receipt and ACK remain g2; activation and worker receipt counts
 stay two; 303 synthetic nano reserved, zero consumption, no journal
-or reconciliation drift. The original standalone gate and history-first
-tests are retained.
+or reconciliation drift. The original gate integration (including counted first selection) and
+standalone history-first tests are retained.
 This is an in-process opt-in composition, not a live listener, source-side
 generation fence, global first-decision serialization, worker lease,
 authenticated identity or liveness. No production latency or traffic claim.

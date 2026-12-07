@@ -15,6 +15,7 @@ import (
  "github.com/avaargsh/adtech-platform/internal/auction"
  "github.com/avaargsh/adtech-platform/internal/configsnapshot"
  "github.com/avaargsh/adtech-platform/internal/decision"
+ "github.com/avaargsh/adtech-platform/internal/demand"
  _ "github.com/lib/pq"
 )
 
@@ -28,7 +29,7 @@ func TestPostgresEffectiveHistoricalRouter(t *testing.T){
  testPostgresEffectiveAuctionGate(t,true)
 }
 
-func testPostgresEffectiveAuctionGate(t *testing.T,routerMode bool){
+func testPostgresEffectiveAuctionGate(t *testing.T,typed bool){
  t.Helper()
  ctx,cancel:=context.WithTimeout(context.Background(),35*time.Second);defer cancel()
  open:=func(key string)*sql.DB{t.Helper();dsn:=os.Getenv(key);if dsn==""{t.Fatalf("missing %s",key)}
@@ -50,7 +51,7 @@ func testPostgresEffectiveAuctionGate(t *testing.T,routerMode bool){
  history,err:=decision.NewHistoricalReader(historyDB);if err!=nil{t.Fatal(err)}
  trader,delivery,billing:=open("ADTECH_POLICY_GATEWAY_TRADER_DSN"),open("ADTECH_POLICY_DELIVERY_DSN"),open("ADTECH_POLICY_BILLING_DSN")
  source:=open("ADTECH_POLICY_INSTALL_ADMIN_DSN")
- tenant:="effective-auction-gate-go";if routerMode{tenant="effective-history-first-router-go"}
+ tenant:="effective-auction-gate-go";if typed{tenant="effective-history-first-router-go"}
  const selected="selected-worker"
  if _,err:=source.ExecContext(ctx,"INSERT INTO adtech_budget.account(tenant_id,campaign_id,currency,limit_nano) VALUES($1,'campaign','USD',1000)",tenant);err!=nil{t.Fatal(err)}
  mock,err:=MockDSP("USD","0.000101");if err!=nil{t.Fatal(err)}
@@ -59,11 +60,19 @@ func testPostgresEffectiveAuctionGate(t *testing.T,routerMode bool){
  s,d:=policyManifestFixture(t,tenant,dsp.URL+"/bid")
  if err:=writer.Put(ctx,s);err!=nil{t.Fatal(err)}
  gate,err:=NewEffectiveAuctionGate(tenant,selected,gateReader,2*time.Second);if err!=nil{t.Fatal(err)}
- var entry http.Handler=gate
- if routerMode {
-  entry,err=NewEffectivePolicyAuctionRouter(4,history,rr,trader,delivery,gate);if err!=nil{t.Fatal(err)}
- }
  unselected,err:=NewEffectiveAuctionGate(tenant,"unselected-worker",gateReader,2*time.Second);if err!=nil{t.Fatal(err)}
+ var firstSelections int
+ var router http.Handler
+ if typed {
+  router,err=NewEffectivePolicyAuctionRouter(4,history,rr,trader,delivery,gate)
+ }else{
+  router,err=NewSyntheticPolicyAuctionRouter(4,tenant,history,rr,trader,delivery,func(_ context.Context,_ demand.Request)(http.Handler,error){
+   firstSelections++
+   return gate,nil
+  })
+ }
+ if err!=nil{t.Fatal(err)}
+ selectedFirst:=func(want int)bool{return typed||firstSelections==want}
  resolve:=func(_ context.Context,ref CredentialReference)(CredentialMaterial,error){
   secret:=strings.Repeat("a",32);if ref.Revision=="rev2"{secret=strings.Repeat("b",32)}
   return CredentialMaterial{Reference:ref,Secret:[]byte(secret)},nil
@@ -95,23 +104,29 @@ func testPostgresEffectiveAuctionGate(t *testing.T,routerMode bool){
  first,p1:=publish("one",0,d)
  old:=stage(p1,selected);other:=stage(p1,"unselected-worker")
  if err:=gate.Adopt(ctx,old);err==nil{t.Fatal("ACK alone adopted handler")}
- send(entry,"unactivated",503)
+ send(gate,"unactivated",503)
+ send(router,"unactivated",503)
+ if !selectedFirst(1)||calls.Load()!=0{t.Fatal("router bypassed effective admission")}
  activate(1,0,"activate-one",first)
  if err:=unselected.Adopt(ctx,other);err==nil{t.Fatal("unselected ACK worker adopted")}
  send(unselected,"unselected",503)
  if err:=gate.Adopt(ctx,old);err!=nil{t.Fatal(err)}
- one:=send(entry,"a1",200)
+ one:=send(router,"a1",200)
+ if !selectedFirst(2)||calls.Load()!=1{t.Fatal("first request did not traverse selected gate")}
+ if replay:=send(router,"a1",200);replay!=one||!selectedFirst(2)||calls.Load()!=1{t.Fatal("history reentered first selector")}
  d.CredentialRevision="rev2";second,p2:=publish("two",1,d);next:=stage(p2,selected)
  if err:=gate.Adopt(ctx,next);err==nil{t.Fatal("desired but not effective runtime adopted")}
- send(entry,"a2",200) // desired publication does not erase old effective
+ send(router,"a2",200) // desired publication does not erase old effective
+ if !selectedFirst(3){t.Fatal("fresh request missed effective gate")}
  activate(2,1,"activate-two",second)
- send(entry,"a3",503) // stale local handler not a fallback
- if routerMode{if got:=send(entry,"a1",200);got!=one{t.Fatal("stale gate blocked exact historical replay")}}
+ send(gate,"a3",503) // stale local handler not a fallback
+ send(router,"a3",503)
+ if replay:=send(router,"a1",200);replay!=one||!selectedFirst(4){t.Fatal("historical replay depends on new handler adoption")}
  if calls.Load()!=2{t.Fatal("unadopted runtime called DSP")}
  if err:=gate.Adopt(ctx,next);err!=nil{t.Fatal(err)}
  if err:=gate.Adopt(ctx,old);err==nil{t.Fatal("old handler re-adopted")}
- send(entry,"a3",200)
- if routerMode{if got:=send(entry,"a1",200);got!=one{t.Fatal("adoption changed historical grant")}}
+ send(router,"a3",200)
+ if !selectedFirst(5){t.Fatal("adopted runtime did not handle fresh request")}
  // This gate does not guess or reroute historical requests. The separate
  // request-bound replay path has no demand engine or decision writer.
  send(gate,"a1",503)
@@ -120,7 +135,7 @@ func testPostgresEffectiveAuctionGate(t *testing.T,routerMode bool){
  if err!=nil||!found||historical==nil{t.Fatalf("historical handler %v %v",found,err)}
  if replay:=send(historical,"a1",200);replay!=one{t.Fatal("historical replay changed grant")}
  if calls.Load()!=3{t.Fatalf("unexpected DSP calls %d",calls.Load())}
- if routerMode {
+ if typed {
   brokenDB:=open("ADTECH_HISTORICAL_READER_DSN")
   brokenHistory,err:=decision.NewHistoricalReader(brokenDB);if err!=nil{t.Fatal(err)}
   if err:=brokenDB.Close();err!=nil{t.Fatal(err)}
@@ -129,11 +144,13 @@ func testPostgresEffectiveAuctionGate(t *testing.T,routerMode bool){
   if calls.Load()!=3{t.Fatal("unavailable history fell through to healthy effective gate")}
  }
  if err:=gateDB.Close();err!=nil{t.Fatal(err)}
- send(entry,"unavailable",503)
- if routerMode{
-  if got:=send(entry,"a1",200);got!=one{t.Fatal("effective reader outage blocked independent historical replay")}
+ send(gate,"unavailable",503)
+ send(router,"unavailable",503)
+ if replay:=send(router,"a1",200);replay!=one||!selectedFirst(6){t.Fatal("gate outage blocked independent history or fell back")}
+ if calls.Load()!=3{t.Fatal("authority outage fell back to cached handler")}
+ if typed{
   if err:=historyDB.Close();err!=nil{t.Fatal(err)}
-  send(entry,"unseen-history-unavailable",503)
+  send(router,"unseen-history-unavailable",503)
   a,m,sp,found,err:=rr.EffectiveRuntime(ctx,tenant)
   if err!=nil||!found||m==nil||sp==nil||a.Generation!=2||a.RuntimeVersion!=second.Version()||m.Version()!=second.Version()||sp.Version()!=s.Version()||len(a.WorkerIDs)!=1||a.WorkerIDs[0]!=selected{t.Fatalf("effective receipt changed by replay: %+v %v %v",a,found,err)}
   ack,found,err:=rr.CurrentPreparationACK(ctx,tenant,selected)
@@ -143,8 +160,9 @@ func testPostgresEffectiveAuctionGate(t *testing.T,routerMode bool){
    var n int
    if err:=controlAdmin.QueryRowContext(ctx,"SELECT count(*) FROM adtech_config."+table+" WHERE tenant_id=$1",tenant).Scan(&n);err!=nil||n!=2{t.Fatalf("activation evidence %s count %d: %v",table,n,err)}
   }
+  if calls.Load()!=3{t.Fatal("history authority failure called DSP")}
+  t.Log("PASS: typed router cannot inject a first selector; independent history and effective failure boundaries plus exact receipt readback")
  }
- if calls.Load()!=3{t.Fatal("authority outage fell back to cached handler")}
  for id,version:=range map[string]string{"a1":first.Version(),"a2":first.Version(),"a3":second.Version()}{
   var actual string
   if err:=source.QueryRowContext(ctx,"SELECT config_version FROM adtech_budget.auction_decision WHERE tenant_id=$1 AND auction_id=$2",tenant,id).Scan(&actual);err!=nil||actual!=version{t.Fatalf("decision %s version %s %v",id,actual,err)}
@@ -157,8 +175,5 @@ func testPostgresEffectiveAuctionGate(t *testing.T,routerMode bool){
   (SELECT count(*) FROM adtech_budget.reconciliation_violations)
   FROM adtech_budget.account WHERE tenant_id=$1 AND campaign_id='campaign'`,tenant).Scan(&reserved,&consumed,&decisions,&grants,&journal,&drift);err!=nil||reserved!=303||consumed!=0||decisions!=3||grants!=3||journal!=0||drift!=0{
   t.Fatalf("financial invariants %d %d %d %d %d %d: %v",reserved,consumed,decisions,grants,journal,drift,err)}
- if routerMode{
-  t.Log("PASS: composed router uses exact effective gate only on clean absence; old history survives adoption gap and gate-reader outage; historical reader failure never falls through")
- }
- t.Log("PASS: effective receipt selects exact ACKed worker, old effective retained until activation, stale gate and authority outage refuse, new decision version switches, explicit request-bound replay, three DSP calls and zero drift")
+ t.Log("PASS: effective receipt selects exact ACKed worker, old effective retained until activation, stale gate and authority outage refuse, new decision version switches, history-first routing through the effective gate, replay during adoption gap and gate outage, three DSP calls and zero drift")
 }
