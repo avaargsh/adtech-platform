@@ -381,3 +381,22 @@ jobs:
           PGDATABASE=adtech_consumer_test psql -X -v ON_ERROR_STOP=1 -f migrations/consumer/0001_ledger_inbox.sql
           psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_inbox_test LOGIN PASSWORD 'test-only' IN ROLE adtech_inbox_consumer"
           go test -count=1 -v ./internal/outbox -run '^TestPostgresInboxRecovery$'
+      - name: Verify read-only outbox backlog classification and rollback
+        run: |
+          set -euo pipefail
+          psql -X -qAt -F '|' -v ON_ERROR_STOP=1 -f tests/postgres/outbox_backlog_fixture.sql > "$RUNNER_TEMP/outbox-backlog.tsv"
+          awk -F '|' '
+            BEGIN {expected["READY"]=0; expected["DELAYED"]=1; expected["LEASED"]=2; expected["LEASE_EXPIRED"]=3; expected["ACKED"]=4}
+            $1=="outbox-audit-fixture" {
+              if (NF!=9 || !($2 in expected) || seen[$2]++ || $3!=1 || $4!=expected[$2] || $5!=expected[$2]) exit 1
+              if ($2=="READY" || $2=="LEASE_EXPIRED") {if ($6=="" || $6<1) exit 1} else if ($6!="") exit 1
+              if ($2=="ACKED") {if ($7!="" || $8=="") exit 1} else if ($7=="" || $8!="") exit 1
+              if (cutoff=="") cutoff=$9
+              if ($9=="" || $9!=cutoff) exit 1
+              n++
+            }
+            END {if (n!=5) exit 1}
+          ' "$RUNNER_TEMP/outbox-backlog.tsv"
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.account WHERE tenant_id='outbox-audit-fixture'" | grep -x 0
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
+          echo "PASS: five outbox states, shared cutoff, no financial mutation, fixture rollback"
