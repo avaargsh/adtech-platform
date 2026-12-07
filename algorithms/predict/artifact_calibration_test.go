@@ -96,7 +96,7 @@ func TestCalibratedArtifactRejectsInvalidCalibration(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, mutate := range []func(*CalibrationReport){
-		func(c *CalibrationReport) { c.Version = "unknown" },
+		func(c *CalibrationReport) { c.Version = "unknown" },\n\t\tfunc(c *CalibrationReport) { c.ModelSHA256 = "0000000000000000000000000000000000000000000000000000000000000000" },
 		func(c *CalibrationReport) { c.Config.TestSeed++ },
 		func(c *CalibrationReport) { c.CTR.Parameters.Slope = 0 },
 		func(c *CalibrationReport) { c.CVR.Parameters.Slope = -1 },
@@ -109,5 +109,18 @@ func TestCalibratedArtifactRejectsInvalidCalibration(t *testing.T) {
 		if _, err := NewCalibratedArtifact(report, bad); err == nil {
 			t.Fatal("invalid calibration accepted")
 		}
+	}
+}
+
+func TestCalibratedArtifactRejectsMismatchedModel(t *testing.T) {
+	ds, err := contextdata.Generate(contextdata.DefaultConfig())
+	if err != nil { t.Fatal(err) }
+	report, err := Run(ds)
+	if err != nil { t.Fatal(err) }
+	cal, err := Calibrate(ds)
+	if err != nil { t.Fatal(err) }
+	report.CTR.Model.Weights[0] += 0.01
+	if _, err := NewCalibratedArtifact(report, cal); err == nil {
+		t.Fatal("calibration accepted for different model weights")
 	}
 }
