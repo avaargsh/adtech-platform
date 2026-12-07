@@ -269,3 +269,38 @@ jobs:
             psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.$table WHERE tenant_id='go-policy-service'" | grep -x 1
           done
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
+      - name: Verify policy authorization gateway recovery using separate restricted logins
+        env:
+          ADTECH_POLICY_GATEWAY_TRADER_DSN: postgres://adtech_go_trader:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_POLICY_DELIVERY_DSN: postgres://adtech_policy_delivery_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_POLICY_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_test?sslmode=disable
+        run: |
+          go test -count=1 -v ./internal/gateway -run '^TestPostgresPolicyDeliveryGateway$'
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT reserved_nano||':'||consumed_nano FROM adtech_budget.account WHERE tenant_id='policy-gateway'" | grep -x '0:0'
+          for table in auction_decision candidate_binding delivery_authorization delivery_policy_binding; do
+            psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.$table WHERE tenant_id='policy-gateway'" | grep -x 1
+          done
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.journal WHERE tenant_id='policy-gateway'" | grep -x 0
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
+      - name: Verify complete synthetic HTTP auction and trusted Go billing replay
+        env:
+          ADTECH_POLICY_GATEWAY_TRADER_DSN: postgres://adtech_go_trader:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_POLICY_DELIVERY_DSN: postgres://adtech_policy_delivery_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_POLICY_BILLING_DSN: postgres://adtech_policy_evidence_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_POLICY_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_test?sslmode=disable
+        run: go test -count=1 -v ./internal/gateway -run '^TestPostgresHTTPPolicyReplay$'
+      - name: Verify independent policy evidence reconciliation and rollback-only faults
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          psql -X -qAt -v ON_ERROR_STOP=1 -c "SET ROLE adtech_budget_auditor" -f ops/sql/policy_evidence_reconciliation.sql > "$tmp/before"
+          test ! -s "$tmp/before"
+          psql -X -qAt -v ON_ERROR_STOP=1 -f tests/postgres/policy_evidence_audit_faults.sql > "$tmp/faults"
+          printf '%s\n' 'EVIDENCE_JOURNAL_MISMATCH|policy-billing|good|i|event' 'EVIDENCE_POLICY_MISMATCH|policy-billing|good|i|event' 'POLICY_BOUND_JOURNAL_WITHOUT_EVIDENCE|policy-billing|good|i|event' | sort > "$tmp/expected"
+          sort "$tmp/faults" | diff -u "$tmp/expected" -
+          psql -X -qAt -v ON_ERROR_STOP=1 -c "SET ROLE adtech_budget_auditor" -f ops/sql/policy_evidence_reconciliation.sql > "$tmp/after"
+          test ! -s "$tmp/after"
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
+          echo "PASS: policy/evidence drift and missing evidence detected; rollback clean"
