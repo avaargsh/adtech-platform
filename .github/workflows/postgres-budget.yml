@@ -233,3 +233,23 @@ jobs:
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.journal WHERE tenant_id='policy-test'" | grep -x 0
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.billing_outbox WHERE tenant_id='policy-test'" | grep -x 0
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
+      - name: Verify policy-derived evidence billing with actual restricted login
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -f migrations/0010_authorized_billing.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/postgres/policy_evidence_fixture.sql
+          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_policy_evidence_test LOGIN PASSWORD 'test-only' IN ROLE adtech_budget_evidence_biller"
+          for k in good unbound released; do
+            value=$(psql -X -At -v ON_ERROR_STOP=1 -c "SELECT authorization_id::text||'|'||issued_at::text FROM adtech_budget.delivery_authorization WHERE tenant_id='policy-billing' AND auction_id='$k'")
+            IFS='|' read -r id ts <<< "$value"
+            printf -v "${k}_id" '%s' "$id"
+            printf -v "${k}_time" '%s' "$ts"
+          done
+          PGUSER=adtech_policy_evidence_test psql -X -v ON_ERROR_STOP=1 -v good_id="$good_id" -v good_time="$good_time" -v unbound_id="$unbound_id" -v unbound_time="$unbound_time" -v released_id="$released_id" -v released_time="$released_time" -f tests/postgres/policy_evidence_runtime.sql
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT publisher_id||':'||fee_bps||':'||amount_nano||':'||fee_nano||':'||publisher_nano FROM adtech_budget.journal WHERE tenant_id='policy-billing' AND event_id='event'" | grep -x 'policy-publisher:1500:101:15:86'
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT reserved_nano||':'||consumed_nano FROM adtech_budget.account WHERE tenant_id='policy-billing' AND campaign_id='c'" | grep -x '101:101'
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.impression_evidence WHERE tenant_id='policy-billing'" | grep -x 1
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.journal WHERE tenant_id='policy-billing'" | grep -x 1
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.billing_outbox WHERE tenant_id='policy-billing'" | grep -x 1
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
