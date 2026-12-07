@@ -60,3 +60,26 @@ jobs:
           sort "$tmp/a" "$tmp/b" | diff -u "$tmp/expected" -
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT reserved_nano FROM adtech_budget.account WHERE tenant_id='race' AND campaign_id='c'" | grep -x 70
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reservation WHERE tenant_id='race' AND state='reserved'" | grep -x 1
+      - name: Migrate and validate atomic billing
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f migrations/0002_atomic_billing.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/postgres/atomic_billing.sql
+      - name: Concurrent identical billing events post once
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          sql="SELECT adtech_budget.accept_billable('billing','c','race','i','race-event','pub','v1',1000)"
+          psql -X -At -v ON_ERROR_STOP=1 -c "$sql" > "$tmp/a" &
+          a=$!
+          psql -X -At -v ON_ERROR_STOP=1 -c "$sql" > "$tmp/b" &
+          b=$!
+          wait "$a"
+          wait "$b"
+          grep -x posted "$tmp/a"
+          grep -x posted "$tmp/b"
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.journal WHERE tenant_id='billing' AND event_id='race-event'" | grep -x 1
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.billing_outbox WHERE tenant_id='billing' AND event_id='race-event'" | grep -x 1
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT consumed_nano FROM adtech_budget.account WHERE tenant_id='billing' AND campaign_id='c'" | grep -x 201
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT reserved_nano FROM adtech_budget.account WHERE tenant_id='billing' AND campaign_id='c'" | grep -x 0
