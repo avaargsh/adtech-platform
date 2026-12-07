@@ -493,3 +493,24 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_policy_installer_test LOGIN PASSWORD 'test-only' IN ROLE adtech_budget_policy_installer"
           psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_policy_verifier_test LOGIN PASSWORD 'test-only' IN ROLE adtech_budget_policy_verifier"
           go test -count=1 -v ./internal/configsnapshot -run '^TestPostgresPolicyProjection$'
+      - name: Verify generation-bound source projection evidence across databases
+        env:
+          ADTECH_PROJECTION_CONFIG_WRITER_DSN: postgres://adtech_projection_writer_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+          ADTECH_PROJECTION_CONFIG_READER_DSN: postgres://adtech_projection_reader_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+          ADTECH_PROJECTION_CONFIG_PUBLISHER_DSN: postgres://adtech_projection_publisher_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+          ADTECH_PROJECTION_CONFIG_RECORDER_DSN: postgres://adtech_projection_recorder_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+          ADTECH_PROJECTION_CONFIG_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+          ADTECH_POLICY_INSTALLER_DSN: postgres://adtech_policy_installer_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_POLICY_VERIFIER_DSN: postgres://adtech_policy_verifier_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_POLICY_INSTALL_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_test?sslmode=disable
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c "CREATE DATABASE adtech_projection_config_test"
+          export PGDATABASE=adtech_projection_config_test
+          for migration in migrations/config/000{1,2,3}_*.sql; do
+            psql -X -v ON_ERROR_STOP=1 -f "$migration"
+          done
+          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_projection_writer_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_writer"
+          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_projection_reader_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_reader"
+          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_projection_publisher_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_publisher"
+          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_projection_recorder_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_projection_recorder"
+          go test -count=1 -v ./internal/configsnapshot -run '^TestPostgresVerifiedProjectionEvidence$'
