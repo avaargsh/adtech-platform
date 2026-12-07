@@ -324,3 +324,13 @@ jobs:
         run: |
           go build -o "$RUNNER_TEMP/adtech-policy-demo" ./cmd/adtech-demo
           python3 tests/smoke/policy_process.py "$RUNNER_TEMP/adtech-policy-demo"
+      - name: Verify reservation lease expiry and unissued reclamation
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f migrations/0011_reservation_lease.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/postgres/reservation_lease.sql
+      - name: Verify issuance lease lock overlap with actual restricted logins
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_lease_reclaimer_test LOGIN PASSWORD 'test-only' IN ROLE adtech_budget_reclaimer"
+          bash tests/postgres/reservation_lease_race.sh
