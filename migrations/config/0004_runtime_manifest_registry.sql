@@ -18,11 +18,11 @@ REVOKE ALL ON adtech_config.runtime_manifest FROM PUBLIC;
 CREATE TRIGGER runtime_manifest_immutable BEFORE UPDATE OR DELETE ON adtech_config.runtime_manifest
  FOR EACH ROW EXECUTE FUNCTION adtech_config.reject_snapshot_mutation();
 
--- Trusted writer capability; the Go codec, not SQL, validates canonical
--- semantics and the complete manifest/projection correlation.
+-- Trusted writer: digest and structural identity are checked in SQL.
+-- The Go codec additionally enforces exact canonical semantics.
 CREATE FUNCTION adtech_config.put_runtime_manifest(p_tenant text,p_runtime text,p_snapshot text,p_raw bytea)
  RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog,pg_temp AS $$
-DECLARE prior adtech_config.runtime_manifest%ROWTYPE;
+DECLARE doc jsonb; prior adtech_config.runtime_manifest%ROWTYPE;
 BEGIN
  IF p_tenant IS NULL OR p_tenant COLLATE "C" !~ '^[A-Za-z0-9_.:-]{1,128}$'
  OR p_runtime IS NULL OR p_runtime COLLATE "C" !~ '^runtime-sha256:[0-9a-f]{64}$'
@@ -30,6 +30,18 @@ BEGIN
  OR p_raw IS NULL OR octet_length(p_raw) NOT BETWEEN 1 AND 4096
  OR p_runtime IS DISTINCT FROM 'runtime-sha256:'||encode(sha256(p_raw),'hex') THEN
   RAISE EXCEPTION 'invalid runtime manifest identity' USING ERRCODE='23514';
+ END IF;
+ -- Parse only after the bounded raw bytes and exact digest are checked.
+ -- JSONB is used for structural validation, never as stored canonical bytes.
+ doc:=convert_from(p_raw,'UTF8')::jsonb;
+ IF jsonb_typeof(doc) IS DISTINCT FROM 'object'
+ OR jsonb_typeof(doc->'format') IS DISTINCT FROM 'string'
+ OR jsonb_typeof(doc->'tenant_id') IS DISTINCT FROM 'string'
+ OR jsonb_typeof(doc->'snapshot_version') IS DISTINCT FROM 'string'
+ OR doc->>'format' IS DISTINCT FROM 'adtech.synthetic-runtime/v1'
+ OR doc->>'tenant_id' IS DISTINCT FROM p_tenant
+ OR doc->>'snapshot_version' IS DISTINCT FROM p_snapshot THEN
+  RAISE EXCEPTION 'runtime manifest projection mismatch' USING ERRCODE='23514';
  END IF;
  INSERT INTO adtech_config.runtime_manifest(tenant_id,runtime_version,snapshot_version,canonical_bytes)
  VALUES(p_tenant,p_runtime,p_snapshot,p_raw) ON CONFLICT(tenant_id,runtime_version) DO NOTHING;
