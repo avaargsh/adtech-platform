@@ -413,3 +413,39 @@ independent in-process routers with separate claim sessions and source-fenced ef
 for overlapping retry, stranded claim, runtime switch, claim outage and
 unavailable history are explicit tests. Assert two unique decisions,
 reservations/grants, three claims (including stranded), no billing or drift.
+
+### Claim-bound source writer (candidate hardening)
+
+The same unreleased source migration 0018 additionally defines a distinct
+claim-bound trader. Claim acquisition uses the exact installed source
+generation/runtime and normalized request, a private 256-bit random token
+(only its SHA-256 digest is stored), and an explicitly acknowledged
+READ COMMITTED transaction. The gateway checks history again, and only
+the holder of the request-bound recorder may start demand. No database
+transaction spans the network call. The commit transaction takes the source
+head share lock again and verifies the immutable claim, generation, runtime,
+request and token before using the installed-route canonical decision
+function. Source cutover invalidates unfinished claims, including same-digest
+generations. Existing canonical replay needs no attempt token.
+
+The typed claim-bound builder rejects older/mixed trader roles, and its
+effective gate rejects unclaimed staged tokens. The history-first constructor
+does not call the cooperative claim function, so no claim is consumed before
+effective worker selection. Its own selected handler claims before DSP.
+The new role has exactly five function capabilities, including canonical
+reservation and readback, but no raw record, arbitrary reserve, direct table
+or billing access. Older cooperative claims cannot be turned into
+claim-bound write authority. The previous constructors and credentials remain
+synthetic compatibility only; do not use them to serve the claim-bound path.
+The source generation/claim gates are not cross-database atomicity,
+authentication, global legacy credential revocation, or exactly-once DSP
+network delivery. Uncertain/abandoned attempts remain permanently stranded;
+no retry, recovery or TTL is introduced.
+
+The PG15/16 gate preserves the earlier cooperative acceptance and runs the
+same scenario with independent claim-bound staged handlers and pools, an
+independent historical replay trader, negative direct unclaimed/wrong-token/
+wrong-floor/high-isolation/stale-generation commits, exact claim bindings,
+and the same two unique grants/202 synthetic nano reserved, zero billing
+and drift. No additional migration number, preview credential, main merge,
+production listener or real money.

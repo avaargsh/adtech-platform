@@ -19,6 +19,7 @@ type StagedWorkerRuntime struct {
  worker string
  handler http.Handler
  sourceFenced bool
+ claimBound bool
 }
 
 func(p *PreparedPolicyRuntime) BuildAndStageWorkerRuntime(ctx context.Context,worker string,acker *configsnapshot.RuntimePreparationAcker,trader,delivery,billing *sql.DB)(*StagedWorkerRuntime,error){
@@ -41,6 +42,7 @@ type EffectiveAuctionGate struct {
  read effectiveReceiptReader
  active atomic.Pointer[StagedWorkerRuntime]
  requireFenced bool
+ requireClaimBound bool
 }
 
 func NewEffectiveAuctionGate(tenant,worker string,registry *configsnapshot.RuntimeRegistryReader,timeout time.Duration)(*EffectiveAuctionGate,error){
@@ -60,6 +62,14 @@ func NewFencedEffectiveAuctionGate(tenant,worker string,registry *configsnapshot
  return g,nil
 }
 
+// NewClaimBoundEffectiveAuctionGate admits only staged claim-bound tokens.
+func NewClaimBoundEffectiveAuctionGate(tenant,worker string,registry *configsnapshot.RuntimeRegistryReader,timeout time.Duration)(*EffectiveAuctionGate,error){
+ g,err:=NewFencedEffectiveAuctionGate(tenant,worker,registry,timeout)
+ if err!=nil{return nil,err}
+ g.requireClaimBound=true
+ return g,nil
+}
+
 func(g *EffectiveAuctionGate) receipt(ctx context.Context)(configsnapshot.RuntimeActivation,error){
  if g==nil||g.read==nil||g.timeout<=0{return configsnapshot.RuntimeActivation{},errors.New("missing effective auction gate")}
  bounded,cancel:=context.WithTimeout(ctx,g.timeout);defer cancel()
@@ -70,7 +80,7 @@ func(g *EffectiveAuctionGate) receipt(ctx context.Context)(configsnapshot.Runtim
  return a,nil
 }
 func(g *EffectiveAuctionGate) matches(a configsnapshot.RuntimeActivation,s *StagedWorkerRuntime)bool{
- if s==nil||s.handler==nil||(g.requireFenced&&!s.sourceFenced)||s.identity.tenant!=g.tenant||s.worker!=g.worker||
+ if s==nil||s.handler==nil||(g.requireFenced&&!s.sourceFenced)||(g.requireClaimBound&&!s.claimBound)||s.identity.tenant!=g.tenant||s.worker!=g.worker||
   s.identity.generation!=a.Generation||s.identity.snapshotVersion!=a.SnapshotVersion||s.identity.runtimeVersion!=a.RuntimeVersion{return false}
  for _,worker:=range a.WorkerIDs{if worker==g.worker{return true}}
  return false

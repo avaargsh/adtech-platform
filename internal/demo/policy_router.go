@@ -113,11 +113,20 @@ func NewFencedEffectivePolicyAuctionRouter(limit int,history *decision.Historica
 // A subsequent authority change or failure can still strand an acquired
 // claim. This conservative synthetic path has no automatic reclaim.
 func NewClaimedFencedEffectivePolicyAuctionRouter(limit int,history *decision.HistoricalReader,registry *configsnapshot.RuntimeRegistryReader,trader,delivery *sql.DB,gate *EffectiveAuctionGate,claim *decision.FirstAttemptClaimer)(http.Handler,error){
-	if gate==nil||gate.read==nil||!gate.requireFenced||gate.tenant==""||gate.worker==""||gate.timeout<=0||claim==nil{
+	if gate==nil||gate.read==nil||!gate.requireFenced||gate.tenant==""||gate.worker==""||gate.timeout<=0||gate.requireClaimBound||claim==nil{
 		return nil,errors.New("source-fenced gate and first-attempt authority required")
 	}
 	return newSyntheticPolicyAuctionRouter(limit,gate.tenant,history,registry,trader,delivery,func(ctx context.Context,_ demand.Request)(http.Handler,error){
 		if err:=ctx.Err();err!=nil{return nil,err}
 		return gate,nil
 	},true,claim,gate)
+}
+
+// NewClaimBoundEffectivePolicyAuctionRouter uses historical lookup first,
+// then a gate whose pinned handler claims inside the durable decision path.
+// Do not stack the cooperative claim router on this path: that would consume
+// its one-shot key before the real claim-bound store can acquire it.
+func NewClaimBoundEffectivePolicyAuctionRouter(limit int,history *decision.HistoricalReader,registry *configsnapshot.RuntimeRegistryReader,trader,delivery *sql.DB,gate *EffectiveAuctionGate)(http.Handler,error){
+ if gate==nil||!gate.requireClaimBound{return nil,errors.New("claim-bound effective gate required")}
+ return NewFencedEffectivePolicyAuctionRouter(limit,history,registry,trader,delivery,gate)
 }
