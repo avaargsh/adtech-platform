@@ -82,6 +82,12 @@ func TestPostgresConvergedAuctionAdmission(t *testing.T) {
 	const revokeColumn="REVOKE SELECT (token_digest) ON adtech_budget.auction_admission_claim FROM adtech_fenced_drift_test"
 	const grantMixed="GRANT adtech_budget_delivery TO adtech_fenced_drift_test"
 	const revokeMixed="REVOKE adtech_budget_delivery FROM adtech_fenced_drift_test"
+	// Direct delegation of an otherwise allowed function/schema must be
+	// rejected even though the effective EXECUTE/USAGE allowlist is unchanged.
+	const grantDelegate="GRANT EXECUTE ON FUNCTION adtech_budget.read_auction_decision(text,text,text,text,bigint,text) TO adtech_fenced_drift_test WITH GRANT OPTION"
+	const revokeDelegate="REVOKE EXECUTE ON FUNCTION adtech_budget.read_auction_decision(text,text,text,text,bigint,text) FROM adtech_fenced_drift_test"
+	const grantSchemaDelegate="GRANT USAGE ON SCHEMA adtech_budget TO adtech_fenced_drift_test WITH GRANT OPTION"
+	const revokeSchemaDelegate="REVOKE USAGE ON SCHEMA adtech_budget FROM adtech_fenced_drift_test"
 	var sourceName,controlName string
 	if err:=source.QueryRowContext(ctx,"SELECT current_database()").Scan(&sourceName);err!=nil{t.Fatal(err)}
 	if err:=rrDB.QueryRowContext(ctx,"SELECT current_database()").Scan(&controlName);err!=nil{t.Fatal(err)}
@@ -123,6 +129,8 @@ func TestPostgresConvergedAuctionAdmission(t *testing.T) {
 				{"extra-function-worker",grantLegacy,revokeLegacy},
 				{"extra-column-worker",grantColumn,revokeColumn},
 				{"mixed-delivery-worker",grantMixed,revokeMixed},
+				{"function-delegate-worker",grantDelegate,revokeDelegate},
+				{"schema-delegate-worker",grantSchemaDelegate,revokeSchemaDelegate},
 			}{
 				withDrift(drift.grant,drift.revoke,func(){assertNoACK(drift.worker,driftTrader)})
 				requireClean()
