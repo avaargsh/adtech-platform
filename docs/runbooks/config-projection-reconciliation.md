@@ -279,3 +279,34 @@ an exact current retry converges without adding evidence. Fresh reader
 connections recover the committed target. Fixture confirmations and ACKs
 are trusted claims, not source or worker health evidence; the separate
 source/handler acceptance remains mandatory. No serving permission is added.
+
+## Effective auction admission (synthetic local gate)
+
+`BuildAndStageWorkerRuntime` builds the exact confirmed handler and records
+its ACK before returning an opaque worker/generation token. No handler is
+exposed by the token. `EffectiveAuctionGate.Adopt` observes the independent
+canonical effective receipt and installs only the selected worker's exact
+generation/snapshot/runtime. Local atomic CAS never rewinds a generation.
+A new desired publication alone does not disturb the previous effective
+handler. Every POST auction obtains a bounded fresh control read and pins
+the matching immutable local handler once. If the read fails or the new
+effective generation has not been adopted, return 503; never fall back to
+cached stale authority. An admitted in-flight request continues on its
+captured handler, including after a subsequent activation.
+
+Only the private synthetic auction path is covered. Admission linearizes at
+the effective read snapshot; this is not an atomic cross-DB write fence,
+worker authentication/heartbeat/lease, globally serialized first decision,
+production-ready latency, or a network deployment. A separate historical
+request-bound replay handler (without a demand engine or decision writer)
+recovers committed decisions without choosing the latest runtime; this gate
+does not automatically route historical attempts. Original idempotent
+reservation/authorization and finance constraints remain authoritative.
+Impression/billing routes are not exposed. Real traffic, CLI and source schema
+are unchanged by this local gate.
+
+The unit gate pins an in-flight handler over a same-digest generation change;
+the disposable PG15/16 gate checks an actual selected/ACKed staged worker,
+old-effective/new-desired separation, stale/adoption gaps and closed authority
+pool refusal, three exact decision versions/grants, explicit historical replay
+without another DSP call, 303 synthetic reserved nano, no billing and zero drift.
