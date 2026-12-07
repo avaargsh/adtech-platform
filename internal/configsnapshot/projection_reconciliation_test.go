@@ -148,4 +148,45 @@ func TestPostgresProjectionReconciliation(t *testing.T) {
  exec(dbs[3],"SELECT adtech_config.confirm_projection($1,1,$2,$3,1)",malformedTenant,version,runtimeA)
  if got,found,err:=reader.CurrentProjectionConfirmation(ctx,malformedTenant);err==nil||found||got!=(ProjectionConfirmation{}){t.Fatalf("malformed confirmation became usable: %+v %v %v",got,found,err)}
  t.Log("PASS: durable binding, source failure/retry, concurrent convergence, wrong count rejection, observed stale confirmation lock, malformed snapshot rejection, rollback generation, restricted capabilities and financial invariants")
+ t.Run("verified-runtime-reconciliation",func(t *testing.T){
+  _,runtimeDraft:=runtimeFixture(t)
+  tenant:="verified-reconcile-go"
+  s,err:=Compile(Draft{TenantID:tenant,Routes:[]Route{{BidderID:"mock",CampaignID:"c",ContractVersion:"v1",Currency:"USD",PublisherID:"pub",CreativeID:"creative",FeeBPS:1500,TTLSeconds:300}}})
+  if err!=nil{t.Fatal(err)}
+  m,err:=CompileRuntime(s,runtimeDraft);if err!=nil{t.Fatal(err)}
+  if err:=writer.Put(ctx,s);err!=nil{t.Fatal(err)}
+  if g,err:=publisher.Request(ctx,"first",0,s);err!=nil||g!=1{t.Fatalf("request %d %v",g,err)}
+  exec(dbs[7],"INSERT INTO adtech_budget.account(tenant_id,campaign_id,currency,limit_nano) VALUES ($1,'c','USD',1000)",tenant)
+  assertCount:=func(db *sql.DB,q string,want int){t.Helper();var n int;if err:=db.QueryRowContext(ctx,q,tenant).Scan(&n);err!=nil||n!=want{t.Fatalf("count %d want %d: %v",n,want,err)}}
+  check:=func(bindings,confirmations,installations int){
+   t.Helper()
+   assertCount(dbs[4],"SELECT count(*) FROM adtech_config.projection_binding WHERE tenant_id=$1",bindings)
+   assertCount(dbs[4],"SELECT count(*) FROM adtech_config.projection_confirmation WHERE tenant_id=$1",confirmations)
+   assertCount(dbs[7],"SELECT count(*) FROM adtech_budget.policy_projection_installation WHERE tenant_id=$1",installations)
+  }
+  routes:=s.Routes();routes[0].FeeBPS++
+  wrong,err:=Compile(Draft{TenantID:tenant,Routes:routes});if err!=nil{t.Fatal(err)}
+  wrongManifest,err:=CompileRuntime(wrong,runtimeDraft);if err!=nil{t.Fatal(err)}
+  if err:=controller.ReconcileVerified(ctx,tenant,1,&RuntimeManifest{});err==nil{t.Fatal("empty manifest accepted")}
+  if err:=controller.ReconcileVerified(ctx,tenant,1,wrongManifest);err==nil{t.Fatal("wrong projection accepted")}
+  check(0,0,0)
+  if err:=incomplete.ReconcileVerified(ctx,tenant,1,m);err==nil{t.Fatal("unavailable verifier confirmed")}
+  check(1,0,1)
+  for i:=0;i<2;i++{if err:=controller.ReconcileVerified(ctx,tenant,1,m);err!=nil{t.Fatal(err)}}
+  check(1,1,1)
+  got,found,err:=reader.CurrentProjectionConfirmation(ctx,tenant)
+  if err!=nil||!found||got!=(ProjectionConfirmation{Generation:1,SnapshotVersion:s.Version(),RuntimeVersion:m.Version(),RouteCount:1}){t.Fatalf("confirmation %+v %v %v",got,found,err)}
+  runtimeDraft.CredentialRevision="rev2"
+  next,err:=CompileRuntime(s,runtimeDraft);if err!=nil{t.Fatal(err)}
+  code(controller.ReconcileVerified(ctx,tenant,1,next),"23505")
+  check(1,1,1)
+  if g,err:=publisher.Request(ctx,"second",1,s);err!=nil||g!=2{t.Fatalf("second %d %v",g,err)}
+  if err:=controller.ReconcileVerified(ctx,tenant,1,m);err==nil{t.Fatal("superseded generation accepted")}
+  if err:=controller.ReconcileVerified(ctx,tenant,2,next);err!=nil{t.Fatal(err)}
+  check(2,2,2)
+  assertCount(dbs[7],"SELECT count(*) FROM adtech_budget.account WHERE tenant_id=$1 AND (reserved_nano<>0 OR consumed_nano<>0)",0)
+  var drift int
+  if err:=dbs[7].QueryRowContext(ctx,"SELECT count(*) FROM adtech_budget.reconciliation_violations").Scan(&drift);err!=nil||drift!=0{t.Fatalf("financial drift %d %v",drift,err)}
+  t.Log("PASS: verified manifest before binding, durable partial progress, exact retry and generation conflict")
+ })
 }
