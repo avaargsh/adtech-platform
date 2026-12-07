@@ -56,11 +56,19 @@ func TestContextExperimentCLI(t *testing.T) {
 
 func TestBidExperimentCLI(t *testing.T) {
 	var out, stderr bytes.Buffer
-	args := []string{"-scenario-version", simulator.ContextVersion, "-requests", "10000", "-budget-nano", "10000000000", "-bid-eval-seed", "43"}
+	args := []string{"-scenario-version", simulator.ContextVersion, "-requests", "5000", "-budget-nano", "10000000000", "-bid-eval-seed", "43"}
 	if code := run(args, &out, &stderr); code != 0 {
 		t.Fatalf("experiment failed: %d %s", code, stderr.String())
 	}
-	var r simulator.BidExperiment
+	// Decode only the contract metadata; the simulator unit tests cover
+	// the complete decisions at 10,000 requests.
+	var r struct {
+		ExperimentVersion string           `json:"experiment_version"`
+		Config            simulator.Config `json:"config"`
+		Results           []struct {
+			Strategy simulator.Strategy `json:"strategy"`
+		} `json:"results"`
+	}
 	if err := json.Unmarshal(out.Bytes(), &r); err != nil {
 		t.Fatal(err)
 	}
