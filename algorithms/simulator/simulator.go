@@ -205,7 +205,7 @@ func evaluatePolicy(cfg Config, strategy Strategy, scenario []fixture, proposal 
 	for i, f := range scenario {
 		// The policy receives only features; market prices and labels do not
 		// enter the baseline proposal. Competing prices are for offline audit.
-		features := Traffic{PCTRBPS: f.Traffic.PCTRBPS, PCVRBPS: f.Traffic.PCVRBPS, Context: f.Traffic.Context}
+		features := Traffic{PCTRBPS: f.Traffic.PCTRBPS, PCVRBPS: f.Traffic.PCVRBPS, Context: f.Traffic.Context, FloorMicroCPM: f.Traffic.FloorMicroCPM}
 		// Each returned policy owns its market evidence; copying the struct
 		// alone would alias the slice across otherwise independent reports.
 		traffic := f.Traffic

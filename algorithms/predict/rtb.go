@@ -47,7 +47,7 @@ func RunRTB(source simulator.Report, strategy simulator.Strategy) (RTBReport, er
 // IDs, split membership, spending, competitor bids and oracle rates are excluded.
 func rtbFeatures(row simulator.DatasetRow) ([5]float64, error) {
 	x := [5]float64{1, 0, 0, 0, float64(row.FloorMicroCPM) / 1_000_000}
-	if row.Context == nil || row.FloorMicroCPM < 0 {
+	if row.Context == nil || row.FloorMicroCPM < 0 || int64(row.FloorMicroCPM) > simulator.MaxConversionValueNano {
 		return x, fmt.Errorf("invalid RTB feature context")
 	}
 	switch row.Context.Device {

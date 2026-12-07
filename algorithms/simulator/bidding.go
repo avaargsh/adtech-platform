@@ -128,23 +128,40 @@ func RunBidExperiment(cfg Config, evaluationSeed uint64) (BidExperiment, error) 
 
 // prepareBidTraining is the shared observed-label model fitting path.
 func prepareBidTraining(cfg Config) (Config, Dataset, BidModel, error) {
-	trainCfg := cfg
-	trainCfg.FixedBidMicroCPM = observationalBid
-	trainCfg.BudgetNano = int64(observationalBid) * int64(trainCfg.Requests)
-	ds, err := BuildDataset(trainCfg, Fixed)
+	ds, err := BuildObservationDataset(cfg)
 	if err != nil {
 		return Config{}, Dataset{}, BidModel{}, err
 	}
-	// The training behavior must cover every request. A changed generator
-	// must not silently turn this benchmark into censored training.
-	for _, row := range ds.Rows {
-		if row.Click == nil {
-			return Config{}, Dataset{}, BidModel{}, fmt.Errorf("training behavior did not cover %s", row.RequestID)
-		}
-	}
+	trainCfg := ds.Config
 	model, err := fitBidModel(ds.Rows)
 	if err != nil {
 		return Config{}, Dataset{}, BidModel{}, err
 	}
 	return trainCfg, ds, model, nil
+}
+
+// BuildObservationDataset uses the shared deliberately fully observed synthetic
+// behavior policy. It does not grant access to production or counterfactual labels.
+func BuildObservationDataset(cfg Config) (Dataset, error) {
+	if err := cfg.validate(); err != nil {
+		return Dataset{}, err
+	}
+	if cfg.ScenarioVersion != ContextVersion {
+		return Dataset{}, fmt.Errorf("observation dataset requires %s", ContextVersion)
+	}
+	trainCfg := cfg
+	trainCfg.FixedBidMicroCPM = observationalBid
+	trainCfg.BudgetNano = int64(observationalBid) * int64(trainCfg.Requests)
+	ds, err := BuildDataset(trainCfg, Fixed)
+	if err != nil {
+		return Dataset{}, err
+	}
+	// The training behavior must cover every request. A changed generator
+	// must not silently turn this benchmark into censored training.
+	for _, row := range ds.Rows {
+		if row.Click == nil {
+			return Dataset{}, fmt.Errorf("training behavior did not cover %s", row.RequestID)
+		}
+	}
+	return ds, nil
 }

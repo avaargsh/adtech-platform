@@ -102,3 +102,66 @@ The revealed synthetic competitor quotes and immediate response assumptions
 are simulation-only. AD-ALG-002 should define a separately versioned event
 dataset schema, observation/missing-label semantics, splits and export
 validation before training any predictive models.
+
+## Calibrated RTB response + market surplus (AD-ALG-008)
+
+```sh
+go run ./cmd/rtb-sim -scenario-version rtb-sim/v2 -seed 42 -requests 10000 \
+  -budget-nano 3000000000 -market-validation-seed 101 -market-eval-seed 202 \
+  -calibrated-decision
+```
+
+Repeat with evaluation seed 303; the response artifact and historical market
+must remain unchanged. This mode uses the existing fully observed synthetic
+behavior policy (a fixed bid above the generated market/floors) for fitting
+and diagnostic response metrics:
+
+- LR fits only the 60% prefix of the training seed. Platt calibrates CTR and
+  click-conditional CVR on all rows of a distinct validation seed.
+- The artifact `rtb-calibrated-model/v1` explicitly binds
+  `rtb-context-and-floor/v1`, training-row digest, model fingerprint,
+  calibration-row digest and calibration fingerprint. The original
+  `ad-context/reference-one-hot/v1` artifact is not interchangeable.
+- The frozen model uses only device, placement and known request floor.
+  Downward BPS quantization and integer expected value feed the existing
+  historical win-probability / surplus objective. Points below the current
+  floor are excluded. No current competitor quotes or oracle labels are
+  exposed to the response scorer.
+- The independent evaluation seed reports raw/calibrated CTR, conditional CVR
+  and joint conversion metrics from observed behavior-policy labels; separately
+  it runs the frozen paced strategy against identical synthetic competitors.
+  The evaluated win-probability bins cover **admitted bids only**.
+- Compare against the group-rate surplus, selected market quantile and learned
+  paced baselines only at the same realized-spend gate (within 1%); a conversion
+  delta is omitted when not comparable. The group surplus baseline does not
+  use current-request floor; this is a combined policy comparison, not an
+  isolated estimate of calibration uplift.
+
+The market CDF is grouped by device/placement, not conditioned on current
+floor. It is an empirical approximation, not a calibrated conditional win
+model. Full observation and exact competitor thresholds are simulator-only
+assumptions. Calibration is not guaranteed to improve every held-out metric.
+Canonical encoding/fingerprints detect structural inconsistency, not provenance
+authenticity. No traffic serving, billing, reservation, ledger or model
+deployment authority is added.
+
+Executed synthetic evidence (training seed 42, validation seed 101, 10,000
+requests, 3,000,000,000 nano budget per policy):
+
+| Evaluation seed | Strategy | Wins | Conversions | Spend (nano) |
+| --- | --- | ---: | ---: | ---: |
+| 202 | Calibrated surplus | 3337 | 153 | 2999879890 |
+| 202 | Group surplus | 3337 | 153 | 2999879890 |
+| 202 | Selected quantile | 4229 | 181 | 2999360316 |
+| 303 | Calibrated surplus | 3337 | 142 | 2999848026 |
+| 303 | Group surplus | 3337 | 142 | 2999848026 |
+| 303 | Selected quantile | 4230 | 175 | 2999795567 |
+
+All three policies are within the 1% comparable-spend gate for both seeds.
+CTR and conditional CVR log loss improved slightly on both holdouts; joint
+conversion log loss changed from 0.157136 to 0.157230 (202), and from 0.151258
+to 0.151222 (303). The calibrated policy is identical to group surplus on
+these fixtures and underperforms the selected quantile on conversions.
+This is a reproducible negative result, not a rollout recommendation:
+the remaining challenge is market resolution / budget allocation rather than
+assuming a better response model necessarily produces better bids.
