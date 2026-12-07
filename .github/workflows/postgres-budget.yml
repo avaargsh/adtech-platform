@@ -509,8 +509,10 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f migrations/config/0001_snapshot_registry.sql
           psql -X -v ON_ERROR_STOP=1 -f migrations/config/0002_publication_intent.sql
           psql -X -v ON_ERROR_STOP=1 -f migrations/config/0003_projection_confirmation.sql
+          psql -X -v ON_ERROR_STOP=1 -f migrations/config/0004_projection_runtime_manifest.sql
           psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_projection_writer_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_writer"
           psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_projection_reader_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_reader"
           psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_projection_publisher_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_publisher"
           psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_projection_controller_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_projection_reconciler"
-          go test -count=1 -v ./internal/configsnapshot -run '^TestPostgresProjectionReconciliation$'
+          go test -count=1 -v ./internal/configsnapshot -run '^TestPostgres(ProjectionReconciliation|StoredRuntimeManifest)
+
