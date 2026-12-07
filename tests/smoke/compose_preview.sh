@@ -108,11 +108,17 @@ echo 'PASS: control/source projection gap denied valid HTTP request with zero DS
 [[ "$(sql "SELECT schema_version FROM public.preview_bootstrap WHERE ready")" == 17 ]]
 docker compose --profile monitoring up -d --no-build prometheus
 client prometheus
-grant=$(client authorize)
+grant=$(client authorize-race paid)
 client dsp-count 1
 [[ "$(sql "SELECT count(*) FROM adtech_budget.auction_admission_claim WHERE tenant_id='preview' AND auction_id='paid' AND generation=1 AND worker_id='preview-worker'")" == 1 ]]
 [[ "$(sql "SELECT (d.config_version=e.runtime_version) FROM adtech_budget.auction_decision d JOIN adtech_budget.auction_admission_epoch e ON e.tenant_id=d.tenant_id AND e.generation=1 WHERE d.tenant_id='preview' AND d.auction_id='paid'")" == t ]]
 [[ "$grant" =~ ^[a-f0-9-]{36}$ ]]
+# Eight concurrent HTTP requests returned the same nonempty grant. Assert
+# the source cardinalities directly, not only the response IDs.
+for table in auction_admission_claim auction_decision reservation delivery_authorization; do
+  [[ "$(sql "SELECT count(*) FROM adtech_budget.$table WHERE tenant_id='preview' AND auction_id='paid' AND impression_id='i'")" == 1 ]]
+done
+[[ "$(sql "SELECT reserved_nano||':'||consumed_nano FROM adtech_budget.account WHERE tenant_id='preview'")" == 101:0 ]]
 docker compose run --rm -T --no-deps audit | python3 -c 'import json,sys; p=json.load(sys.stdin); assert p["tenant_id"]=="preview"; assert len(p["entries"])==1; e=p["entries"][0]; assert e["key"]=={"auction_id":"paid","impression_id":"i"} and e["state"]=="COMMITTED_WINNER" and e["claim_generation"]==1; assert "token_digest" not in e'
 
 [[ "$(sql "SELECT count(*) FROM adtech_budget.journal WHERE tenant_id='preview'")" == 0 ]]
@@ -223,8 +229,12 @@ echo 'PASS: Compose trading, automatic reclaim, independent durable consumer, so
 # Persistence alone does not establish post-restart liveness. Submit a fresh
 # signed impression through the gateway and require a second durable receipt.
 client ready
-grant2=$(client authorize paid-after-restart)
+grant2=$(client authorize-race paid-after-restart)
 [[ "$grant2" =~ ^[a-f0-9-]{36}$ && "$grant2" != "$grant" ]]
+for table in auction_admission_claim auction_decision reservation delivery_authorization; do
+  [[ "$(sql "SELECT count(*) FROM adtech_budget.$table WHERE tenant_id='preview' AND auction_id='paid-after-restart' AND impression_id='i'")" == 1 ]]
+done
+[[ "$(sql "SELECT reserved_nano||':'||consumed_nano FROM adtech_budget.account WHERE tenant_id='preview'")" == 101:101 ]]
 occurred2=$(sql "SELECT to_char(issued_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US') FROM adtech_budget.delivery_authorization WHERE tenant_id='preview' AND auction_id='paid-after-restart'")
 occurred2=$(python3 -c 'import sys; a,b=sys.argv[1].split("."); b=b.rstrip("0"); print(a+("." + b if b else "")+"Z")' "$occurred2")
 client bill "$grant2" "$occurred2" paid-after-restart
@@ -242,4 +252,4 @@ for table in impression_evidence journal billing_outbox; do
 done
 [[ "$(sql "SELECT reserved_nano||':'||consumed_nano FROM adtech_budget.account WHERE tenant_id='preview'")" == 0:202 ]]
 [[ "$(sql "SELECT count(*) FROM adtech_budget.reconciliation_violations")" == 0 ]]
-echo 'PASS: Compose post-restart new signed billing, durable delivery and zero financial drift'
+echo 'PASS: Compose concurrent duplicate auction/billing, post-restart durable delivery and zero financial drift'

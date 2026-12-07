@@ -4,10 +4,13 @@ import hmac
 import json
 import os
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
+BATCH_SIZE = 8
 BASE = "http://127.0.0.1:8080"
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -49,9 +52,36 @@ def expect_dsp_count(expected):
 
 def auction(aid):
     status, result = post("/v1/auction", auction_request(aid))
-    assert status == 200 and result["status"] == "DELIVERY_AUTHORIZED", (status, result)
-    assert result["delivery_authorized"] is True and result["price_micro_cpm"] == 101
-    return result["authorization_id"]
+    if (status != 200 or not isinstance(result, dict)
+            or result.get("status") != "DELIVERY_AUTHORIZED"
+            or result.get("delivery_authorized") is not True
+            or result.get("price_micro_cpm") != 101):
+        raise RuntimeError(f"expected canonical synthetic authorization, HTTP {status}")
+    grant = result.get("authorization_id")
+    if not isinstance(grant, str) or not grant:
+        raise RuntimeError("missing canonical grant")
+    return grant
+
+
+def parallel_batch(operation):
+    # A fixed, bounded wave: every client starts from the same barrier.
+    # No automatic retry, and any exception fails the whole batch.
+    start = threading.Barrier(BATCH_SIZE, timeout=5)
+
+    def invoke():
+        start.wait()
+        return operation()
+
+    with ThreadPoolExecutor(max_workers=BATCH_SIZE) as pool:
+        futures = [pool.submit(invoke) for _ in range(BATCH_SIZE)]
+        return [future.result() for future in futures]
+
+
+def concurrent_authorize(aid):
+    grants = parallel_batch(lambda: auction(aid))
+    if any(not isinstance(grant, str) or not grant for grant in grants) or len(set(grants)) != 1:
+        raise RuntimeError("concurrent auctions did not return one canonical grant")
+    return grants[0]
 
 
 def signed(raw):
@@ -59,6 +89,12 @@ def signed(raw):
     key = bytes.fromhex(os.environ["ADTECH_HMAC_HEX"])
     sig = hmac.new(key, ("adtech-impression-v1\nproducer\n" + stamp + "\n").encode() + raw, hashlib.sha256).hexdigest()
     return {"X-Adtech-Key-ID": "producer", "X-Adtech-Timestamp": stamp, "X-Adtech-Signature": sig}
+
+
+def concurrent_bill(event):
+    statuses = parallel_batch(lambda: post("/v1/impressions", event, signed(event))[0])
+    if statuses != [200] * BATCH_SIZE:
+        raise RuntimeError("concurrent signed billing did not return all HTTP 200")
 
 
 def main():
@@ -81,26 +117,29 @@ def main():
     elif phase == "authorize":
         aid = sys.argv[2] if len(sys.argv) == 3 else "paid"
         print(auction(aid))
+    elif phase == "authorize-race":
+        print(concurrent_authorize(sys.argv[2]))
     elif phase == "bill":
         grant, occurred = sys.argv[2:4]
         aid = sys.argv[4] if len(sys.argv) == 5 else "paid"
-        assert auction(aid) == grant
+        if concurrent_authorize(aid) != grant:
+            raise RuntimeError("historical replay changed the grant")
         event = json.dumps(dict(tenant_id="preview", auction_id=aid, impression_id="i",
             authorization_id=grant, event_id="event-" + aid, creative_id="creative",
             occurred_at=occurred), separators=(",", ":")).encode()
-        assert post("/v1/impressions", event)[0] == 401
-        assert post("/v1/impressions", event, signed(event))[0] == 200
-        assert post("/v1/impressions", event, signed(event))[0] == 200
-        print("PASS: restart replay and signed billing")
+        if post("/v1/impressions", event)[0] != 401:
+            raise RuntimeError("unsigned impression was not rejected")
+        concurrent_bill(event)
+        print(f"PASS: {BATCH_SIZE} concurrent exact auction replays and {BATCH_SIZE} signed impressions")
     elif phase == "metrics":
         with OPENER.open(BASE + "/metrics", timeout=3) as resp:
             assert resp.status == 200
             content = resp.read().decode()
         for sample in [
-            'adtech_http_requests_total{route="auction",outcome="2xx"} 1',
-            'adtech_http_requests_total{route="impression",outcome="2xx"} 2',
+            f'adtech_http_requests_total{{route="auction",outcome="2xx"}} {BATCH_SIZE}',
+            f'adtech_http_requests_total{{route="impression",outcome="2xx"}} {BATCH_SIZE}',
             'adtech_http_requests_total{route="impression",outcome="4xx"} 1',
-            'adtech_http_request_duration_seconds_count{route="impression"} 3',
+            f'adtech_http_request_duration_seconds_count{{route="impression"}} {BATCH_SIZE + 1}',
         ]:
             assert sample in content.splitlines(), sample
         for pool in ("trader", "delivery", "billing"):
