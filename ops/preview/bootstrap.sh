@@ -15,11 +15,15 @@ for migration in "${expected[@]}"; do
     exit 1
   fi
 done
+# Validate every credential before mutating the database. Never print values.
+for name in ADTECH_TRADER_PASSWORD ADTECH_DELIVERY_PASSWORD ADTECH_BILLING_PASSWORD ADTECH_RECLAIMER_PASSWORD ADTECH_OUTBOX_PASSWORD ADTECH_HISTORY_PASSWORD ADTECH_INSTALLER_PASSWORD ADTECH_VERIFIER_PASSWORD ADTECH_PROJECTOR_PASSWORD ADTECH_AUDITOR_PASSWORD; do
+  if [[ ! "${!name:-}" =~ ^[a-f0-9]{64}$ ]]; then
+    printf 'Missing or invalid preview source credential: %s\n' "$name" >&2
+    exit 1
+  fi
+done
 for migration in "${expected[@]}"; do
   psql -X -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" -f "/migrations/$migration"
-done
-for name in ADTECH_TRADER_PASSWORD ADTECH_DELIVERY_PASSWORD ADTECH_BILLING_PASSWORD ADTECH_RECLAIMER_PASSWORD ADTECH_OUTBOX_PASSWORD ADTECH_HISTORY_PASSWORD ADTECH_INSTALLER_PASSWORD ADTECH_VERIFIER_PASSWORD ADTECH_PROJECTOR_PASSWORD ADTECH_AUDITOR_PASSWORD; do
-  [[ "${!name}" =~ ^[a-f0-9]{64}$ ]]
 done
 # Generated hex values only. psql variables safely quote password literals.
 psql -X -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" \

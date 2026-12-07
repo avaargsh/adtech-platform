@@ -31,6 +31,32 @@ docker compose build dsp
 docker compose up -d --wait --wait-timeout 120 --no-build db config dsp policy reclaimer
 [[ "$(sql "SELECT count(*) FROM adtech_budget.auction_admission_epoch")" == 0 ]]
 [[ "$(sql "SELECT count(*) FROM adtech_budget.delivery_policy")" == 0 ]]
+[[ "$(sql "SELECT count(*) FROM adtech_budget.policy_projection_installation")" == 0 ]]
+[[ "$(config_sql "SELECT count(*) FROM adtech_config.runtime_preparation_ack")" == 0 ]]
+[[ "$(config_sql "SELECT count(*) FROM adtech_config.effective_runtime_head")" == 0 ]]
+# Verify the actual provisioned logins, not just the DSN names. Only the
+# installer can install, the projector can project, and the trader can claim.
+[[ "$(sql "SELECT count(*)=10 AND bool_and(rolcanlogin AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)
+  AND has_function_privilege(rolname,'adtech_budget.project_auction_admission_epoch(text,bigint,bigint,text,text,text,bytea,text[])','EXECUTE')=(rolname='preview_projector')
+  AND has_function_privilege(rolname,'adtech_budget.claim_first_auction(text,text,text,text,bigint,text,bigint,text,text)','EXECUTE')=(rolname='preview_trader')
+  AND has_function_privilege(rolname,'adtech_budget.install_policy_projection(text,text,text,bytea)','EXECUTE')=(rolname='preview_installer')
+  AND has_function_privilege(rolname,'adtech_budget.read_decision_runtime(text,text,text,text,bigint)','EXECUTE')=(rolname='preview_history'))
+  FROM pg_roles WHERE left(rolname,8)='preview_'")" == t ]]
+[[ "$(config_sql "SELECT count(*)=8 AND bool_and(rolcanlogin AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)
+  AND has_function_privilege(rolname,'adtech_config.activate_runtime(text,bigint,text,bigint,text,text,text[])','EXECUTE')=(rolname='preview_activator')
+  AND has_function_privilege(rolname,'adtech_config.record_runtime_preparation_ack(text,bigint,text,text,text)','EXECUTE')=(rolname='preview_ack')
+  AND has_function_privilege(rolname,'adtech_config.request_publication(text,text,bigint,text)','EXECUTE')=(rolname='preview_publisher'))
+  FROM pg_roles WHERE left(rolname,8)='preview_'")" == t ]]
+echo 'PASS: source and control preview logins retain separate operator/worker capabilities'
+# Invalid credential material must be rejected before any migration runs.
+if diagnostic=$(docker compose exec -T db env -u ADTECH_TRADER_PASSWORD bash /docker-entrypoint-initdb.d/10-bootstrap.sh 2>&1); then
+  echo 'source bootstrap accepted missing credential' >&2; exit 1
+fi
+[[ "$diagnostic" == 'Missing or invalid preview source credential: ADTECH_TRADER_PASSWORD' ]]
+if diagnostic=$(docker compose exec -T config env ADTECH_WRITER_PASSWORD=invalid bash /docker-entrypoint-initdb.d/10-config-bootstrap.sh 2>&1); then
+  echo 'config bootstrap accepted malformed credential' >&2; exit 1
+fi
+[[ "$diagnostic" == 'Missing or invalid preview config credential: ADTECH_WRITER_PASSWORD' ]]
 # No implicit publish/activation during worker startup.
 [[ "$(config_sql "SELECT count(*) FROM adtech_config.runtime_activation")" == 0 ]]
 # Force the cross-DB gap in the disposable source: control activation can

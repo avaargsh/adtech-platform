@@ -3,13 +3,22 @@
 set -euo pipefail
 expected=(0001_snapshot_registry.sql 0002_publication_intent.sql 0003_projection_confirmation.sql 0004_runtime_manifest_registry.sql 0005_registered_projection_binding.sql 0006_runtime_preparation_ack.sql 0007_effective_runtime_activation.sql)
 actual=(/migrations/config/*.sql)
-[[ "${#actual[@]}" == "${#expected[@]}" ]]
+if [[ "${#actual[@]}" -ne "${#expected[@]}" ]]; then
+  printf 'Preview config migration count mismatch: expected %d, found %d\n' "${#expected[@]}" "${#actual[@]}" >&2
+  exit 1
+fi
 for migration in "${expected[@]}"; do
-  [[ -f "/migrations/config/$migration" ]]
+  if [[ ! -f "/migrations/config/$migration" ]]; then
+    printf 'Missing required preview config migration: %s\n' "$migration" >&2
+    exit 1
+  fi
 done
 for role in WRITER READER PUBLISHER CONTROLLER RUNTIME_WRITER RUNTIME_READER ACK ACTIVATOR; do
   name="ADTECH_${role}_PASSWORD"
-  [[ "${!name}" =~ ^[a-f0-9]{64}$ ]]
+  if [[ ! "${!name:-}" =~ ^[a-f0-9]{64}$ ]]; then
+    printf 'Missing or invalid preview config credential: %s\n' "$name" >&2
+    exit 1
+  fi
 done
 for migration in "${expected[@]}"; do
   psql -X -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" -f "/migrations/config/$migration"
