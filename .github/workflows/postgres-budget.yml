@@ -83,3 +83,7 @@ jobs:
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.billing_outbox WHERE tenant_id='billing' AND event_id='race-event'" | grep -x 1
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT consumed_nano FROM adtech_budget.account WHERE tenant_id='billing' AND campaign_id='c'" | grep -x 201
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT reserved_nano FROM adtech_budget.account WHERE tenant_id='billing' AND campaign_id='c'" | grep -x 0
+      - name: Verify financial service privilege boundaries
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f migrations/0003_financial_roles.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/postgres/financial_roles.sql
