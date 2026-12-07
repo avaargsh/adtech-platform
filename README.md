@@ -104,6 +104,13 @@ go run ./cmd/adtech-campaign-compile < campaign.json > compiled-campaign.json
 ADTECH_CONFIG_WRITER_DSN="$CONFIG_WRITER_DSN" go run ./cmd/adtech-campaign-register < compiled-campaign.json
 ```
 
-The registration command requires a trusted operator-provisioned config-writer capability. It stores only the immutable snapshot; it does not publish, project, activate, serve, or change budget balances. It is not tenant authentication. Account/currency existence remains checked by the source policy-installation transaction before policy rows are staged. Both authoring commands are excluded from the serving image.
+The registration command requires a trusted operator-provisioned config-writer capability. It stores only the immutable snapshot; it does not publish, project, activate, serve, or change budget balances. It is not tenant authentication. Inspect a registered snapshot's account/currency compatibility before requesting publication:
+
+```sh
+ADTECH_CONFIG_READER_DSN="$CONFIG_READER_DSN" ADTECH_CAMPAIGN_AUDITOR_DSN="$SOURCE_AUDITOR_DSN" \
+  go run ./cmd/adtech-campaign-preflight -tenant preview -version "$SNAPSHOT_VERSION"
+```
+
+Preflight is an operator-only, point-in-time read, not a publication gate or assurance of available funds. The source policy-installation transaction still checks account/currency existence before staging policy rows. All three campaign commands are excluded from the serving image. See the [Campaign draft workflow](docs/architecture/campaign-draft-v1.md) for statuses and exit codes.
 
 Development proceeds through small, tested pull requests.
