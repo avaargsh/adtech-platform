@@ -52,6 +52,9 @@ func TestRejectAmbiguousAndInvalidCampaigns(t *testing.T) {
 		"unknown budget field":              strings.Replace(fixture, `"campaign_id":"c1"`, `"campaign_id":"c1","budget_nano":100`, 1),
 		"unknown route field":               strings.Replace(fixture, `"bidder_id":"b2"`, `"bidder_id":"b2","campaign_id":"other"`, 1),
 		"duplicate tenant":                  strings.Replace(fixture, `"tenant_id":"tenant-a"`, `"tenant_id":"tenant-b","tenant_id":"tenant-a"`, 1),
+		"unicode fee alias":                 strings.Replace(fixture, `"fee_bps":0`, `"fee_bpſ":100,"fee_bps":0`, 1),
+		"escaped Unicode ttl alias":         strings.Replace(fixture, `"ttl_seconds":60`, `"ttl_\u017feconds":1,"ttl_seconds":60`, 1),
+		"single Unicode routes alias":       strings.Replace(fixture, `"routes"`, `"routeſ"`, 1),
 		"duplicate fee alias":               strings.Replace(fixture, `"fee_bps":0`, `"FEE_BPS":100,"fee_bps":0`, 1),
 		"duplicate campaign field":          strings.Replace(fixture, `"campaign_id":"c1"`, `"campaign_id":"other","campaign_id":"c1"`, 1),
 		"missing fee":                       strings.Replace(fixture, `"fee_bps":0,`, "", 1),
@@ -83,5 +86,16 @@ func TestRouteCountBound(t *testing.T) {
 	}
 	if s, err := CompileJSON(bytes.NewReader(input)); err == nil || s != nil {
 		t.Fatal("accepted too many routes")
+	}
+}
+
+func TestCompileAcceptsEscapedCanonicalField(t *testing.T) {
+	want, err := CompileJSON(strings.NewReader(fixture))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := CompileJSON(strings.NewReader(strings.Replace(fixture, `"ttl_seconds"`, `"\u0074tl_seconds"`, 1)))
+	if err != nil || got.Version() != want.Version() {
+		t.Fatalf("escaped canonical field changed snapshot: %v", err)
 	}
 }
