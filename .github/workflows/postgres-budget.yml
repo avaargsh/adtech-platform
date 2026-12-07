@@ -294,3 +294,18 @@ jobs:
             psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.$table WHERE tenant_id='signed-ingress'" | grep -x 1
           done
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
+      - name: Verify unissued candidate reservation reclamation with restricted login
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -f tests/postgres/unissued_reclaim_legacy.sql
+          psql -X -v ON_ERROR_STOP=1 -f migrations/0011_unissued_reservation_reclaim.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/postgres/unissued_reclaim.sql
+          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_unissued_reclaim_test LOGIN PASSWORD 'test-only' IN ROLE adtech_budget_reclaimer"
+          PGUSER=adtech_unissued_reclaim_test psql -X -v ON_ERROR_STOP=1 -f tests/postgres/unissued_reclaim_runtime.sql
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT reserved_nano||':'||consumed_nano FROM adtech_budget.account WHERE tenant_id='unissued-new' AND campaign_id='c'" | grep -x '200:0'
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT reserved_nano||':'||consumed_nano FROM adtech_budget.account WHERE tenant_id='unissued-old' AND campaign_id='c'" | grep -x '100:0'
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.delivery_authorization WHERE tenant_id='unissued-new'" | grep -x 1
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.journal WHERE tenant_id IN ('unissued-new','unissued-old')" | grep -x 0
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.billing_outbox WHERE tenant_id IN ('unissued-new','unissued-old')" | grep -x 0
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
