@@ -38,7 +38,7 @@ func TestFirstAttemptAuditValidation(t *testing.T) {
 }
 
 func TestPostgresFirstAttemptAudit(t *testing.T){
-	if os.Getenv("ADTECH_FIRST_ATTEMPT_AUDIT_TEST")!="1"{t.Skip("explicit disposable schema17 source audit required")}
+	if os.Getenv("ADTECH_FIRST_ATTEMPT_AUDIT_TEST")!="1"{t.Skip("explicit disposable schema18 source audit required")}
 	// The gate runs after the actual source and converged router fixtures.
 	ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second)
 	defer cancel()
