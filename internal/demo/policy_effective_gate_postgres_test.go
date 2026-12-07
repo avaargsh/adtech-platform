@@ -55,6 +55,8 @@ func testPostgresEffectiveAuctionGate(t *testing.T,typed,fenced bool){
  historyDB:=open("ADTECH_HISTORICAL_READER_DSN")
  history,err:=decision.NewHistoricalReader(historyDB);if err!=nil{t.Fatal(err)}
  trader,delivery,billing:=open("ADTECH_POLICY_GATEWAY_TRADER_DSN"),open("ADTECH_POLICY_DELIVERY_DSN"),open("ADTECH_POLICY_BILLING_DSN")
+ legacyTrader:=trader
+ if fenced{trader=open("ADTECH_SOURCE_FENCED_TRADER_DSN")}
  source:=open("ADTECH_POLICY_INSTALL_ADMIN_DSN")
  tenant:="effective-auction-gate-go";if typed{tenant="effective-history-first-router-go"};if fenced{tenant="source-effective-router-go"}
  var projector *decision.EpochProjector
@@ -129,7 +131,7 @@ func testPostgresEffectiveAuctionGate(t *testing.T,typed,fenced bool){
  if fenced&&project(1,0)==nil{t.Fatal("desired/ACK receipt projected before effective activation")}
  activate(1,0,"activate-one",first)
  if fenced {
-  legacy,err:=p1.BuildAndStageWorkerRuntime(ctx,selected,acker,trader,delivery,billing)
+  legacy,err:=p1.BuildAndStageWorkerRuntime(ctx,selected,acker,legacyTrader,delivery,billing)
   if err!=nil{t.Fatal(err)}
   if err:=gate.Adopt(ctx,legacy);err==nil{t.Fatal("source-fenced gate adopted legacy writer")}
   legacyGate,err:=NewEffectiveAuctionGate(tenant,selected,gateReader,2*time.Second)
@@ -175,7 +177,9 @@ func testPostgresEffectiveAuctionGate(t *testing.T,typed,fenced bool){
  // request-bound replay path has no demand engine or decision writer.
  send(gate,"a1",503)
  req:=decision.HistoricalRequest{TenantID:tenant,AuctionID:"a1",ImpressionID:"i",Auction:auction.Request{Currency:"USD",Floor:1}}
- historical,found,err:=PrepareHistoricalReplayHandler(ctx,req,history,rr,trader,delivery)
+ prepareReplay:=PrepareHistoricalReplayHandler
+ if fenced{prepareReplay=PrepareFencedHistoricalReplayHandler}
+ historical,found,err:=prepareReplay(ctx,req,history,rr,trader,delivery)
  if err!=nil||!found||historical==nil{t.Fatalf("historical handler %v %v",found,err)}
  if replay:=send(historical,"a1",200);replay!=one{t.Fatal("historical replay changed grant")}
  if calls.Load()!=3{t.Fatalf("unexpected DSP calls %d",calls.Load())}
@@ -183,7 +187,9 @@ func testPostgresEffectiveAuctionGate(t *testing.T,typed,fenced bool){
   brokenDB:=open("ADTECH_HISTORICAL_READER_DSN")
   brokenHistory,err:=decision.NewHistoricalReader(brokenDB);if err!=nil{t.Fatal(err)}
   if err:=brokenDB.Close();err!=nil{t.Fatal(err)}
-  brokenRouter,err:=NewEffectivePolicyAuctionRouter(4,brokenHistory,rr,trader,delivery,gate);if err!=nil{t.Fatal(err)}
+  newRouter:=NewEffectivePolicyAuctionRouter
+  if fenced{newRouter=NewSourceFencedEffectivePolicyAuctionRouter}
+  brokenRouter,err:=newRouter(4,brokenHistory,rr,trader,delivery,gate);if err!=nil{t.Fatal(err)}
   send(brokenRouter,"unseen-history-failure",503)
   if calls.Load()!=3{t.Fatal("unavailable history fell through to healthy effective gate")}
  }
