@@ -41,14 +41,14 @@ func TestPostgresRegisteredPolicyRuntime(t *testing.T) {
 	if os.Getenv("ADTECH_REGISTERED_RUNTIME_TEST") != "1" {
 		t.Skip("explicit disposable two-database runtime integration required")
 	}
-	testPostgresRegisteredPolicyRuntime(t, false, false, false)
+	testPostgresRegisteredPolicyRuntime(t, false, false, false, false)
 }
 
 func TestPostgresHistoricalDecisionRuntime(t *testing.T) {
 	if os.Getenv("ADTECH_HISTORICAL_RUNTIME_TEST") != "1" {
 		t.Skip("explicit disposable decision recovery integration required")
 	}
-	testPostgresRegisteredPolicyRuntime(t, true, false, false)
+	testPostgresRegisteredPolicyRuntime(t, true, false, false, false)
 }
 
 // Combine both independent authority chains without treating ACK as serving
@@ -57,17 +57,27 @@ func TestPostgresACKHistoricalDecisionRuntime(t *testing.T) {
 	if os.Getenv("ADTECH_ACK_HISTORICAL_RUNTIME_TEST") != "1" {
 		t.Skip("explicit disposable ACK and historical decision integration required")
 	}
-	testPostgresRegisteredPolicyRuntime(t, true, true, false)
+	testPostgresRegisteredPolicyRuntime(t, true, true, false, false)
 }
 
 func TestPostgresHistoricalReplayOnly(t *testing.T) {
 	if os.Getenv("ADTECH_HISTORICAL_REPLAY_TEST") != "1" {
 		t.Skip("explicit disposable replay-only integration required")
 	}
-	testPostgresRegisteredPolicyRuntime(t, true, true, true)
+	testPostgresRegisteredPolicyRuntime(t, true, true, true, false)
 }
 
-func testPostgresRegisteredPolicyRuntime(t *testing.T, decisionLookup, ackMode, replayOnly bool) {
+// Activation remains observational here: the fixture invokes handlers directly,
+// not through a serving fence. Historical replay must leave effective and ACK
+// authority untouched even after a new runtime digest becomes effective.
+func TestPostgresActivatedHistoricalReplay(t *testing.T) {
+	if os.Getenv("ADTECH_ACTIVATED_HISTORICAL_REPLAY_TEST") != "1" {
+		t.Skip("explicit disposable activation and replay integration required")
+	}
+	testPostgresRegisteredPolicyRuntime(t, true, true, true, true)
+}
+
+func testPostgresRegisteredPolicyRuntime(t *testing.T, decisionLookup, ackMode, replayOnly, activationMode bool) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -110,6 +120,7 @@ func testPostgresRegisteredPolicyRuntime(t *testing.T, decisionLookup, ackMode, 
 	if decisionLookup { tenant = "decision-history-runtime-go" }
 	if ackMode { tenant = "ack-history-runtime-go" }
 	if replayOnly { tenant = "decision-replay-only-go" }
+	if activationMode { tenant = "activated-history-replay-go" }
 	if _, err := admin.ExecContext(ctx, "INSERT INTO adtech_budget.account(tenant_id,campaign_id,currency,limit_nano) VALUES ($1,'campaign','USD',1000)", tenant); err != nil { t.Fatal(err) }
 
 	mock, err := MockDSP("USD", "0.000101")
@@ -153,6 +164,37 @@ func testPostgresRegisteredPolicyRuntime(t *testing.T, decisionLookup, ackMode, 
 	if ackMode {
 		acker, err = configsnapshot.NewRuntimePreparationAcker(open("ADTECH_RUNTIME_ACK_DSN"))
 		if err != nil { t.Fatal(err) }
+	}
+	var activator *configsnapshot.RuntimeActivator
+	if activationMode {
+		activator, err = configsnapshot.NewRuntimeActivator(open("ADTECH_RUNTIME_ACTIVATOR_DSN"), rr)
+		if err != nil { t.Fatal(err) }
+	}
+	checkEffective := func(registry *configsnapshot.RuntimeRegistryReader, generation int64, digest string) {
+		t.Helper()
+		if !activationMode { return }
+		a, m, snap, found, err := registry.EffectiveRuntime(ctx, tenant)
+		if err != nil { t.Fatal(err) }
+		if generation == 0 {
+			if found || m != nil || snap != nil || a.Generation != 0 { t.Fatal("preparation automatically activated a runtime") }
+			return
+		}
+		if !found || m == nil || snap == nil || a.Generation != generation ||
+			a.ExpectedEffectiveGeneration != generation-1 || a.OperationID != fmt.Sprintf("activate-history-%d", generation) ||
+			a.RuntimeVersion != digest || a.SnapshotVersion != s.Version() ||
+			m.Version() != digest || snap.Version() != s.Version() || len(a.WorkerIDs) != 1 || a.WorkerIDs[0] != worker {
+			t.Fatalf("effective runtime mismatch: %+v found=%t", a, found)
+		}
+	}
+	activate := func(generation int64, digest string) {
+		t.Helper()
+		if !activationMode { return }
+		if err := activator.Activate(ctx, tenant, configsnapshot.RuntimeActivation{
+			Generation: generation, ExpectedEffectiveGeneration: generation-1,
+			OperationID: fmt.Sprintf("activate-history-%d", generation),
+			SnapshotVersion: s.Version(), RuntimeVersion: digest, WorkerIDs: []string{worker},
+		}); err != nil { t.Fatal(err) }
+		checkEffective(rr, generation, digest)
 	}
 	checkACK := func(registry *configsnapshot.RuntimeRegistryReader, generation int64, digest string) {
 		t.Helper()
@@ -199,13 +241,17 @@ func testPostgresRegisteredPolicyRuntime(t *testing.T, decisionLookup, ackMode, 
 		return result
 	}
 
-	grant := sendAuction(build(rr, firstVersion, "rev1"), http.StatusOK)
+	firstHandler := build(rr, firstVersion, "rev1")
+	checkEffective(rr, 0, "")
+	activate(1, firstVersion)
+	grant := sendAuction(firstHandler, http.StatusOK)
 	if grant.Status != "DELIVERY_AUTHORIZED" || !grant.Authorized || grant.Authorization == "" || grant.Price != 101 || calls.Load() != 1 {
 		t.Fatalf("unexpected synthetic authorization %+v calls=%d", grant, calls.Load())
 	}
 	d.CredentialRevision = "rev2"
 	secondVersion := stage("registered-second", 1, d)
 	if firstVersion == secondVersion { t.Fatal("changed revision did not change runtime digest") }
+	checkEffective(rr, 1, firstVersion)
 	if ackMode {
 		if a,found,err := rr.CurrentPreparationACK(ctx,tenant,worker); err!=nil || found || a!=(configsnapshot.RuntimePreparationACK{}) {
 			t.Fatalf("superseded first ACK presented as current: %+v %v %v",a,found,err)
@@ -215,7 +261,10 @@ func testPostgresRegisteredPolicyRuntime(t *testing.T, decisionLookup, ackMode, 
 	if err != nil || !found || confirmation.Generation != 2 || confirmation.RuntimeVersion != secondVersion {
 		t.Fatalf("unexpected current projection confirmation %+v %v %v", confirmation, found, err)
 	}
-	sendAuction(build(rr, secondVersion, "rev2"), http.StatusServiceUnavailable)
+	secondHandler := build(rr, secondVersion, "rev2")
+	checkEffective(rr, 1, firstVersion)
+	activate(2, secondVersion)
+	sendAuction(secondHandler, http.StatusServiceUnavailable)
 	if calls.Load() != 1 { t.Fatal("conflicting runtime re-auctioned") }
 
 	// Close the original runtime-reader pool and use a new independent
@@ -301,6 +350,7 @@ func testPostgresRegisteredPolicyRuntime(t *testing.T, decisionLookup, ackMode, 
 		t.Fatalf("historical replay mismatch %+v calls=%d", replay, calls.Load())
 	}
 	if resolutions != 3 { t.Fatalf("unexpected credential resolution count %d", resolutions) }
+	checkEffective(fresh, 2, secondVersion)
 	if ackMode {
 		checkACK(fresh,2,secondVersion)
 		a,found,err:=fresh.CurrentPreparationACK(ctx,tenant,"historical-only-worker")
@@ -335,6 +385,17 @@ func testPostgresRegisteredPolicyRuntime(t *testing.T, decisionLookup, ackMode, 
 	var drift int
 	if err := admin.QueryRowContext(ctx, "SELECT count(*) FROM adtech_budget.reconciliation_violations").Scan(&drift); err != nil || drift != 0 {
 		t.Fatalf("financial drift %d: %v", drift, err)
+	}
+	if activationMode {
+		controlAdmin := open("ADTECH_PROJECTION_CONFIG_ADMIN_DSN")
+		var receipts, workers int
+		if err := controlAdmin.QueryRowContext(ctx, "SELECT count(*) FROM adtech_config.runtime_activation WHERE tenant_id=$1", tenant).Scan(&receipts); err != nil || receipts != 2 {
+			t.Fatalf("unexpected activation receipts %d: %v", receipts, err)
+		}
+		if err := controlAdmin.QueryRowContext(ctx, "SELECT count(*) FROM adtech_config.runtime_activation_worker WHERE tenant_id=$1", tenant).Scan(&workers); err != nil || workers != 2 {
+			t.Fatalf("unexpected activation worker evidence %d: %v", workers, err)
+		}
+		t.Log("PASS: desired and preparation do not activate; explicit effective generation change preserves original replay, current ACK, activation receipt counts and financial invariants")
 	}
 	t.Log("PASS: persisted historical runtime loaded by recorded digest through fresh restricted control login; revision mismatch fails closed; no duplicate DSP, decision, grant or reservation; no billing")
 }

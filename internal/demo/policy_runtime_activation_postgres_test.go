@@ -18,7 +18,7 @@ import (
 
 func TestPostgresEffectiveRuntimeActivation(t *testing.T){
  if os.Getenv("ADTECH_RUNTIME_ACTIVATION_TEST")!="1"{t.Skip("explicit disposable control and source databases required")}
- ctx,cancel:=context.WithTimeout(context.Background(),35*time.Second);defer cancel()
+ ctx,cancel:=context.WithTimeout(context.Background(),45*time.Second);defer cancel()
  open:=func(key string)*sql.DB{
   t.Helper();dsn:=os.Getenv(key);if dsn==""{t.Fatalf("missing %s",key)}
   db,err:=sql.Open("postgres",dsn);if err!=nil{t.Fatal(err)}
@@ -126,6 +126,42 @@ func TestPostgresEffectiveRuntimeActivation(t *testing.T){
  if err:=activator.Activate(ctx,tenant,three);err!=nil{t.Fatal(err)}
  effective(fresh,3,first.Version(),[]string{"worker-a"})
  code(activator.Activate(ctx,tenant,two),"40001")
+ // A committed successor must reject a waiting exact activation, even
+ // when both generations reference identical runtime bytes. Effective
+ // evidence remains the old selection until a fresh generation is ACKed.
+ held,err:=publisherDB.BeginTx(ctx,nil);if err!=nil{t.Fatal(err)};defer held.Rollback()
+ if err:=held.QueryRowContext(ctx,"SELECT pg_backend_pid()").Scan(&pubPID);err!=nil{t.Fatal(err)}
+ if err:=actDB.QueryRowContext(ctx,"SELECT pg_backend_pid()").Scan(&actPID);err!=nil{t.Fatal(err)}
+ if err:=held.QueryRowContext(ctx,"SELECT adtech_config.request_publication($1,'publish-four-same-digest',3,$2)",tenant,s.Version()).Scan(&gen);err!=nil||gen!=4{t.Fatalf("held same-digest publication %d %v",gen,err)}
+ late:=make(chan error,1);go func(){late<-activator.Activate(ctx,tenant,three)}()
+ blocked=false
+ for deadline:=time.Now().Add(5*time.Second);time.Now().Before(deadline);{
+  if err:=admin.QueryRowContext(ctx,"SELECT $1::integer=ANY(pg_blocking_pids($2::integer))",pubPID,actPID).Scan(&blocked);err!=nil{t.Fatal(err)}
+  if blocked{break}
+  select{case err:=<-late:t.Fatalf("no observed committed successor overlap: %v",err);default:}
+  time.Sleep(20*time.Millisecond)
+ }
+ if !blocked{t.Fatal("committing successor did not block activation")}
+ effective(fresh,3,first.Version(),[]string{"worker-a"})
+ if err:=held.Commit();err!=nil{t.Fatal(err)}
+ select{case err:=<-late:code(err,"40001");case <-ctx.Done():t.Fatal(ctx.Err())}
+ effective(fresh,3,first.Version(),[]string{"worker-a"})
+ p4:=prepare(4,first)
+ four:=req(4,3,"activate-four-same-digest",first,"worker-a")
+ code(activator.Activate(ctx,tenant,four),"23514")
+ ack(p4,"worker-a")
+ if err:=activator.Activate(ctx,tenant,four);err!=nil{t.Fatal(err)}
+ effective(fresh,4,first.Version(),[]string{"worker-a"})
+ code(activator.Activate(ctx,tenant,three),"40001")
+
+ closedDB:=open("ADTECH_RUNTIME_READER_DSN")
+ closedReader,err:=configsnapshot.NewRuntimeRegistryReader(closedDB);if err!=nil{t.Fatal(err)}
+ closedActivator,err:=configsnapshot.NewRuntimeActivator(actDB,closedReader);if err!=nil{t.Fatal(err)}
+ if err:=closedDB.Close();err!=nil{t.Fatal(err)}
+ if a,m,sp,found,err:=closedReader.EffectiveRuntime(ctx,tenant);err==nil||found||m!=nil||sp!=nil||a.Generation!=0{t.Fatalf("closed reader yielded effective %+v %v %v",a,found,err)}
+ if err:=closedActivator.Activate(ctx,tenant,four);err==nil{t.Fatal("activation ignored unavailable canonical authority")}
+ effective(fresh,4,first.Version(),[]string{"worker-a"})
+ _,err=actDB.ExecContext(ctx,"SELECT adtech_config.record_runtime_preparation_ack($1,4,'forged',$2,$3)",tenant,s.Version(),first.Version());code(err,"42501")
  if _,m,sp,found,err:=fresh.EffectiveRuntime(ctx,"other-effective-tenant");err!=nil||found||m!=nil||sp!=nil{t.Fatalf("cross-tenant effective %v %v",found,err)}
  for _,db:=range []*sql.DB{writerDB,readerDB,publisherDB,controllerDB,rwDB,rrDB,ackDB}{code(record(db,three),"42501")}
  _,err=actDB.ExecContext(ctx,"UPDATE adtech_config.effective_runtime_head SET generation=1 WHERE tenant_id=$1",tenant);code(err,"42501")
@@ -133,8 +169,8 @@ func TestPostgresEffectiveRuntimeActivation(t *testing.T){
  _,err=rrDB.ExecContext(ctx,"SELECT * FROM adtech_config.runtime_activation");code(err,"42501")
  _,err=admin.ExecContext(ctx,"DELETE FROM adtech_config.runtime_activation_worker WHERE tenant_id=$1",tenant);code(err,"23514")
  var count,workers,drift int
- if err:=admin.QueryRowContext(ctx,"SELECT count(*) FROM adtech_config.runtime_activation WHERE tenant_id=$1",tenant).Scan(&count);err!=nil||count!=3{t.Fatalf("activation receipt count %d %v",count,err)}
- if err:=admin.QueryRowContext(ctx,"SELECT count(*) FROM adtech_config.runtime_activation_worker WHERE tenant_id=$1",tenant).Scan(&workers);err!=nil||workers!=4{t.Fatalf("worker evidence count %d %v",workers,err)}
+ if err:=admin.QueryRowContext(ctx,"SELECT count(*) FROM adtech_config.runtime_activation WHERE tenant_id=$1",tenant).Scan(&count);err!=nil||count!=4{t.Fatalf("activation receipt count %d %v",count,err)}
+ if err:=admin.QueryRowContext(ctx,"SELECT count(*) FROM adtech_config.runtime_activation_worker WHERE tenant_id=$1",tenant).Scan(&workers);err!=nil||workers!=5{t.Fatalf("worker evidence count %d %v",workers,err)}
  if err:=source.QueryRowContext(ctx,"SELECT count(*) FROM adtech_budget.account WHERE tenant_id=$1 AND (reserved_nano<>0 OR consumed_nano<>0)",tenant).Scan(&drift);err!=nil||drift!=0{t.Fatalf("unexpected money mutation %d %v",drift,err)}
  if err:=source.QueryRowContext(ctx,"SELECT count(*) FROM adtech_budget.reconciliation_violations").Scan(&drift);err!=nil||drift!=0{t.Fatalf("financial drift %d %v",drift,err)}
  // The SQL capabilities are trusted assertion seams. A structurally
@@ -159,6 +195,6 @@ func TestPostgresEffectiveRuntimeActivation(t *testing.T){
  if _,err:=actDB.ExecContext(ctx,"SELECT adtech_config.activate_runtime($1,1,'bad-activate',0,$2,$3,$4)",badTenant,badS.Version(),badVersion,pq.Array([]string{"worker-bad"}));err!=nil{t.Fatal(err)}
  if a,m,sp,found,err:=fresh.EffectiveRuntime(ctx,badTenant);err==nil||found||m!=nil||sp!=nil||a.Generation!=0{t.Fatalf("noncanonical effective receipt usable: %+v %v %v",a,found,err)}
  // A failed read of another tenant must not substitute the good effective head.
- effective(fresh,3,first.Version(),[]string{"worker-a"})
- t.Log("PASS: exact worker ACK set, activation CAS/idempotency, old effective retained, atomic receipt and pointer, observed publication lock, monotonic historical rollback, role isolation, canonical effective readback and zero financial drift")
+ effective(fresh,4,first.Version(),[]string{"worker-a"})
+ t.Log("PASS: exact worker ACK set, activation CAS/idempotency, old effective retained, atomic receipt and pointer, observed publication rollback and commit, same-digest re-ACK, unavailable reader rejection, monotonic historical rollback, role isolation, canonical effective readback and zero financial drift")
 }
