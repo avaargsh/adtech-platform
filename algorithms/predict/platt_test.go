@@ -8,6 +8,38 @@ import (
 	"github.com/avaargsh/adtech-platform/algorithms/contextdata"
 )
 
+
+func TestModelFingerprintBindsTrainingOnly(t *testing.T) {
+	cfg := contextdata.DefaultConfig()
+	ctr, cvr := Model{Constant: 0.2}, Model{Constant: 0.3}
+	base, err := modelFingerprint(Version, cfg, ctr, cvr)
+	if err != nil { t.Fatal(err) }
+	for name, mutate := range map[string]func(*contextdata.Config){
+		"validation seed": func(c *contextdata.Config) { c.ValidationSeed++ },
+		"test seed": func(c *contextdata.Config) { c.TestSeed++ },
+		"validation rows": func(c *contextdata.Config) { c.ValidationRows++ },
+		"test rows": func(c *contextdata.Config) { c.TestRows++ },
+	} {
+		t.Run(name, func(t *testing.T) {
+			next := cfg
+			mutate(&next)
+			got, err := modelFingerprint(Version, next, ctr, cvr)
+			if err != nil || got != base { t.Fatalf("holdout metadata changed model fingerprint: %v", err) }
+		})
+	}
+	for name, mutate := range map[string]func(*contextdata.Config){
+		"training seed": func(c *contextdata.Config) { c.TrainSeed++ },
+		"training rows": func(c *contextdata.Config) { c.TrainRows++ },
+	} {
+		t.Run(name, func(t *testing.T) {
+			next := cfg
+			mutate(&next)
+			got, err := modelFingerprint(Version, next, ctr, cvr)
+			if err != nil || got == base { t.Fatalf("training provenance did not change fingerprint: %v", err) }
+		})
+	}
+}
+
 func TestCalibrationHoldoutIsolation(t *testing.T) {
 	cfg := contextdata.DefaultConfig()
 	cfg.TestSeed = 2044
