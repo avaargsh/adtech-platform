@@ -11,10 +11,10 @@ import (
 func TestCLIReplayAndFailure(t *testing.T) {
 	args := []string{"-seed", "42", "-requests", "12", "-budget-nano", "0"}
 	var a, b, stderr bytes.Buffer
-	if code := run(args, &a, &stderr); code != 0 {
+	if code := run(args, nil, &a, &stderr); code != 0 {
 		t.Fatal(code, stderr.String())
 	}
-	if code := run(args, &b, &stderr); code != 0 {
+	if code := run(args, nil, &b, &stderr); code != 0 {
 		t.Fatal(code, stderr.String())
 	}
 	if !bytes.Equal(a.Bytes(), b.Bytes()) {
@@ -35,7 +35,7 @@ func TestCLIReplayAndFailure(t *testing.T) {
 	for _, invalid := range [][]string{{"-requests", "0"}, {"-seed", "-1"}, {"junk"}} {
 		a.Reset()
 		stderr.Reset()
-		if code := run(invalid, &a, &stderr); code == 0 || a.Len() != 0 || stderr.Len() == 0 {
+		if code := run(invalid, nil, &a, &stderr); code == 0 || a.Len() != 0 || stderr.Len() == 0 {
 			t.Fatalf("invalid CLI input accepted: %v", invalid)
 		}
 	}
