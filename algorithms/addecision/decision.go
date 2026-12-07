@@ -21,12 +21,13 @@ const (
 )
 
 type Candidate struct {
-	ID                 string
-	Context            predict.Context
+	ID                  string
+	Context             predict.Context
 	ConversionValueNano int64
-	MaxBidMicroCPM     int64
-	RemainingNano      int64
-	FloorMicroCPM      int64
+	MaxBidMicroCPM      int64
+	RemainingNano       int64
+	FloorMicroCPM       int64
+	ShadingBPS          int64
 }
 
 type Proposal struct {
@@ -61,11 +62,9 @@ func Propose(a predict.CalibratedArtifact, c Candidate) (Proposal, error) {
 	if err != nil {
 		return Proposal{}, err
 	}
-	d, err := bidpolicy.Propose(bidpolicy.Input{
-		CTRBPS: ctr, CVRBPS: cvr, ConversionValueNano: c.ConversionValueNano,
-		MaxBidMicroCPM: c.MaxBidMicroCPM, RemainingNano: c.RemainingNano,
-		FloorMicroCPM: c.FloorMicroCPM,
-	})
+	modelScores := predict.Scores{CTR: s.CalibratedCTR, CVR: s.CalibratedCVR, Joint: s.CalibratedJoint}
+	d, err := bidpolicy.ProposeScoresWithShading(modelScores, c.ConversionValueNano,
+		c.MaxBidMicroCPM, c.RemainingNano, c.FloorMicroCPM, c.ShadingBPS)
 	if err != nil {
 		return Proposal{}, err
 	}
