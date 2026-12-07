@@ -6,6 +6,7 @@ import (
  "errors"
  "fmt"
  "os"
+ "sync"
  "testing"
  "time"
 
@@ -31,6 +32,8 @@ func TestPostgresProjectionReconciliation(t *testing.T) {
  writer,_:=NewRegistryWriter(dbs[0]);reader,_:=NewRegistryReader(dbs[1]);publisher,_:=NewPublisher(dbs[2])
  installer,_:=NewPolicyInstaller(dbs[5]);verifier,_:=NewPolicyVerifier(dbs[6])
  controller,err:=NewProjectionReconciler(dbs[3],reader,installer,verifier);if err!=nil{t.Fatal(err)}
+ dbs[2].SetMaxOpenConns(1)
+ dbs[3].SetMaxOpenConns(1)
  tenant:="projection-reconcile-go"
  d:=fixture();d.TenantID=tenant;d.Routes[1].CampaignID="c2"
  a,err:=Compile(d);if err!=nil{t.Fatal(err)}
@@ -66,7 +69,19 @@ func TestPostgresProjectionReconciliation(t *testing.T) {
  absent()
  count(dbs[7],"SELECT count(*) FROM adtech_budget.policy_projection_installation WHERE tenant_id=$1",1)
  count(dbs[4],"SELECT count(*) FROM adtech_config.projection_confirmation WHERE tenant_id=$1",0)
- for i:=0;i<2;i++{if err:=controller.Reconcile(ctx,tenant,1,a.Version(),runtimeA);err!=nil{t.Fatal(err)}}
+ // A bounded but incorrect count must fail even at the trusted SQL seam.
+ _,err=dbs[3].ExecContext(ctx,"SELECT adtech_config.confirm_projection($1,1,$2,$3,1)",tenant,a.Version(),runtimeA)
+ code(err,"23514")
+ absent()
+ count(dbs[4],"SELECT count(*) FROM adtech_config.projection_confirmation WHERE tenant_id=$1",0)
+ // Independent attempts converge on one binding, source projection and receipt.
+ var wg sync.WaitGroup
+ results:=make(chan error,4)
+ for i:=0;i<4;i++{wg.Add(1);go func(){defer wg.Done();results<-controller.Reconcile(ctx,tenant,1,a.Version(),runtimeA)}()}
+ wg.Wait();close(results)
+ for err:=range results{if err!=nil{t.Fatal(err)}}
+ count(dbs[4],"SELECT count(*) FROM adtech_config.projection_confirmation WHERE tenant_id=$1",1)
+ count(dbs[7],"SELECT count(*) FROM adtech_budget.policy_projection_installation WHERE tenant_id=$1",1)
  confirmed(1,a,runtimeA)
  request("second",1,b)
  absent()
@@ -76,8 +91,28 @@ func TestPostgresProjectionReconciliation(t *testing.T) {
  if err:=controller.bind(ctx,2,b,runtimeB);err!=nil{t.Fatal(err)}
  if _,err:=installer.Install(ctx,runtimeB,b);err!=nil{t.Fatal(err)}
  if _,err:=verifier.Verify(ctx,runtimeB,b);err!=nil{t.Fatal(err)}
- request("rollback",2,a)
- code(controller.confirm(ctx,2,b,runtimeB,2),"40001")
+ // Hold the publisher's exact head-row lock. Prove the real confirmer
+ // backend is blocked by that publisher, not merely scheduled later.
+ var publisherPID,controllerPID int
+ if err:=dbs[2].QueryRowContext(ctx,"SELECT pg_backend_pid()").Scan(&publisherPID);err!=nil{t.Fatal(err)}
+ if err:=dbs[3].QueryRowContext(ctx,"SELECT pg_backend_pid()").Scan(&controllerPID);err!=nil{t.Fatal(err)}
+ held,err:=dbs[2].BeginTx(ctx,nil);if err!=nil{t.Fatal(err)};defer held.Rollback()
+ var generation int64
+ if err:=held.QueryRowContext(ctx,"SELECT adtech_config.request_publication($1,'rollback',2,$2)",tenant,a.Version()).Scan(&generation);err!=nil||generation!=3{t.Fatalf("held publication %d %v",generation,err)}
+ result:=make(chan error,1)
+ go func(){result<-controller.confirm(ctx,2,b,runtimeB,2)}()
+ deadline:=time.Now().Add(5*time.Second)
+ for {
+  var blocked bool
+  if err:=dbs[4].QueryRowContext(ctx,"SELECT $1::integer=ANY(pg_blocking_pids($2::integer))",publisherPID,controllerPID).Scan(&blocked);err!=nil{t.Fatal(err)}
+  if blocked{break}
+  select{case err:=<-result:t.Fatalf("confirmation finished without observed overlap: %v",err);default:}
+  if time.Now().After(deadline){t.Fatal("confirmation never blocked on publisher")}
+  time.Sleep(20*time.Millisecond)
+ }
+ absent()
+ if err:=held.Commit();err!=nil{t.Fatal(err)}
+ code(<-result,"40001")
  absent()
  if err:=controller.Reconcile(ctx,tenant,1,a.Version(),runtimeA);err==nil{t.Fatal("superseded reconcile succeeded")}
  // Rollback is a new generation, even when the old immutable source target
@@ -102,5 +137,15 @@ func TestPostgresProjectionReconciliation(t *testing.T) {
   if q=="SELECT adtech_config.request_publication($1,'forged',3,$2)"{_,err=dbs[3].ExecContext(ctx,q,tenant,a.Version())}else{_,err=dbs[3].ExecContext(ctx,q)}
   code(err,"42501")
  }
- t.Log("PASS: durable binding, source failure/retry, stale confirmation fence, rollback generation, restricted capabilities and financial invariants")
+ // Trusted SQL can store digest-consistent, semantically invalid bytes.
+ // Even an exact-count assertion may not become a usable Go observation.
+ malformedTenant:="projection-malformed-go"
+ raw:=[]byte(`{"routes":[{}]}`)
+ version:=contentVersion(raw)
+ exec(dbs[0],"SELECT adtech_config.put_snapshot($1,$2,$3)",malformedTenant,version,raw)
+ exec(dbs[2],"SELECT adtech_config.request_publication($1,'bad',0,$2)",malformedTenant,version)
+ exec(dbs[3],"SELECT adtech_config.bind_projection($1,1,$2,$3)",malformedTenant,version,runtimeA)
+ exec(dbs[3],"SELECT adtech_config.confirm_projection($1,1,$2,$3,1)",malformedTenant,version,runtimeA)
+ if got,found,err:=reader.CurrentProjectionConfirmation(ctx,malformedTenant);err==nil||found||got!=(ProjectionConfirmation{}){t.Fatalf("malformed confirmation became usable: %+v %v %v",got,found,err)}
+ t.Log("PASS: durable binding, source failure/retry, concurrent convergence, wrong count rejection, observed stale confirmation lock, malformed snapshot rejection, rollback generation, restricted capabilities and financial invariants")
 }

@@ -46,3 +46,17 @@ DBs in the same test cluster). It uses real restricted logins, simulated
 unavailable source readback, exact retry, a deterministic cross-database
 supersession interleaving, historical record counts and financial invariants.
 There is no change to V0.2 release, Compose credentials or activation.
+
+## Confirmation consistency gate
+
+The trusted control SQL function now checks the asserted route count against
+the registered immutable snapshot bytes before recording it. This is a
+structural check, not proof of remote verification. The Go confirmation
+reader also restores the referenced canonical snapshot within the same
+read-only repeatable-read transaction; malformed or count-inconsistent
+observations return no usable confirmation. The PG15/16 gate rejects wrong
+counts at the SQL seam, injects a digest-consistent malformed snapshot through
+the trusted capabilities, overlaps a real publisher transaction with a
+confirmer (observed via pg_blocking_pids on exact backend PIDs), and checks
+that four concurrent exact retries converge. Any recorded confirmation still
+represents historical installation evidence only, never activation.

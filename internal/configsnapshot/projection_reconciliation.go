@@ -84,8 +84,17 @@ func(r *RegistryReader) CurrentProjectionConfirmation(ctx context.Context,tenant
  err=tx.QueryRowContext(ctx,"SELECT generation,snapshot_version,runtime_version,route_count FROM adtech_config.read_current_projection_confirmation($1)",tenant).Scan(&c.Generation,&c.SnapshotVersion,&c.RuntimeVersion,&c.RouteCount)
  if err!=nil&&err!=sql.ErrNoRows{return ProjectionConfirmation{},false,err}
  found:=err==nil
- if found&&(c.Generation<=0||!validVersion(c.SnapshotVersion)||!validRuntimeTarget(c.RuntimeVersion)||c.RouteCount<1||c.RouteCount>MaxRoutes){
-  return ProjectionConfirmation{},false,errors.New("invalid projection confirmation")
+ if found{
+  if c.Generation<=0||!validVersion(c.SnapshotVersion)||!validRuntimeTarget(c.RuntimeVersion)||c.RouteCount<1||c.RouteCount>MaxRoutes{
+   return ProjectionConfirmation{},false,errors.New("invalid projection confirmation")
+  }
+  // The trusted SQL capability cannot enforce full canonical semantics.
+  // Do not return a confirmation for a malformed registered snapshot.
+  var raw []byte
+  if err:=tx.QueryRowContext(ctx,"SELECT adtech_config.read_snapshot($1,$2)",tenant,c.SnapshotVersion).Scan(&raw);err!=nil{return ProjectionConfirmation{},false,err}
+  s,err:=Restore(tenant,c.SnapshotVersion,raw)
+  if err!=nil{return ProjectionConfirmation{},false,err}
+  if c.RouteCount!=len(s.Routes()){return ProjectionConfirmation{},false,errors.New("projection confirmation count mismatch")}
  }
  if err:=tx.Commit();err!=nil{return ProjectionConfirmation{},false,err}
  if err:=ctx.Err();err!=nil{return ProjectionConfirmation{},false,err}

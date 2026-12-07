@@ -60,7 +60,7 @@ REVOKE ALL ON FUNCTION adtech_config.bind_projection(text,bigint,text,text) FROM
 -- cannot observe the source DB; it fences that assertion in the control DB.
 CREATE FUNCTION adtech_config.confirm_projection(p_tenant text,p_generation bigint,p_snapshot text,p_runtime text,p_count integer)
  RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog,pg_temp AS $$
-DECLARE head bigint; prior adtech_config.projection_binding%ROWTYPE; recorded integer;
+DECLARE head bigint; prior adtech_config.projection_binding%ROWTYPE; recorded integer; expected_count integer;
 BEGIN
  IF p_tenant IS NULL OR p_tenant COLLATE "C" !~ '^[A-Za-z0-9_.:-]{1,128}$'
  OR p_generation IS NULL OR p_generation<=0 OR p_count IS NULL OR p_count NOT BETWEEN 1 AND 32
@@ -73,6 +73,14 @@ BEGIN
  SELECT * INTO prior FROM adtech_config.projection_binding WHERE tenant_id=p_tenant AND generation=p_generation;
  IF NOT FOUND OR prior.snapshot_version IS DISTINCT FROM p_snapshot OR prior.runtime_version IS DISTINCT FROM p_runtime THEN
   RAISE EXCEPTION 'missing or conflicting projection binding' USING ERRCODE='23514';
+ END IF;
+ -- Correlate the asserted count with the immutable registered bytes. A
+ -- trusted SQL caller may still assert remote verification; this check is
+ -- not proof of canonical semantics or a remote transaction.
+ SELECT jsonb_array_length(convert_from(canonical_bytes,'UTF8')::jsonb->'routes') INTO STRICT expected_count
+ FROM adtech_config.snapshot WHERE tenant_id=p_tenant AND version=p_snapshot;
+ IF expected_count IS DISTINCT FROM p_count THEN
+  RAISE EXCEPTION 'projection confirmation count mismatch' USING ERRCODE='23514';
  END IF;
  INSERT INTO adtech_config.projection_confirmation(tenant_id,generation,route_count)
  VALUES(p_tenant,p_generation,p_count) ON CONFLICT(tenant_id,generation) DO NOTHING;
