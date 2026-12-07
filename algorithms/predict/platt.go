@@ -62,13 +62,25 @@ type CalibrationReport struct {
 	CVR         CalibrationTask    `json:"conditional_cvr"`
 }
 
+// modelFingerprint binds the learned weights to the training data contract only.
+// Validation and test seeds are intentionally excluded: they must not change
+// the identity of a model trained on the same training split.
 func modelFingerprint(version string, config contextdata.Config, ctr, cvr Model) (string, error) {
+	training := struct {
+		TrainSeed uint64 `json:"train_seed"`
+		TrainRows int `json:"train_rows"`
+	}{config.TrainSeed, config.TrainRows}
 	payload := struct {
-		Version string             `json:"version"`
-		Config  contextdata.Config `json:"config"`
-		CTR     Model              `json:"ctr"`
-		CVR     Model              `json:"conditional_cvr"`
-	}{version, config, ctr, cvr}
+		Version string `json:"version"`
+		FeatureSchema string `json:"feature_schema"`
+		DatasetVersion string `json:"dataset_version"`
+		Training struct {
+			TrainSeed uint64 `json:"train_seed"`
+			TrainRows int `json:"train_rows"`
+		} `json:"training"`
+		CTR Model `json:"ctr"`
+		CVR Model `json:"cvr"`
+	}{version, FeatureSchema, contextdata.Version, training, ctr, cvr}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return "", fmt.Errorf("encode model fingerprint: %w", err)
