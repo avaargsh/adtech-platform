@@ -430,3 +430,25 @@ control/source two-worker HTTP-router gate with two epochs, two claims,
 two decisions, two actual mock DSP calls, two grants, 202 reserved nano,
 no billing/journal or reconciliation drift. These are test assertions,
 not executed results unless exact-head CI confirms them.
+
+### Claimed trader privilege-drift gate
+
+The claimed runtime and fenced historical builder check the actual source
+schema privileges before constructing a stage or replay handler. Membership
+alone is insufficient: the login must have only the fenced trader membership,
+safe role attributes, schema USAGE without CREATE, the four exact source
+function EXECUTE grants, and no direct relation/sequence/column privileges.
+A separate disposable login in PG15/16 tests direct legacy reserve-function
+grants, raw admission-column SELECT, unrelated delivery membership, and
+administrator/projector logins. Each unsafe preparation must return no stage
+and leave no preparation ACK. Historical replay under extra privileges fails
+closed without another DSP call; removing the injected grant restores exact
+canonical history with no new financial effects. The service groups and
+active Worker pools are not changed by this test.
+
+This is an observational capability check at preparation/replay, not a
+continuous revocation or worker authentication mechanism. Actual PostgreSQL
+ACLs and the existing source claim/epoch/decision functions enforce the
+source transaction boundary. Provision pool credentials independently; do
+not allow untrusted session role changes or arbitrary SQL. No schema change,
+new role in production bootstrap, real traffic or live funds is introduced.

@@ -75,14 +75,45 @@ func (s *FencedStore) valid(r Request) bool {
 	return s != nil && s.reader != nil && r.valid() && r.TenantID == s.tenant && r.ConfigVersion == s.runtime
 }
 
-// RequireFencedTrader refuses a legacy, mixed-authority, or superuser pool.
-// Function grants remain the actual database capability boundary.
+// RequireFencedTrader verifies the actual source schema capability, not just
+// role membership. Direct grants, mixed memberships and unsafe login roles
+// fail closed before ACK or historical handler construction. Database ACLs
+// remain the authority; this is a point-in-time check, not continuous revocation.
 func RequireFencedTrader(ctx context.Context, db *sql.DB) error {
 	if db == nil { return errors.New("missing fenced trader pool") }
 	var restricted bool
-	err := db.QueryRowContext(ctx, `SELECT pg_has_role(current_user,'adtech_budget_fenced_trader','USAGE')
-	 AND NOT pg_has_role(current_user,'adtech_budget_trader','MEMBER')
-	 AND NOT pg_has_role(current_user,'adtech_budget_admission_projector','MEMBER')`).Scan(&restricted)
+	err := db.QueryRowContext(ctx, `SELECT
+		session_user=current_user
+		AND pg_has_role(current_user,'adtech_budget_fenced_trader','USAGE')
+		AND NOT EXISTS (
+			SELECT 1 FROM pg_roles r WHERE r.rolname=current_user
+			AND (r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls)
+		)
+		AND NOT EXISTS (
+			SELECT 1 FROM pg_roles r WHERE r.rolname NOT IN (current_user,'adtech_budget_fenced_trader')
+			AND pg_has_role(session_user,r.oid,'MEMBER')
+		)
+		AND has_schema_privilege(current_user,'adtech_budget','USAGE')
+		AND NOT has_schema_privilege(current_user,'adtech_budget','CREATE')
+		AND NOT has_schema_privilege(current_user,'adtech_budget','USAGE WITH GRANT OPTION')
+		AND NOT EXISTS (
+			SELECT 1 FROM pg_proc p WHERE p.pronamespace='adtech_budget'::regnamespace
+			AND (has_function_privilege(current_user,p.oid,'EXECUTE WITH GRANT OPTION') OR
+			has_function_privilege(current_user,p.oid,'EXECUTE') IS DISTINCT FROM
+			(p.oid IN (
+				'adtech_budget.read_auction_decision(text,text,text,text,bigint,text)'::regprocedure,
+				'adtech_budget.claim_first_auction(text,text,text,text,bigint,text,bigint,text,text)'::regprocedure,
+				'adtech_budget.record_claimed_auction(text,text,text,text,bigint,text,bigint,text,text,text,text,text,text,bigint)'::regprocedure,
+				'adtech_budget.reserve_canonical_candidate(text,text,text,text,text,bigint,text,text,text)'::regprocedure
+			)))
+		)
+		AND NOT EXISTS (
+			SELECT 1 FROM pg_class t WHERE t.relnamespace='adtech_budget'::regnamespace
+			AND t.relkind IN ('r','p','v','m','f','S')
+			AND CASE WHEN t.relkind='S' THEN has_sequence_privilege(current_user,t.oid,'USAGE,SELECT,UPDATE')
+			ELSE has_table_privilege(current_user,t.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+			OR has_any_column_privilege(current_user,t.oid,'SELECT,INSERT,UPDATE,REFERENCES') END
+		)`).Scan(&restricted)
 	if err != nil || !restricted { return errors.New("restricted fenced trader role required") }
 	return ctx.Err()
 }
