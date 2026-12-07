@@ -509,9 +509,27 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f migrations/config/0001_snapshot_registry.sql
           psql -X -v ON_ERROR_STOP=1 -f migrations/config/0002_publication_intent.sql
           psql -X -v ON_ERROR_STOP=1 -f migrations/config/0003_projection_confirmation.sql
-          psql -X -v ON_ERROR_STOP=1 -f migrations/config/0004_projection_runtime_manifest.sql
           psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_projection_writer_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_writer"
           psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_projection_reader_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_reader"
           psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_projection_publisher_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_publisher"
           psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_projection_controller_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_projection_reconciler"
-          go test -count=1 -v ./internal/configsnapshot -run '^TestPostgres(ProjectionReconciliation|StoredRuntimeManifest)$'
+          go test -count=1 -v ./internal/configsnapshot -run '^TestPostgresProjectionReconciliation$'
+      - name: Verify V0.3 historical full runtime manifest and registered reconciliation
+        env:
+          ADTECH_PROJECTION_WRITER_DSN: postgres://adtech_projection_writer_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+          ADTECH_PROJECTION_READER_DSN: postgres://adtech_projection_reader_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+          ADTECH_PROJECTION_PUBLISHER_DSN: postgres://adtech_projection_publisher_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+          ADTECH_PROJECTION_CONTROLLER_DSN: postgres://adtech_projection_controller_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+          ADTECH_PROJECTION_CONFIG_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+          ADTECH_POLICY_INSTALLER_DSN: postgres://adtech_policy_installer_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_POLICY_VERIFIER_DSN: postgres://adtech_policy_verifier_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_POLICY_INSTALL_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_RUNTIME_WRITER_DSN: postgres://adtech_runtime_writer_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+          ADTECH_RUNTIME_READER_DSN: postgres://adtech_runtime_reader_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+        run: |
+          export PGDATABASE=adtech_projection_config_test
+          psql -X -v ON_ERROR_STOP=1 -f migrations/config/0004_runtime_manifest_registry.sql
+          psql -X -v ON_ERROR_STOP=1 -f migrations/config/0005_registered_projection_binding.sql
+          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_runtime_writer_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_runtime_writer"
+          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_runtime_reader_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_runtime_reader"
+          go test -count=1 -v ./internal/configsnapshot -run '^TestPostgres(RegisteredRuntimeReconciliation|StoredRuntimeManifest)$'

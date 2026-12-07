@@ -73,36 +73,88 @@ and generation. A new credential revision requires a new runtime target;
 a conflicting target for an already bound generation is rejected.
 
 The existing Reconcile and SQL capabilities remain trusted low-level
-interfaces; the typed method is not an authorization cutover. No active
-pointer, worker ACK or distributed transaction is implied.
+interfaces; the typed method is not an authorization cutover. Full
+manifest bytes are not stored by the control database in this change.
+A trusted caller must retain/recover them for exact retry; source receipts
+and control confirmations are not full manifest persistence or evidence
+of runtime adoption. No active pointer, worker ACK or distributed
+transaction is implied.
 
-## Durable manifest recovery (config migration 0004)
+## Historical runtime manifest registry (config 0004)
 
-ReconcileVerified atomically binds the desired generation and persists the
-exact bounded canonical runtime manifest bytes before source installation.
-The manifest row has an immutable exact foreign key to the binding tuple
-and a database identity constraint over the bytes. No secret value or
-secret hash is part of the supported Go format. The SQL reconciler is
-trusted: structural and digest checks do not themselves enforce canonical
-Go semantics, credential provenance or source attestation.
 
-A failed source transaction, lost source ACK or unavailable readback may
-leave a committed binding and manifest. A new process using the restricted
-reader and reconciler can call ReconcileStored(tenant, generation), which
-restores the same snapshot and manifest from the control DB, then retries
-ReconcileVerified with the original identity. If no binding manifest has
-committed, recovery by generation is unavailable; retry the original
-caller input. If a new desired generation has committed, retrying the old
-generation fails closed. BoundRuntime provides historical readback by
-generation, not a lookup by auction decision runtime hash; it verifies
-both exact byte encodings within one read-only repeatable-read transaction.
-Legacy hash-only bindings do not manufacture manifest bytes. A typed
-retry may attach verified bytes to the same current exact binding; it
-cannot change the bound target.
+The independent control migration `0004_runtime_manifest_registry.sql` adds
+an immutable exact-byte registry keyed by tenant and runtime-sha256, with a
+same-tenant projection foreign key and DB digest/size constraints. Writer
+and reader are distinct capabilities without direct table access; the reader
+returns both byte sequences from one read-only MVCC snapshot and restores
+both with canonical codecs. Registry absence and read/verification failure
+are distinct. Trusted SQL writers can store digest-valid noncanonical
+documents, but the Go reader and orchestration reject them. The registry
+does not authenticate the credential revision, verify actual executing code,
+authorize tenants or prevent a compromised trusted SQL capability from
+asserting evidence. It stores no credential values in the supported Go format;
+trusted identifier fields must not carry secrets.
 
-The PG15/16 gate exercises source rollback after manifest commit, distinct
-reconnected read/reconcile sessions, generation-fenced recovery, historical
-bytes after supersession, missing legacy bytes, SQL hash corruption,
-semantic malformed manifest rejection, immutable rows and restricted role
-denials. Source schema 15, funds, Compose and V0.2 remain unchanged.
-No process loads this configuration into the live auction path yet.
+The registered bind function checks the matching registry row in the
+binding authority before entering the same generation fence as 0003. No
+source transaction occurs until both full manifest verification and current
+binding commit. Historical manifest retention enables same-identity restore
+after reconnect, credential revision changes and future retries using known
+runtime version; this is not yet a durable-decision retry loader. An old
+runtime version can be staged again only for a freshly desired generation,
+not by rewinding a publication head. The existing confirmation reader
+reports projection installation evidence only, including legacy opaque
+confirmations, and must not be used as full-runtime or activation proof.
+No runtime activation, worker ACK, gateway loading, credential resolution,
+production DB migration, source schema change or V0.2 change.
+
+For new durable orchestration use `ReconcileRegistered` with exact tenant,
+generation, snapshot digest and runtime digest. It restores the registry pair
+before any binding and reuses the same verified reconciliation implementation
+as `ReconcileVerified`, with the additional registered-bind precondition.
+The existing `Reconcile` and `ReconcileVerified` remain trusted low-level
+projection-only and caller-retained-manifest entry points respectively; they
+are not the durable registered path or production activation authority.
+
+## Recover an already bound generation
+
+ReconcileBound accepts tenant, generation and the restricted runtime registry
+reader. It reads the exact recorded target joined to its immutable registered
+manifest, closes the read transaction, then uses ReconcileRegistered to
+restore both documents and re-enter the current-generation fence. It does
+not require a caller-retained runtime digest or bytes. An unbound generation,
+a hash-only binding without matching registry content, malformed content or
+a superseded generation fails closed. Before migration 0005 this lookup could recover a legacy binding that had
+matching registered bytes. Migration 0005 narrows that behavior: require an
+explicit registered-generation link even when the registry contains that
+same runtime hash. No inferred legacy backfill.
+The lookup is historical, not permission to activate. Registry and binding
+authority connections must address the same trusted control database.
+The PG15/16 acceptance adds reconnect recovery after source rollback and
+checks restricted lookup, stale and unbound rejection. No new migration
+number, duplicate manifest table, active pointer or runtime ACK.
+
+## Recovery of exact registered generation (config 0005)
+
+The registered path atomically records an immutable generation link while
+holding the existing publication lock. Full canonical bytes remain only in
+0004's content-addressed registry; both exact foreign keys tie the link
+to the generation's binding and matching runtime manifest. No legacy
+hash-only bindings are backfilled. An explicit registered reconcile for
+the same current exact target may attach a link; a different target cannot
+replace the binding. The trusted SQL capability can still assert a link
+without Go canonical verification, so this is not runtime attestation.
+
+After a bound attempt fails, a fresh process uses ReconcileBound with a
+trusted tenant and generation plus the restricted runtime registry reader.
+BoundRuntime restores both exact byte encodings from the linked registry in
+one read-only repeatable-read transaction. The registered reconciler then
+re-enters the original generation and source confirmation fences. A stale
+generation remains historical and cannot be newly reconciled; an absent
+link requires the original explicit registration/reconciliation request.
+A registered manifest without a linked generation is not a bound attempt.
+The PG15/16 test covers missing accounts, reconnect without caller-held
+target/bytes, exact retries, historical restore and stale rejection, legacy
+distinction including a matching registered hash, trusted malformed bytes,
+permission denials and zero financial drift. No activation authority.
