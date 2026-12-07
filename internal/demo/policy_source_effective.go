@@ -37,7 +37,7 @@ func ProjectEffectiveSourceEpoch(ctx context.Context, tenant string, target, pre
 	}
 	return projector.Project(ctx, decision.SourceEpoch{
 		Tenant: tenant, Runtime: a.RuntimeVersion, Snapshot: a.SnapshotVersion,
-		Generation: a.Generation, Expected: previous, Workers: append([]string(nil), a.WorkerIDs...),
+		Generation: a.Generation, Expected: previous, OperationID:a.OperationID, Canonical:s.Canonical(), Workers: append([]string(nil), a.WorkerIDs...),
 	})
 }
 
@@ -65,11 +65,15 @@ func (p *PreparedPolicyRuntime) BuildAndStageClaimedWorkerRuntime(ctx context.Co
 			return nil, errors.New("claimed runtime database unavailable")
 		}
 	}
-	first, err := decision.NewFencedStore(trader, identity.generation, worker)
+	bounded,cancel:=context.WithTimeout(ctx,c.DBTimeout)
+	roleErr:=decision.RequireFencedTrader(bounded,trader)
+	cancel()
+	if roleErr!=nil{return nil,roleErr}
+	first, err := decision.NewFencedStore(trader, c.Tenant, identity.generation, c.Version, worker)
 	if err != nil {
 		return nil, err
 	}
-	funds, err := reservation.New(trader)
+	funds, err := reservation.NewCanonical(trader)
 	if err != nil {
 		return nil, err
 	}
@@ -115,8 +119,11 @@ func NewSourceFencedEffectiveAuctionGate(tenant, worker string, registry *config
 // even during control/source cutover. Only clean absence reaches the
 // claimed effective worker. No alternate first selector or legacy fallback.
 func NewSourceFencedEffectivePolicyAuctionRouter(limit int, history *decision.HistoricalReader, registry *configsnapshot.RuntimeRegistryReader, trader, delivery *sql.DB, gate *EffectiveAuctionGate) (http.Handler, error) {
-	if gate == nil || !gate.sourceFenced {
+	if gate == nil || !gate.sourceFenced || gate.read==nil || gate.tenant=="" || gate.worker=="" || gate.timeout<=0 {
 		return nil, errors.New("source-fenced effective gate required")
 	}
-	return NewEffectivePolicyAuctionRouter(limit, history, registry, trader, delivery, gate)
+	return newSyntheticPolicyAuctionRouter(limit,gate.tenant,history,registry,trader,delivery,func(ctx context.Context,_ demand.Request)(http.Handler,error){
+		if err:=ctx.Err();err!=nil{return nil,err}
+		return gate,nil
+	},true)
 }

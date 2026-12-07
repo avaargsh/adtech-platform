@@ -15,7 +15,8 @@ import (
 // SourceEpoch is an asserted copy of independently verified control evidence.
 // Source-local CAS only; it does not prove cross-database atomic activation.
 type SourceEpoch struct {
-	Tenant, Runtime, Snapshot string
+	Tenant, Runtime, Snapshot, OperationID string
+	Canonical []byte
 	Generation, Expected int64
 	Workers []string
 }
@@ -29,7 +30,7 @@ func NewEpochProjector(db *sql.DB) (*EpochProjector, error) {
 
 // Project is explicit and restricted; workers cannot advance their own epoch.
 func (p *EpochProjector) Project(ctx context.Context, e SourceEpoch) error {
-	if p == nil || p.db == nil || !validID(e.Tenant) || !validRuntimeDigest(e.Runtime) ||
+	if p == nil || p.db == nil || !validID(e.Tenant) || !validRuntimeDigest(e.Runtime) || !validID(e.OperationID) || len(e.Canonical)==0 || len(e.Canonical)>65536 ||
 		e.Generation <= e.Expected || e.Expected < 0 || len(e.Workers) < 1 || len(e.Workers) > 32 {
 		return errors.New("invalid source epoch")
 	}
@@ -37,8 +38,8 @@ func (p *EpochProjector) Project(ctx context.Context, e SourceEpoch) error {
 	if err != nil { return err }
 	defer tx.Rollback()
 	var generation int64
-	err = tx.QueryRowContext(ctx, "SELECT adtech_budget.project_auction_admission_epoch($1,$2,$3,$4,$5,$6)",
-		e.Tenant, e.Generation, e.Expected, e.Runtime, e.Snapshot, pq.Array(e.Workers)).Scan(&generation)
+	err = tx.QueryRowContext(ctx, "SELECT adtech_budget.project_auction_admission_epoch($1,$2,$3,$4,$5,$6,$7,$8)",
+		e.Tenant, e.Generation, e.Expected, e.OperationID, e.Runtime, e.Snapshot, e.Canonical, pq.Array(e.Workers)).Scan(&generation)
 	if err != nil { return fmt.Errorf("project source epoch: %w", err) }
 	if generation != e.Generation { return errors.New("unexpected source epoch") }
 	if err := tx.Commit(); err != nil { return fmt.Errorf("source epoch commit uncertain: %w", err) }
@@ -60,25 +61,41 @@ type FirstClaim struct {
 type FencedStore struct {
 	reader *Store
 	generation int64
-	worker string
+	tenant, runtime, worker string
 }
 
-func NewFencedStore(db *sql.DB, generation int64, worker string) (*FencedStore, error) {
-	if generation <= 0 || !validID(worker) { return nil, errors.New("invalid fenced worker") }
+func NewFencedStore(db *sql.DB, tenant string, generation int64, runtime, worker string) (*FencedStore, error) {
+	if generation <= 0 || !validID(worker) || !validID(tenant) || !validRuntimeDigest(runtime) { return nil, errors.New("invalid fenced worker") }
 	s, err := New(db)
 	if err != nil { return nil, err }
-	return &FencedStore{reader:s, generation:generation, worker:worker}, nil
+	return &FencedStore{reader:s, generation:generation, tenant:tenant, runtime:runtime, worker:worker}, nil
+}
+
+func (s *FencedStore) valid(r Request) bool {
+	return s != nil && s.reader != nil && r.valid() && r.TenantID == s.tenant && r.ConfigVersion == s.runtime
+}
+
+// RequireFencedTrader refuses a legacy, mixed-authority, or superuser pool.
+// Function grants remain the actual database capability boundary.
+func RequireFencedTrader(ctx context.Context, db *sql.DB) error {
+	if db == nil { return errors.New("missing fenced trader pool") }
+	var restricted bool
+	err := db.QueryRowContext(ctx, `SELECT pg_has_role(current_user,'adtech_budget_fenced_trader','USAGE')
+	 AND NOT pg_has_role(current_user,'adtech_budget_trader','MEMBER')
+	 AND NOT pg_has_role(current_user,'adtech_budget_admission_projector','MEMBER')`).Scan(&restricted)
+	if err != nil || !restricted { return errors.New("restricted fenced trader role required") }
+	return ctx.Err()
 }
 
 func (s *FencedStore) Read(ctx context.Context, r Request) (Result, bool, error) {
-	if s == nil || s.reader == nil { return Result{}, false, errors.New("missing fenced decision store") }
+	if !s.valid(r) { return Result{}, false, errors.New("invalid fenced decision request") }
 	return s.reader.Read(ctx, r)
 }
 
 // Claim returns nil without error on confirmed existing claim/decision.
 // The caller must not start a new auction unless it receives a new claim.
 func (s *FencedStore) Claim(ctx context.Context, r Request) (*FirstClaim, error) {
-	if s == nil || s.reader == nil || !r.valid() || !validRuntimeDigest(r.ConfigVersion) {
+	if !s.valid(r) {
 		return nil, errors.New("invalid first auction request")
 	}
 	var entropy [32]byte

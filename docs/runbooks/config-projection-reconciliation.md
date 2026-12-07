@@ -365,83 +365,68 @@ This is an in-process opt-in composition, not a live listener, source-side
 generation fence, global first-decision serialization, worker lease,
 authenticated identity or liveness. No production latency or traffic claim.
 
-## Source-local first-auction admission (opt-in V0.3)
+## Converged source-local auction admission (V0.3 candidate)
 
-The control effective receipt is not a source write fence. Source migration
-0017 adds a separate, append-only source epoch receipt, bound to an installed,
-verified policy projection, and an append-only first-auction claim by
-(tenant, auction, impression). A restricted admission projector supplies
-the exact independently verified effective generation, runtime/snapshot
-digests and selected worker set, with an explicit expected source generation.
-The projector is a trusted assertion boundary, not worker authentication or
-a distributed transaction. No automatic control-to-source projection is
-wired in this candidate.
+Exactly one schema-17 migration, `0017_source_auction_admission.sql`, is
+selected. The alternative #116 head/decision fence and #117 cooperating
+router-only claim migrations are not additional schema changes. This
+candidate retains #118's append-only epoch and claim, adds #116's typed
+control-to-source projector and restricted canonical trading capability,
+and preserves #117's one-shot cross-instance semantics in the same claim.
+The #119 composed gate is retained and uses the same restricted role;
+#117's later schema18 split is an alternative, not an additive migration.
 
-For a projected tenant, epoch CAS, first claim, claimed record and legacy
-record share a short transaction-scoped tenant lock. A source epoch never
-rewinds; same digests under a fresh generation still fence old workers.
-READ COMMITTED is mandatory for these writes; repeatable-read snapshots
-must not bypass a newer epoch. Unprojected tenants keep the legacy record
-path; after an epoch is present the old record function rejects direct
-writes, including previously admitted legacy proposals.
+`ProjectEffectiveSourceEpoch` reads the exact independently committed
+effective receipt (not desired), restores the canonical snapshot and
+runtime, and supplies operation ID, generation, selected workers and exact
+bytes to the independent source authority. Source compares the projection
+bytes, installed-policy verification, immutable receipt identity and
+expected prior source generation; exact current retries converge. Control
+and source may temporarily disagree: there is no distributed transaction.
 
-The explicit fenced gateway first reads a canonical committed decision,
-then attempts a new claim if absent. Only a newly committed claim grants
-one demand fan-out; a conflicting or already claimed request fails closed.
-It does not hold a source transaction during demand. Before recording the
-decision it rechecks the source epoch, selected worker, normalized request
-and private claim token in a new transaction. A stale in-flight proposal
-cannot create a decision. The original canonical reserve/authorize path
-runs only after successful commit. A previously committed decision may
-finish idempotent delivery under its original version, including via the
-separate restricted historical replay path.
+The new fenced runtime builder binds tenant, runtime digest, generation
+and worker to the selected ACK token. It requires a distinct restricted
+trader pool before ACK and has no signer or billing listener.
+`NewSourceFencedEffectiveAuctionGate` accepts only fenced tokens; its history-first
+router uses request-bound canonical reserve/replay, then a fresh effective
+read on clean absence. Historical success does not require current
+activation; it never queries demand. Legacy and mixed-role pools cannot
+prepare fenced runtime or fenced historical replay.
 
-An uncertain claim, timeout, process failure or subsequent epoch change
-can leave an uncommitted claim permanently blocked. No automatic reclaim,
-timeout-based token reuse or second demand call is authorized. Operational
-recovery/reconciliation is deferred; this sacrifices availability to
-avoid duplicate demand while outcome is unknown. The source epoch does
-not fence an already committed canonical reservation/authorization,
-does not prove global atomic control/source cutover, and does not prevent
-legacy handlers from calling demand before the now-fenced record fails.
-Use only the explicit fenced gateway on the new path. Migration 0017 alone
-does not activate any tenant or change V0.2 releases. Compose schema 17
-still runs the unfenced synthetic preview, using disposable fresh volumes.
+For each projected tenant, epoch CAS, first claim, claimed decision commit
+and the legacy decision write share one short transaction-scoped tenant
+lock. READ COMMITTED is mandatory; old snapshots must not bypass a newer
+epoch. A first claim is keyed by tenant/auction/impression, binds normalized
+request and generation/worker, and retains only a SHA-256 digest of a
+private random token. Audit evidence is readable without exposing the
+bearer token. Only the committed newly inserted claim permits one demand
+fan-out. No DB transaction spans the DSP call. Commit revalidates source
+epoch, worker, request and token in a new transaction and requires an
+installed proposal route (or no-fill). The legacy first-decision interface
+rejects projected-tenant writes; the isolated fenced trader has only
+canonical read, claim, claimed record and canonical reserve grants.
+Legacy arbitrary reservation capabilities remain for older paths; do not
+route new traffic through those roles. Worker IDs and tenant are trusted
+deployment inputs, not caller authentication.
 
-PG15/16 acceptance additionally fingerprints the existing 12 tables over
-the quiescent 16-to-17 upgrade, tests actual independent restricted sessions,
-simultaneous claims, same-digest generation advance while a mock demand
-request is blocked, legacy bypass/role/isolation rejection, exact replay,
-four claims (including an abandoned claim), four decisions (two no-fill),
-two grants, 202 synthetic reserved nano and no billing/ledger drift.
+A lost/abandoned claim is durable and denies further demand indefinitely
+until explicit recovery is designed. A racing loser may receive 503 until
+the original decision is committed; a later history-first retry can resume
+exact canonical completion. No automatic reclaim or timeout token reuse.
+Previously committed exact decisions can complete after cutoff; the source
+epoch is not a fence on already committed financial transitions. Per-tenant
+transaction serialization and additional DB round trips need real benchmark
+evidence. No live listener, traffic, production spend or V0.2 changes.
 
-### Explicit effective-to-source admission composition (synthetic)
-
-After independently reading the exact desired binding and confirming the
-source projection, build with `BuildAndStageClaimedWorkerRuntime` rather
-than the legacy runtime builder. This only prepares and ACKs an auction-only
-handler. Activate the selected worker set through the existing control CAS;
-then explicitly invoke `ProjectEffectiveSourceEpoch` with the expected
-effective generation and expected source predecessor. The runtime/snapshot
-digests and selected workers are derived solely from the verified effective
-receipt; the source projector role independently enforces its local CAS.
-
-A `NewSourceFencedEffectiveAuctionGate` adopts only the exact selected
-claim-enabled stage and uses a fresh control read. The typed
-`NewSourceFencedEffectivePolicyAuctionRouter` routes committed history first.
-When control and source disagree or the source epoch is not yet projected,
-new requests refuse before fan-out; committed historical work stays on the
-existing replay path. Stage adoption does not imply source availability,
-and projecting the source does not imply continued control availability.
-An already admitted in-flight attempt may still commit before the source
-epoch advances; cross-database atomic activation is not claimed. Once the
-source epoch advances, the old first claim cannot commit. Never retry an
-abandoned claim with new demand; no reclaim is implemented.
-
-Use independent trusted registry reader, source projector, trader, history
-reader and delivery pools; no billing pool or endpoint is needed in the
-claimed stage. The existing synthetic trader role is not a dedicated
-fenced-only role and worker IDs remain trusted assertions, not authentication.
-No automatic projection, activation, worker lease, production listener,
-real DSP traffic or billing is introduced. Keep Draft/HOLD until exact-head
-PG15/16 and all other gates have actually passed.
+PG15/16 gates: fingerprint all 12 existing tables over quiescent schema
+16->17, empty new tables and exact new/legacy ACL contracts; two independent
+source sessions competing claim, audit digest not usable as bearer,
+invalid route refusal, actual `pg_blocking_pids` overlap for cutover
+commit and rollback, stale in-flight mock demand, same-digest epochs,
+six claims/five decisions/two grants and 202 reserved nano; retain #119's
+single-worker projection-gap/history outage test (three grants, 303 nano);
+separate
+control/source two-worker HTTP-router gate with two epochs, two claims,
+two decisions, two actual mock DSP calls, two grants, 202 reserved nano,
+no billing/journal or reconciliation drift. These are test assertions,
+not executed results unless exact-head CI confirms them.
