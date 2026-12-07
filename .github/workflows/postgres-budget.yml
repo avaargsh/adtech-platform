@@ -426,3 +426,22 @@ jobs:
           path: ${{ runner.temp }}/account-perf.json
           if-no-files-found: warn
           retention-days: 14
+      - name: Verify schema14 effective privilege contract and rollback-only drift detection
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -f tests/postgres/schema14_privilege_contract.sql
+          tmp=$(mktemp)
+          trap 'rm -f "$tmp"' EXIT
+          if psql -X -v ON_ERROR_STOP=1 -c 'BEGIN; GRANT EXECUTE ON FUNCTION adtech_budget.accept_billable(text,text,text,text,text,text,text,integer) TO adtech_budget_trader' -f tests/postgres/schema14_privilege_contract.sql -c 'ROLLBACK' >"$tmp" 2>&1; then
+            echo 'unexpected EXECUTE drift was not detected' >&2
+            exit 1
+          fi
+          grep -F 'unexpected EXECUTE adtech_budget_trader accept_billable' "$tmp"
+          if psql -X -v ON_ERROR_STOP=1 -c 'BEGIN; GRANT UPDATE (reserved_nano) ON adtech_budget.account TO adtech_budget_outbox' -f tests/postgres/schema14_privilege_contract.sql -c 'ROLLBACK' >"$tmp" 2>&1; then
+            echo 'unexpected column mutation drift was not detected' >&2
+            exit 1
+          fi
+          grep -F 'direct mutation adtech_budget_outbox account' "$tmp"
+          psql -X -v ON_ERROR_STOP=1 -f tests/postgres/schema14_privilege_contract.sql
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
