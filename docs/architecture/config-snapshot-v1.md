@@ -149,3 +149,26 @@ transaction is implemented here. Before rollout, retain historical
 configuration and recover decisions using their original exact version;
 a retry with a conflicting configuration must fail closed rather than
 re-auction. The manifest is not proof that a running process adopted it.
+
+## Immutable runtime manifest registry (AD-CFG-005b)
+
+Control migration 0004 stores exact bounded runtime manifest bytes by
+tenant and runtime version, with a same-tenant foreign key to the existing
+partial snapshot and a SHA-256 constraint. Existing trusted writer/reader
+roles gain only the respective put/read functions. No direct table access
+is granted. The writer must register the partial snapshot first. Exact
+retries converge; conflicting bytes, missing snapshots and row mutation
+are rejected. SQL validates identity and structural correlation, not
+canonical Go semantics or provenance. A trusted writer can store malformed
+digest-consistent bytes; readers reject them through RestoreRuntime.
+No secret values belong in the manifest, including identifier fields.
+
+GetRuntime retrieves the manifest and exact referenced snapshot within
+one repeatable-read transaction and restores both before returning.
+Historical retrieval is independent of the current desired generation.
+The separate PG15/16 configuration workflow tests actual restricted
+connections, eight concurrent writes, independent historical restoration,
+two revisions, absence, denied capabilities and malformed input.
+This does not automatically persist manifests during reconciliation,
+bind a generation to a stored manifest, resolve credentials, enforce
+tenant authorization, activate a runtime or permit financial operations.

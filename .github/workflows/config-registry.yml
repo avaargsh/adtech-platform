@@ -66,3 +66,13 @@ jobs:
           go test -count=1 -v ./internal/configsnapshot -run '^TestPostgresPublication(ObservedLock)?$'
       - name: Verify observed publication lock overlap and rollback
         run: bash tests/postgres/config_publication_lock_evidence.sh
+      - name: Verify immutable runtime manifest registry and historical restore
+        env:
+          ADTECH_RUNTIME_REGISTRY_TEST: '1'
+          ADTECH_CONFIG_WRITER_DSN: postgres://adtech_config_writer_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_CONFIG_READER_DSN: postgres://adtech_config_reader_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_CONFIG_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_config_test?sslmode=disable
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f migrations/config/0003_projection_confirmation.sql
+          psql -X -v ON_ERROR_STOP=1 -f migrations/config/0004_runtime_manifest_registry.sql
+          go test -count=1 -v ./internal/configsnapshot -run '^TestPostgresRuntimeRegistry$'
