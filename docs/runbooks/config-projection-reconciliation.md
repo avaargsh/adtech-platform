@@ -79,3 +79,40 @@ A trusted caller must retain/recover them for exact retry; source receipts
 and control confirmations are not full manifest persistence or evidence
 of runtime adoption. No active pointer, worker ACK or distributed
 transaction is implied.
+
+## Historical runtime manifest registry (config 0004)
+
+
+The independent control migration `0004_runtime_manifest_registry.sql` adds
+an immutable exact-byte registry keyed by tenant and runtime-sha256, with a
+same-tenant projection foreign key and DB digest/size constraints. Writer
+and reader are distinct capabilities without direct table access; the reader
+returns both byte sequences from one read-only MVCC snapshot and restores
+both with canonical codecs. Registry absence and read/verification failure
+are distinct. Trusted SQL writers can store digest-valid noncanonical
+documents, but the Go reader and orchestration reject them. The registry
+does not authenticate the credential revision, verify actual executing code,
+authorize tenants or prevent a compromised trusted SQL capability from
+asserting evidence. It stores no credential values in the supported Go format;
+trusted identifier fields must not carry secrets.
+
+The registered bind function checks the matching registry row in the
+binding authority before entering the same generation fence as 0003. No
+source transaction occurs until both full manifest verification and current
+binding commit. Historical manifest retention enables same-identity restore
+after reconnect, credential revision changes and future retries using known
+runtime version; this is not yet a durable-decision retry loader. An old
+runtime version can be staged again only for a freshly desired generation,
+not by rewinding a publication head. The existing confirmation reader
+reports projection installation evidence only, including legacy opaque
+confirmations, and must not be used as full-runtime or activation proof.
+No runtime activation, worker ACK, gateway loading, credential resolution,
+production DB migration, source schema change or V0.2 change.
+
+For new durable orchestration use `ReconcileRegistered` with exact tenant,
+generation, snapshot digest and runtime digest. It restores the registry pair
+before any binding and reuses the same verified reconciliation implementation
+as `ReconcileVerified`, with the additional registered-bind precondition.
+The existing `Reconcile` and `ReconcileVerified` remain trusted low-level
+projection-only and caller-retained-manifest entry points respectively; they
+are not the durable registered path or production activation authority.

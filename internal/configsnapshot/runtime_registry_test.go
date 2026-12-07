@@ -5,6 +5,7 @@ import (
  "database/sql"
  "errors"
  "os"
+ "sync"
  "testing"
  "time"
 
@@ -46,7 +47,16 @@ func TestPostgresRegisteredRuntimeReconciliation(t *testing.T) {
  request("one",0,a)
  if err:=reconcile(1,a,m1.Version());err==nil{t.Fatal("unregistered manifest installed")}
  control(0,0);source(0)
- for _,pair:=range []struct{m *RuntimeManifest;s *Snapshot}{{m1,a},{m1,a},{m2,a},{mb,b}}{if err:=rw.Put(ctx,pair.m,pair.s);err!=nil{t.Fatal(err)}}
+ var wg sync.WaitGroup
+ writes:=make(chan error,4)
+ for i:=0;i<4;i++{wg.Add(1);go func(){defer wg.Done();writes<-rw.Put(ctx,m1,a)}()}
+ wg.Wait();close(writes)
+ for err:=range writes{if err!=nil{t.Fatal(err)}}
+ for _,pair:=range []struct{m *RuntimeManifest;s *Snapshot}{{m2,a},{mb,b}}{if err:=rw.Put(ctx,pair.m,pair.s);err!=nil{t.Fatal(err)}}
+ _,err=dbs[8].ExecContext(ctx,"SELECT adtech_config.put_runtime_manifest($1,$2,$3,$4)",tenant,m1.Version(),b.Version(),m1.Canonical())
+ state(err,"23505")
+ _,err=dbs[8].ExecContext(ctx,"SELECT adtech_config.put_runtime_manifest($1,$2,$3,$4)",tenant,m1.Version(),a.Version(),[]byte("wrong"))
+ state(err,"23514")
  // Direct trusted SQL can inject digest-consistent but malformed bytes.
  malformed:=[]byte("{\"format\":\"unsupported\"}")
  badVersion:="runtime-"+contentVersion(malformed)

@@ -36,7 +36,9 @@ func validRuntimeTarget(version string)bool{
  return strings.HasPrefix(version,"runtime-")&&validVersion(strings.TrimPrefix(version,"runtime-"))
 }
 
-// Reconcile attempts the caller's exact desired identity, never silently
+// Reconcile is the older trusted projection-only primitive. It does not
+// prove or retain a full runtime manifest. Prefer ReconcileRegistered for
+// new orchestration. It attempts the caller's exact desired identity, never silently
 // adopts a newer generation or chooses a runtime version. A committed binding
 // survives failed/uncertain source installation. Retry the same tuple. A
 // superseded attempt may leave staged source rows but cannot confirm that
@@ -56,12 +58,32 @@ func(r *ProjectionReconciler) Reconcile(ctx context.Context,tenant string,genera
  return nil
 }
 
+// ReconcileRegistered restores the complete historical manifest before any
+// binding or source installation. The caller supplies exact trusted desired
+// and runtime identities; no current manifest is substituted implicitly.
+// The registry must contain that same identity in the binding authority.
+func(r *ProjectionReconciler) ReconcileRegistered(ctx context.Context,tenant string,generation int64,snapshotVersion,runtimeVersion string,registry *RuntimeRegistryReader)error{
+ if r==nil||r.db==nil||r.reader==nil||r.installer==nil||r.verifier==nil||
+  registry==nil||!validID(tenant)||generation<=0||!validVersion(snapshotVersion)||!validRuntimeTarget(runtimeVersion){
+  return errors.New("invalid registered reconciliation identity")
+ }
+ m,s,found,err:=registry.Get(ctx,tenant,runtimeVersion)
+ if err!=nil{return fmt.Errorf("read registered runtime: %w",err)}
+ if !found||s.Version()!=snapshotVersion{return errors.New("registered runtime absent or projection mismatch")}
+ return r.reconcileVerified(ctx,tenant,generation,m,true)
+}
+
 // ReconcileVerified validates the manifest against the current canonical
 // desired snapshot before any control binding or source mutation. SQL
 // still fences bind and confirm separately; a superseded attempt may
 // leave immutable staged source rows but cannot confirm a stale generation.
-// The caller must retain the exact manifest for retries. This is not activation.
+// The caller must retain the exact manifest for retries. The registered
+// entry point is required for durable historical recovery. This is not activation.
 func(r *ProjectionReconciler) ReconcileVerified(ctx context.Context,tenant string,generation int64,m *RuntimeManifest)error{
+ return r.reconcileVerified(ctx,tenant,generation,m,false)
+}
+
+func(r *ProjectionReconciler) reconcileVerified(ctx context.Context,tenant string,generation int64,m *RuntimeManifest,registered bool)error{
  if r==nil||r.reader==nil||r.installer==nil||r.verifier==nil||r.db==nil||
   !validID(tenant)||generation<=0||m==nil||m.TenantID()!=tenant{
   return errors.New("invalid verified reconciliation identity")
@@ -72,7 +94,9 @@ func(r *ProjectionReconciler) ReconcileVerified(ctx context.Context,tenant strin
  verified,err:=RestoreRuntime(s,tenant,m.Version(),m.Canonical())
  if err!=nil{return fmt.Errorf("verify runtime manifest: %w",err)}
  runtime:=verified.Version()
- if err:=r.bind(ctx,generation,s,runtime);err!=nil{return fmt.Errorf("bind verified projection: %w",err)}
+ if registered{
+  if err:=r.record(ctx,generation,"SELECT adtech_config.bind_registered_projection($1,$2,$3,$4)",tenant,generation,s.Version(),runtime);err!=nil{return fmt.Errorf("bind registered projection: %w",err)}
+ }else if err:=r.bind(ctx,generation,s,runtime);err!=nil{return fmt.Errorf("bind verified projection: %w",err)}
  if _,err:=r.installer.InstallVerified(ctx,verified,s);err!=nil{return fmt.Errorf("install verified projection: %w",err)}
  count,err:=r.verifier.Verify(ctx,runtime,s)
  if err!=nil{return fmt.Errorf("verify projection: %w",err)}

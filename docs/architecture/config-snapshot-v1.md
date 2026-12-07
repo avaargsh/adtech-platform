@@ -149,3 +149,17 @@ transaction is implemented here. Before rollout, retain historical
 configuration and recover decisions using their original exact version;
 a retry with a conflicting configuration must fail closed rather than
 re-auction. The manifest is not proof that a running process adopted it.
+
+## Immutable runtime registry and registered reconciliation (AD-CFG-005b)
+
+Config migration 0004 retains the exact full runtime manifest bytes by
+tenant/runtime digest, with the immutable same-tenant projection reference.
+The typed Go writer verifies both codecs before writing; the restricted
+reader restores both documents against trusted identities in one read-only
+snapshot. The public projection reconciliation entry restores this recorded
+manifest before generation binding and source staging. Historical lookup
+does not follow the desired pointer. See the
+[reconciliation runbook](../runbooks/config-projection-reconciliation.md).
+The source SQL and legacy trusted binding capabilities remain explicit
+low-level seams; no worker adoption, effective version, domain
+authorization, or durable decision retry loader is implemented.
