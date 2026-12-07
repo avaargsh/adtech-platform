@@ -73,10 +73,17 @@ func TestPostgresRegisteredRuntimeReconciliation(t *testing.T) {
  control(1,0);source(0)
  state(reconcile(1,a,m2.Version()),"23505")
  if _,err:=dbs[7].ExecContext(ctx,"INSERT INTO adtech_budget.account(tenant_id,campaign_id,currency,limit_nano) VALUES($1,'c','USD',1000)",tenant);err!=nil{t.Fatal(err)}
- for i:=0;i<2;i++{if err:=reconcile(1,a,m1.Version());err!=nil{t.Fatal(err)}}
+ // Recover the already bound target after source failure using fresh actual
+ // control and registry connections, without a caller-supplied digest.
+ recovered,err:=NewProjectionReconciler(open(keys[3]),reader,installer,verifier);if err!=nil{t.Fatal(err)}
+ recoveryReader,err:=NewRuntimeRegistryReader(open(keys[9]));if err!=nil{t.Fatal(err)}
+ for i:=0;i<2;i++{if err:=recovered.ReconcileBound(ctx,tenant,1,recoveryReader);err!=nil{t.Fatal(err)}}
  confirmed(1,m1);control(1,1);source(1)
  request("two",1,a)
  if err:=reconcile(1,a,m1.Version());err==nil{t.Fatal("stale generation installed")}
+ if err:=recovered.ReconcileBound(ctx,tenant,1,recoveryReader);err==nil{t.Fatal("stale bound generation recovered")}
+ if err:=recovered.ReconcileBound(ctx,tenant,2,recoveryReader);err==nil{t.Fatal("unbound generation recovered")}
+ control(1,1);source(1)
  if err:=reconcile(2,a,m2.Version());err!=nil{t.Fatal(err)}
  confirmed(2,m2);control(2,2);source(2)
  // Read historical exact manifest on a fresh restricted connection,
@@ -99,5 +106,17 @@ func TestPostgresRegisteredRuntimeReconciliation(t *testing.T) {
   {dbs[0],"SELECT adtech_config.put_runtime_manifest($1,$2,$3,$4)",[]any{tenant,m1.Version(),a.Version(),m1.Canonical()}},
   {dbs[8],"SELECT adtech_config.bind_registered_projection($1,3,$2,$3)",[]any{tenant,a.Version(),m1.Version()}},
  }{_,err:=probe.db.ExecContext(ctx,probe.q,probe.args...);state(err,"42501")}
+
+ // A hash-only legacy binding with no exact registered manifest cannot
+ // recover, even when it is the current generation.
+ request("legacy",3,a)
+ missing:="runtime-"+contentVersion([]byte("unregistered legacy target"))
+ if err:=controller.bind(ctx,4,a,missing);err!=nil{t.Fatal(err)}
+ if err:=recovered.ReconcileBound(ctx,tenant,4,recoveryReader);err==nil{t.Fatal("unregistered legacy target recovered")}
+ control(4,3);source(2)
+ for _,db:=range []*sql.DB{dbs[0],dbs[2],dbs[3],dbs[8]}{
+  _,err:=db.ExecContext(ctx,"SELECT * FROM adtech_config.read_registered_binding($1,1)",tenant);state(err,"42501")
+ }
+ t.Log("PASS: recovery by bound generation after source failure, independent connections, stale and unbound rejection, missing legacy manifest and restricted lookup")
  t.Log("PASS: immutable full manifest retention, fail-closed registered binding, credential revision, exact replay and historical restore, stale generation, distinct roles and zero financial drift")
 }
