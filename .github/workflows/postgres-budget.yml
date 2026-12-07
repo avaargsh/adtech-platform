@@ -304,3 +304,23 @@ jobs:
           test ! -s "$tmp/after"
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
           echo "PASS: policy/evidence drift and missing evidence detected; rollback clean"
+      - name: Verify authenticated impression ingress with restricted billing login
+        env:
+          ADTECH_POLICY_DELIVERY_DSN: postgres://adtech_policy_delivery_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_POLICY_BILLING_DSN: postgres://adtech_policy_evidence_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_POLICY_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_test?sslmode=disable
+        run: |
+          go test -count=1 -v ./internal/impression
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT reserved_nano||':'||consumed_nano FROM adtech_budget.account WHERE tenant_id='signed-ingress'" | grep -x '0:101'
+          for table in impression_evidence journal billing_outbox; do
+            psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.$table WHERE tenant_id='signed-ingress'" | grep -x 1
+          done
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
+      - name: Verify independent policy processes and persistent replay
+        env:
+          ADTECH_DEMO_TRADER_DSN: postgres://adtech_go_trader:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_DEMO_DELIVERY_DSN: postgres://adtech_policy_delivery_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_DEMO_BILLING_DSN: postgres://adtech_policy_evidence_test:test-only@localhost:5432/adtech_test?sslmode=disable
+        run: |
+          go build -o "$RUNNER_TEMP/adtech-policy-demo" ./cmd/adtech-demo
+          python3 tests/smoke/policy_process.py "$RUNNER_TEMP/adtech-policy-demo"
