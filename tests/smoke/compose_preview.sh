@@ -4,10 +4,23 @@ set -euo pipefail
 # Refuse to destroy or reuse any existing Compose project.
 : "${COMPOSE_PROJECT_NAME:?set a fresh disposable COMPOSE_PROJECT_NAME}"
 [[ "$COMPOSE_PROJECT_NAME" == adtech-ci-* || "$COMPOSE_PROJECT_NAME" == adtech-preview-test-* ]]
-if [[ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")" || -n "$(docker volume ls -q --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")" ]]; then
-  echo "Refusing existing Compose project" >&2
-  exit 1
-fi
+# Each inventory must succeed and be empty before installing the cleanup
+# trap. A daemon/query error is not evidence that a project is disposable.
+require_empty_inventory(){
+  local resource=$1 found
+  shift
+  if ! found=$(docker "$@" --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME"); then
+    printf 'Cannot verify fresh Compose project: %s inventory failed\n' "$resource" >&2
+    exit 1
+  fi
+  if [[ -n "$found" ]]; then
+    printf 'Refusing existing Compose project: %s found\n' "$resource" >&2
+    exit 1
+  fi
+}
+require_empty_inventory containers ps -aq
+require_empty_inventory volumes volume ls -q
+require_empty_inventory networks network ls -q
 sql(){ docker compose exec -T db psql -X -U postgres -d adtech -v ON_ERROR_STOP=1 -qAt -c "$1"; }
 config_sql(){ docker compose exec -T config psql -X -U postgres -d adtech_config -v ON_ERROR_STOP=1 -qAt -c "$1"; }
 inbox(){ docker compose --profile delivery exec -T consumer psql -X -U postgres -d adtech_consumer -v ON_ERROR_STOP=1 -qAt -c "$1"; }
