@@ -1,0 +1,68 @@
+name: Configuration registry integration
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  config:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        version: ['15', '16']
+    services:
+      postgres:
+        image: postgres:${{ matrix.version }}
+        env:
+          POSTGRES_USER: adtech
+          POSTGRES_PASSWORD: test-only
+          POSTGRES_DB: adtech_config_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U adtech -d adtech_config_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: adtech
+      PGPASSWORD: test-only
+      PGDATABASE: adtech_config_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Provision isolated configuration registry
+        run: |
+          if ! command -v psql >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+          psql -X -v ON_ERROR_STOP=1 -f migrations/config/0001_snapshot_registry.sql
+          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_config_writer_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_writer"
+          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_config_reader_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_reader"
+      - name: Verify actual restricted registry connections
+        env:
+          ADTECH_CONFIG_WRITER_DSN: postgres://adtech_config_writer_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_CONFIG_READER_DSN: postgres://adtech_config_reader_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_CONFIG_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_config_test?sslmode=disable
+        run: go test -count=1 -v ./internal/configsnapshot -run '^TestPostgresRegistry$'
+      - name: Verify desired publication fencing and replay
+        env:
+          ADTECH_CONFIG_WRITER_DSN: postgres://adtech_config_writer_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_CONFIG_READER_DSN: postgres://adtech_config_reader_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_CONFIG_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_CONFIG_PUBLISHER_DSN: postgres://adtech_config_publisher_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f migrations/config/0002_publication_intent.sql
+          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_config_publisher_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_publisher"
+          psql -X -v ON_ERROR_STOP=1 -f tests/postgres/config_publication.sql
+          bash tests/postgres/config_publication_race.sh
+          go test -count=1 -v ./internal/configsnapshot -run '^TestPostgresPublication(ObservedLock)?$'
+      - name: Verify observed publication lock overlap and rollback
+        run: bash tests/postgres/config_publication_lock_evidence.sh

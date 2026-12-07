@@ -2,7 +2,7 @@
 
 Reliable, agent-ready programmatic advertising infrastructure.
 
-## V0.2 Preview — synthetic reference implementation
+## Synthetic reference implementation — V0.3 development / V0.2 Preview baseline
 
 This preview demonstrates a bounded deterministic first-price auction, durable budget reservation and policy authorization, signed synthetic impression billing, and recoverable event delivery. PostgreSQL is the financial authority. All money is simulated; this is not a live ad exchange or a production-ready deployment.
 
@@ -45,7 +45,7 @@ docker compose --profile monitoring up -d prometheus
 docker compose run --rm -T --no-deps client prometheus
 ```
 
-The source bootstrap requires schema 14 and restricted source logins. The consumer uses a separate database and its own schema 1. No automatic upgrade of existing volumes is provided. No host port is published; all processes in the shared loopback namespace must be trusted. Keep the generated .env private and with its volumes.
+The current V0.3 development source bootstrap requires schema 15 (the frozen V0.2 preview at ebd15a5 uses schema 14) and restricted source logins. The consumer uses a separate database and its own schema 1. No automatic upgrade of existing volumes is provided. No host port is published; all processes in the shared loopback namespace must be trusted. Keep the generated .env private and with its volumes.
 
 ### Engineering evidence and operations
 
