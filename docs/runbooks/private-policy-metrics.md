@@ -25,4 +25,34 @@ sum by (route) (rate(adtech_http_requests_total{outcome="5xx"}[5m]))
 histogram_quantile(0.99, sum by (route, le) (rate(adtech_http_request_duration_seconds_bucket[5m])))
 ```
 
-Compose smoke checks metrics after restarting the policy container, including successful exact replay, unsigned request rejection, billing response counts and all three pool series. No persistent monitoring server, scrape configuration, Grafana deployment, worker metrics endpoint or financial balance exporter is included yet. Do not expose the synthetic runtime to external traffic.
+Compose smoke checks metrics after restarting the policy container, including successful exact replay, unsigned request rejection, billing response counts and all three pool series. The optional preview monitoring profile now provides Prometheus scraping both private endpoints; Grafana and the financial balance exporter remain outside this change. Do not expose the synthetic runtime to external traffic.
+
+## Reclaimer and optional Prometheus
+
+The worker supports `-metrics-listen 127.0.0.1:9091` (disabled by default). The preview shares the DSP network namespace to allow loopback scraping, so all processes joining that namespace must remain trusted.
+
+- `adtech_reclaim_sweeps_total{outcome="success|incomplete"}`: completed sweep attempts, including empty successful sweeps.
+- `adtech_reclaim_candidates_total{outcome="listed|released|skipped|failed"}`: observed candidate counts, not unique fund transitions.
+- `adtech_reclaim_sweep_duration_seconds`: elapsed sweep histogram.
+- `adtech_reclaim_last_success_timestamp_seconds`: last fully successful sweep, zero before the first.
+- `adtech_reclaim_last_completed_timestamp_seconds`: last completed attempt.
+
+Start optional collector after the preview is initialized:
+
+```sh
+docker compose --profile monitoring up -d prometheus
+docker compose run --rm -T --no-deps client prometheus
+```
+
+Prometheus listens only on loopback port 9090 in the shared namespace, scrapes every two seconds, and keeps one day of data in the container storage. It is a disposable preview collector, not a durable monitoring service. No host port is published. Compose smoke checks both targets up and the worker's observed release counts after database-confirmed reclamation.
+
+Useful diagnostics:
+
+```promql
+up{job=~"policy|reclaimer"}
+rate(adtech_reclaim_sweeps_total{outcome="incomplete"}[5m])
+time() - adtech_reclaim_last_success_timestamp_seconds
+rate(adtech_reclaim_candidates_total{outcome="released"}[5m])
+```
+
+A successful empty sweep is not evidence that all outstanding reservations are healthy. A failed sweep may have committed some releases. Treat zero last-success time and absent metrics as separate cases; use the database backlog audit for actual financial exposure. These process-local counters reset on restart. Image tags are preview baselines, not digest-pinned deployment inputs.
