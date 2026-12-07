@@ -280,6 +280,34 @@ connections recover the committed target. Fixture confirmations and ACKs
 are trusted claims, not source or worker health evidence; the separate
 source/handler acceptance remains mandatory. No serving permission is added.
 
+## Additional activation acceptance
+
+The same effective digest does not waive the desired generation fence. A
+blocked attempt on the prior generation fails when a successor commits;
+the last effective evidence remains readable until new exact ACKs and CAS
+advance it. The PG15/16 gate also asserts that trusted direct SQL may create
+a structurally correlated noncanonical activation, but typed activation
+and canonical effective readback refuse it. A closed independent control
+reader returns failure, not absence, and cannot activate a target. No
+second 0007 migration is included. Source schema 16 remains independent.
+
+## Activated historical replay integration
+
+The request-bound historical replay-only entry is exercised after two
+explicit effective generation transitions in a distinct synthetic tenant.
+Preparation and ACK do not activate the first runtime, and publication
+and preparation of the second retain the old effective runtime until the
+controller executes the exact activation CAS. The second prepared handler
+rejects the first decision's version; replay-only recovery uses the
+historical request and restricted readers, not the effective digest.
+The replay cannot consult DSPs, resolve a credential, or store a new
+decision; canonical reserve/authorize retains its original idempotent
+semantics. Independent readback keeps the second effective receipt, two
+activation receipts, two worker evidence rows and the current ACK;
+the original decision, grant, reservation, zero billing and zero drift
+are asserted. Synthetic handlers are invoked directly in the fixture,
+not selected by a serving router. This is not a traffic or liveness fence.
+
 ## Effective auction admission (synthetic local gate)
 
 `BuildAndStageWorkerRuntime` builds the exact confirmed handler and records
