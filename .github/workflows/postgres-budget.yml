@@ -218,3 +218,7 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f tests/postgres/authorization_reclaim.sql
       - name: Race expiry reclamation against legacy billing
         run: bash tests/postgres/authorization_reclaim_race.sh
+      - name: Verify evidence-bound billing and legacy permission revocation
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f migrations/0009_authorized_billing.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/postgres/authorized_billing.sql
