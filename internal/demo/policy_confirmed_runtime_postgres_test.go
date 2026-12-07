@@ -94,7 +94,24 @@ func TestPostgresConfirmedPolicyRuntime(t *testing.T) {
 	var bound int64
 	if err:=controllerDB.QueryRowContext(ctx,"SELECT adtech_config.bind_registered_projection($1,1,$2,$3)",tenant,s.Version(),first.Version()).Scan(&bound);err!=nil||bound!=1{t.Fatalf("bind %d: %v",bound,err)}
 	absent(1)
+	// A trusted control capability can assert a structurally correct receipt
+	// without any actual source installation. The independent source check
+	// must still reject preparation before calling the credential resolver.
+	var asserted int64
+	if err:=controllerDB.QueryRowContext(ctx,"SELECT adtech_config.confirm_projection($1,1,$2,$3,$4)",tenant,s.Version(),first.Version(),len(s.Routes())).Scan(&asserted);err!=nil||asserted!=1{t.Fatalf("asserted confirmation %d: %v",asserted,err)}
+	if c,found,err:=reader.CurrentProjectionConfirmation(ctx,tenant);err!=nil||!found||c.Generation!=1||c.RuntimeVersion!=first.Version(){t.Fatalf("expected control receipt: %+v %v %v",c,found,err)}
+	absent(1)
 	reconcile(1,first)
+	// A current receipt with an unavailable independent verifier must also
+	// fail closed. Use a separate closed pool to preserve the valid fixture.
+	unavailableDB:=open("ADTECH_POLICY_VERIFIER_DSN")
+	unavailable,err:=configsnapshot.NewPolicyVerifier(unavailableDB);if err!=nil{t.Fatal(err)}
+	if err:=unavailableDB.Close();err!=nil{t.Fatal(err)}
+	prepared,err:=PrepareConfirmedPolicyRuntime(ctx,tenant,1,rr,reader,unavailable,func(context.Context,CredentialReference)(CredentialMaterial,error){
+		t.Fatal("unavailable source verifier resolved credential")
+		return CredentialMaterial{},nil
+	})
+	if prepared!=nil||err==nil{t.Fatal("unavailable source verifier accepted")}
 	type outcome struct{
 		Status string `json:"status"`
 		Authorization string `json:"authorization_id"`
