@@ -135,3 +135,16 @@ jobs:
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT reserved_nano FROM adtech_budget.account WHERE tenant_id='candidate-race'" | grep -x 100
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.candidate_binding WHERE tenant_id='candidate-race'" | grep -x 1
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Verify Go reservation adapter using restricted PostgreSQL login
+        env:
+          ADTECH_PG_TRADER_DSN: postgres://adtech_go_trader:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_PG_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_test?sslmode=disable
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_go_trader LOGIN PASSWORD 'test-only' IN ROLE adtech_budget_trader"
+          go mod verify
+          go test -count=1 -v ./internal/reservation
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
