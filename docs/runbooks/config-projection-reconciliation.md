@@ -60,3 +60,22 @@ the trusted capabilities, overlaps a real publisher transaction with a
 confirmer (observed via pg_blocking_pids on exact backend PIDs), and checks
 that four concurrent exact retries converge. Any recorded confirmation still
 represents historical installation evidence only, never activation.
+
+## Typed runtime manifest orchestration
+
+Use ReconcileVerified with an exact verified runtime manifest and desired
+generation. It restores the manifest against the current canonical snapshot
+before any durable binding, installs through InstallVerified, reads back
+through the independent source verifier, and confirms under the existing
+generation fence. A failed verifier leaves a durable target and staged
+source installation, but no confirmation. Retry the identical manifest
+and generation. A new credential revision requires a new runtime target;
+a conflicting target for an already bound generation is rejected.
+
+The existing Reconcile and SQL capabilities remain trusted low-level
+interfaces; the typed method is not an authorization cutover. Full
+manifest bytes are not stored by the control database in this change.
+A trusted caller must retain/recover them for exact retry; source receipts
+and control confirmations are not full manifest persistence or evidence
+of runtime adoption. No active pointer, worker ACK or distributed
+transaction is implied.
