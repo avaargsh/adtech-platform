@@ -366,3 +366,52 @@ jobs:
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
       - name: Verify outbox concurrent claims and late ACK under observed lock overlap
         run: bash tests/postgres/outbox_lock_race.sh
+      - name: Verify reservation backlog audit and historical exposure
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -f tests/postgres/reservation_backlog_fixture.sql
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          psql -X -qAt -v ON_ERROR_STOP=1 -c "SET ROLE adtech_budget_auditor" -f ops/sql/reservation_backlog.sql > "$tmp/report"
+          grep '^backlog-audit|' "$tmp/report" | cut -d '|' -f 1-6 | sort > "$tmp/actual"
+          printf '%s\n' 'backlog-audit|c|USD|HISTORICAL_UNLEASED|1|100' 'backlog-audit|c|USD|ISSUED_ACTIVE|1|100' 'backlog-audit|c|USD|ISSUED_OVERDUE|1|100' 'backlog-audit|c|USD|UNISSUED_ACTIVE|1|100' 'backlog-audit|c|USD|UNISSUED_OVERDUE|1|100' 'backlog-audit|eur|EUR|LEGACY_UNBOUND|1|200' | sort > "$tmp/expected"
+          diff -u "$tmp/expected" "$tmp/actual"
+          awk -F '|' '$1=="backlog-audit" && $4 ~ /OVERDUE$/ {if ($8+0<30) exit 1; n++} END {if(n!=2) exit 1}' "$tmp/report"
+          awk -F '|' '$1=="backlog-audit" && ($4=="HISTORICAL_UNLEASED" || $4=="LEGACY_UNBOUND") {if($7!="" || $8!="") exit 1; n++} END {if(n!=2) exit 1}' "$tmp/report"
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT reserved_nano||':'||consumed_nano FROM adtech_budget.account WHERE tenant_id='backlog-audit' ORDER BY campaign_id" | diff -u <(printf '500:0\n200:0\n') -
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.journal WHERE tenant_id='backlog-audit'" | grep -x 0
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
+      - name: Measure bounded synthetic policy auction baseline
+        env:
+          ADTECH_PERF_DISPOSABLE_DB: '1'
+          ADTECH_DEMO_TRADER_DSN: postgres://adtech_go_trader:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_DEMO_DELIVERY_DSN: postgres://adtech_policy_delivery_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_DEMO_BILLING_DSN: postgres://adtech_policy_evidence_test:test-only@localhost:5432/adtech_test?sslmode=disable
+        run: |
+          go build -o "$RUNNER_TEMP/adtech-policy-perf" ./cmd/adtech-demo
+          python3 tests/perf/policy_baseline.py "$RUNNER_TEMP/adtech-policy-perf" "$RUNNER_TEMP/policy-perf.json"
+      - name: Upload synthetic policy performance report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: policy-perf-pg${{ matrix.version }}
+          path: ${{ runner.temp }}/policy-perf.json
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Measure isolated account contention and database stages
+        env:
+          ADTECH_PERF_DISPOSABLE_DB: '1'
+          ADTECH_PERF_TRADER_DSN: postgres://adtech_go_trader:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_PERF_DELIVERY_DSN: postgres://adtech_policy_delivery_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_PERF_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_PERF_REPORT: ${{ runner.temp }}/account-perf.json
+        run: go test -count=1 -v ./internal/perf
+      - name: Upload account contention report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: account-perf-pg${{ matrix.version }}
+          path: ${{ runner.temp }}/account-perf.json
+          if-no-files-found: warn
+          retention-days: 14
