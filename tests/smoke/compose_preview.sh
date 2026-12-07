@@ -10,10 +10,12 @@ if [[ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$COMPOSE_PR
 fi
 sql(){ docker compose exec -T db psql -X -U postgres -d adtech -v ON_ERROR_STOP=1 -qAt -c "$1"; }
 client(){ docker compose run --rm -T --no-deps client "$@"; }
-trap 'docker compose logs --no-color dsp policy reclaimer || true; docker compose down -v --remove-orphans' EXIT
+trap 'docker compose --profile monitoring logs --no-color dsp policy reclaimer prometheus || true; docker compose --profile monitoring down -v --remove-orphans' EXIT
 docker compose build dsp
 docker compose up -d --wait --wait-timeout 120 --no-build db dsp policy reclaimer
 client ready
+docker compose --profile monitoring up -d --no-build prometheus
+client prometheus
 grant=$(client authorize)
 [[ "$grant" =~ ^[a-f0-9-]{36}$ ]]
 [[ "$(sql "SELECT count(*) FROM adtech_budget.journal WHERE tenant_id='preview'")" == 0 ]]
@@ -22,6 +24,7 @@ occurred=$(python3 -c 'import sys; a,b=sys.argv[1].split("."); b=b.rstrip("0"); 
 docker compose restart policy
 client ready
 client bill "$grant" "$occurred"
+client metrics
 [[ "$(sql "SELECT reserved_nano||':'||consumed_nano FROM adtech_budget.account WHERE tenant_id='preview'")" == 0:101 ]]
 [[ "$(sql "SELECT publisher_id||':'||fee_nano||':'||publisher_nano FROM adtech_budget.journal WHERE tenant_id='preview'")" == pub:15:86 ]]
 for table in impression_evidence journal billing_outbox; do
@@ -40,6 +43,8 @@ done
 [[ "$(sql "SELECT reserved_nano||':'||consumed_nano FROM adtech_budget.account WHERE tenant_id='preview'")" == 0:101 ]]
 [[ "$(sql "SELECT count(*) FROM adtech_budget.journal WHERE tenant_id='preview'")" == 1 ]]
 [[ "$(sql "SELECT count(*) FROM adtech_budget.reconciliation_violations")" == 0 ]]
+client worker-metrics
+client prometheus
 # DB volume restart must retain the committed ledger, not reinitialize.
 docker compose restart db
 for _ in $(seq 1 30); do

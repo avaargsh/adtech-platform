@@ -373,3 +373,20 @@ jobs:
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT reserved_nano||':'||consumed_nano FROM adtech_budget.account WHERE tenant_id='backlog-audit' ORDER BY campaign_id" | diff -u <(printf '500:0\n200:0\n') -
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.journal WHERE tenant_id='backlog-audit'" | grep -x 0
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
+      - name: Measure bounded synthetic policy auction baseline
+        env:
+          ADTECH_PERF_DISPOSABLE_DB: '1'
+          ADTECH_DEMO_TRADER_DSN: postgres://adtech_go_trader:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_DEMO_DELIVERY_DSN: postgres://adtech_policy_delivery_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_DEMO_BILLING_DSN: postgres://adtech_policy_evidence_test:test-only@localhost:5432/adtech_test?sslmode=disable
+        run: |
+          go build -o "$RUNNER_TEMP/adtech-policy-perf" ./cmd/adtech-demo
+          python3 tests/perf/policy_baseline.py "$RUNNER_TEMP/adtech-policy-perf" "$RUNNER_TEMP/policy-perf.json"
+      - name: Upload synthetic policy performance report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: policy-perf-pg${{ matrix.version }}
+          path: ${{ runner.temp }}/policy-perf.json
+          if-no-files-found: warn
+          retention-days: 14

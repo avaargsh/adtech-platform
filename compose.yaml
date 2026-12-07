@@ -56,9 +56,23 @@ services:
       dsp:
         condition: service_started
     entrypoint: ["/usr/local/bin/adtech-reclaimer"]
-    command: ["-tenant", "preview", "-batch", "32", "-interval", "2s"]
+    network_mode: "service:dsp"
+    command: ["-tenant", "preview", "-batch", "32", "-interval", "2s", "-metrics-listen", "127.0.0.1:9091"]
     environment:
       ADTECH_RECLAIMER_DSN: postgres://preview_reclaimer:${ADTECH_RECLAIMER_PASSWORD}@db:5432/adtech?sslmode=disable
+    restart: "no"
+  prometheus:
+    profiles: ["monitoring"]
+    image: prom/prometheus:v3.5.0
+    network_mode: "service:dsp"
+    depends_on:
+      policy:
+        condition: service_started
+      reclaimer:
+        condition: service_started
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--web.listen-address=127.0.0.1:9090", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=1d"]
+    volumes:
+      - ./ops/preview/prometheus.yml:/etc/prometheus/prometheus.yml:ro
     restart: "no"
   client:
     profiles: ["tools"]
