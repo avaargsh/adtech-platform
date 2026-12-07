@@ -274,5 +274,48 @@ func TestPostgresActivationPublicationWait(t *testing.T) {
 	count(1, 1)
 	count(2, 0)
 	count(3, 1)
-	t.Log("PASS: activation-first publisher wait on commit/rollback, isolated tenant, same-digest ACK fencing, competing activation CAS, exact retry and effective readback")
+	// Exact operation retry must also serialize while the original receipt
+	// is still uncommitted, rather than merely converge after the fact.
+	if g,err:=pub.Request(ctx,"desired-four",3,s);err!=nil||g!=4{t.Fatalf("fourth publication %d: %v",g,err)}
+	bind(4)
+	ack(4)
+	four:=req(4,3,"activate-four")
+	func(){
+		tx,err:=actDB.BeginTx(ctx,nil)
+		if err!=nil{t.Fatal(err)}
+		defer tx.Rollback()
+		var holder,waiter int
+		if err:=tx.QueryRowContext(ctx,"SELECT pg_backend_pid()").Scan(&holder);err!=nil{t.Fatal(err)}
+		const query="SELECT adtech_config.activate_runtime($1,$2,$3,$4,$5,$6,$7)"
+		args:=[]any{tenant,four.Generation,four.OperationID,four.ExpectedEffectiveGeneration,four.SnapshotVersion,four.RuntimeVersion,pq.Array(four.WorkerIDs)}
+		var g int64
+		if err:=tx.QueryRowContext(ctx,query,args...).Scan(&g);err!=nil||g!=4{t.Fatalf("tentative exact activation %d: %v",g,err)}
+		retryDB:=open("ADTECH_RUNTIME_ACTIVATOR_DSN")
+		conn,err:=retryDB.Conn(ctx)
+		if err!=nil{t.Fatal(err)}
+		defer func(){tx.Rollback();conn.Close()}()
+		if err:=conn.QueryRowContext(ctx,"SELECT pg_backend_pid()").Scan(&waiter);err!=nil{t.Fatal(err)}
+		if holder==waiter{t.Fatal("expected independent activator sessions")}
+		done:=make(chan error,1)
+		go func(){
+			var g int64
+			err:=conn.QueryRowContext(ctx,query,args...).Scan(&g)
+			if err==nil&&g!=4{err=errors.New("unexpected exact retry generation")}
+			done<-err
+		}()
+		waitForBlock(holder,waiter,done)
+		effective(fresh,3,"activate-three")
+		count(4,0)
+		if err:=tx.Commit();err!=nil{t.Fatal(err)}
+		select{case err:=<-done:if err!=nil{t.Fatal(err)};case <-ctx.Done():t.Fatal(ctx.Err())}
+	}()
+	effective(fresh,4,"activate-four")
+	count(4,1)
+	var originalTime,retryTime time.Time
+	const receiptQuery="SELECT activated_at FROM adtech_config.runtime_activation WHERE tenant_id=$1 AND generation=4"
+	if err:=admin.QueryRowContext(ctx,receiptQuery,tenant).Scan(&originalTime);err!=nil||originalTime.IsZero(){t.Fatalf("activation timestamp %v: %v",originalTime,err)}
+	if err:=activator.Activate(ctx,tenant,four);err!=nil{t.Fatal(err)}
+	if err:=admin.QueryRowContext(ctx,receiptQuery,tenant).Scan(&retryTime);err!=nil||!retryTime.Equal(originalTime){t.Fatalf("exact retry changed receipt timestamp %v %v: %v",originalTime,retryTime,err)}
+	count(4,1)
+	t.Log("PASS: activation-first publisher wait on commit/rollback, isolated tenant, same-digest ACK fencing, competing activation CAS, concurrent exact retry, stable receipt timestamp and effective readback")
 }
