@@ -32,3 +32,18 @@ The compiler does not validate that campaign/publisher/creative records
 exist or that a tenant is authorized to use them. Those checks belong to
 a later trusted control-plane publication transaction. SHA-256 provides
 content identity, not producer authentication or authorization.
+
+## Read/restore boundary
+
+`Restore(expectedTenant, expectedVersion, raw)` accepts only exact v1
+canonical bytes, at most 64 KiB. The caller obtains expected tenant and
+digest from trusted metadata. Restore parses and recompiles, then requires
+byte-for-byte equality and matching digest. A digest computed from an
+untrusted payload alone is not an authority. Reject noncanonical whitespace,
+field aliases, duplicate/unknown keys, omitted or null zero values, unsorted
+routes, trailing documents, unsupported formats and invalid policy bounds
+even if the provided digest matches those malformed bytes. Never rewrite
+persisted data to make verification pass. The returned snapshot owns its
+content; callers must not concurrently mutate raw during restoration.
+The fixed v1 golden encoding is covered by tests. This codec is not a
+persistent registry, signature scheme or rollout mechanism.
