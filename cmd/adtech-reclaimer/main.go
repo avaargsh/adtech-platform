@@ -8,19 +8,18 @@ import (
  "flag"
  "log"
  "net"
-
- "github.com/avaargsh/adtech-platform/internal/demo"
  "os"
  "os/signal"
  "syscall"
  "time"
 
+ "github.com/avaargsh/adtech-platform/internal/demo"
  "github.com/avaargsh/adtech-platform/internal/reclaim"
  _ "github.com/lib/pq"
 )
 
 func main(){if err:=run();err!=nil{log.Fatal(err)}}
-func run()error{
+func run()(runErr error){
  tenant:=flag.String("tenant","","trusted maintenance tenant")
  batch:=flag.Int("batch",32,"maximum candidates per pass (1-100)")
  interval:=flag.Duration("interval",5*time.Second,"delay between passes")
@@ -43,7 +42,7 @@ func run()error{
   l,err:=net.Listen("tcp",*metricsListen);if err!=nil{return err}
   done:=make(chan error,1)
   go func(){done<-demo.Serve(ctx,l,metrics);stop()}()
-  defer func(){stop();<-done}()
+  defer func(){stop();if err:=<-done;err!=nil{runErr=errors.Join(runErr,errors.New("private metrics server failed"))}}()
   log.Printf("private reclaim metrics listening on %s",l.Addr())
  }
  for{
