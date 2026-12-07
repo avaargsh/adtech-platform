@@ -1,0 +1,62 @@
+name: PostgreSQL budget integration
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        version: ['15', '16']
+    services:
+      postgres:
+        image: postgres:${{ matrix.version }}
+        env:
+          POSTGRES_USER: adtech
+          POSTGRES_PASSWORD: test-only
+          POSTGRES_DB: adtech_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U adtech -d adtech_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: adtech
+      PGPASSWORD: test-only
+      PGDATABASE: adtech_test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PostgreSQL client
+        run: |
+          if ! command -v psql >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+      - name: Migrate and validate sequential transactions
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'SELECT version();'
+          psql -X -v ON_ERROR_STOP=1 -f migrations/0001_budget_reservation.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/postgres/budget_reservation.sql
+      - name: Independent connections contend for last budget
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT adtech_budget.reserve('race','c','a1','i','USD',70,'v1')" > "$tmp/a" &
+          a=$!
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT adtech_budget.reserve('race','c','a2','i','USD',70,'v1')" > "$tmp/b" &
+          b=$!
+          wait "$a"
+          wait "$b"
+          printf 'insufficient\nreserved\n' > "$tmp/expected"
+          sort "$tmp/a" "$tmp/b" | diff -u "$tmp/expected" -
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT reserved_nano FROM adtech_budget.account WHERE tenant_id='race' AND campaign_id='c'" | grep -x 70
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reservation WHERE tenant_id='race' AND state='reserved'" | grep -x 1
