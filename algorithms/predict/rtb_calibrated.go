@@ -171,14 +171,6 @@ func rtbDataSource(seed uint64, rows []simulator.DatasetRow, ctr, cvr []example)
 	return source, nil
 }
 
-func fitRTBPlatt(model Model, es []example) (Platt, error) {
-	p, y := make([]float64, len(es)), make([]bool, len(es))
-	for i, e := range es {
-		p[i], y[i] = probability(model.Weights, e.x), e.y
-	}
-	return fitPlatt(p, y)
-}
-
 // FitRTBCalibratedArtifact fits LR on the canonical training prefix and
 // Platt on all observed rows of a distinct validation seed. No evaluation
 // seed is accepted here. Both datasets use the same synthetic behavior policy.
@@ -202,41 +194,31 @@ func FitRTBCalibratedArtifact(cfg simulator.Config, validationSeed uint64) (RTBC
 func fitRTBCalibratedSlices(trainSeed, validationSeed uint64, train, validation []simulator.DatasetRow) (RTBCalibratedArtifact, error) {
 	a := RTBCalibratedArtifact{Version: RTBCalibratedArtifactVersion, FeatureSchema: RTBFeatureSchema,
 		DatasetVersion: simulator.ContextDatasetVersion, ModelVersion: RTBVersion, CalibrationVersion: CalibrationVersion}
-	ctr, cvr, _, err := rtbExamples(train)
+	tCTR, tCVR, _, err := rtbExamples(train)
 	if err != nil {
 		return RTBCalibratedArtifact{}, err
 	}
-	a.Training, err = rtbDataSource(trainSeed, train, ctr, cvr)
+	a.Training, err = rtbDataSource(trainSeed, train, tCTR, tCVR)
 	if err != nil {
 		return RTBCalibratedArtifact{}, err
 	}
-	a.CTR, err = fitExamples(ctr)
+	vCTR, vCVR, _, err := rtbExamples(validation)
 	if err != nil {
-		return RTBCalibratedArtifact{}, fmt.Errorf("RTB CTR: %w", err)
+		return RTBCalibratedArtifact{}, err
 	}
-	a.CVR, err = fitExamples(cvr)
+	a.Calibration, err = rtbDataSource(validationSeed, validation, vCTR, vCVR)
 	if err != nil {
-		return RTBCalibratedArtifact{}, fmt.Errorf("RTB CVR: %w", err)
+		return RTBCalibratedArtifact{}, err
 	}
+	fit, err := fitRTBExamples(tCTR, tCVR, vCTR, vCVR)
+	if err != nil {
+		return RTBCalibratedArtifact{}, err
+	}
+	a.CTR, a.CVR = fit.CTR.Model, fit.CVR.Model
+	a.CTRCalibration, a.CVRCalibration = fit.CTR.Calibration, fit.CVR.Calibration
 	a.ModelSHA256, err = a.fingerprint()
 	if err != nil {
 		return RTBCalibratedArtifact{}, err
-	}
-	ctr, cvr, _, err = rtbExamples(validation)
-	if err != nil {
-		return RTBCalibratedArtifact{}, err
-	}
-	a.Calibration, err = rtbDataSource(validationSeed, validation, ctr, cvr)
-	if err != nil {
-		return RTBCalibratedArtifact{}, err
-	}
-	a.CTRCalibration, err = fitRTBPlatt(a.CTR, ctr)
-	if err != nil {
-		return RTBCalibratedArtifact{}, fmt.Errorf("RTB CTR calibration: %w", err)
-	}
-	a.CVRCalibration, err = fitRTBPlatt(a.CVR, cvr)
-	if err != nil {
-		return RTBCalibratedArtifact{}, fmt.Errorf("RTB CVR calibration: %w", err)
 	}
 	a.CalibrationSHA256, err = a.calibrationFingerprint()
 	if err != nil {

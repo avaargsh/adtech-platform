@@ -79,29 +79,23 @@ func evaluateRTBResponse(a RTBCalibratedArtifact, ds simulator.Dataset) (RTBDeci
 		return RTBDecisionExperiment{}, fmt.Errorf("RTB holdout digest overlaps fitting data")
 	}
 	out := RTBDecisionExperiment{Version: RTBDecisionExperimentVersion, Artifact: a, Holdout: source}
-	for i, es := range [][]example{ctr, cvr, joint} {
-		p, q, y := make([]float64, len(es)), make([]float64, len(es)), make([]bool, len(es))
-		for j, e := range es {
-			s := a.scoreFeatures(e.x)
-			switch i {
-			case 0:
-				p[j], q[j] = s.CTR, s.CalibratedCTR
-			case 1:
-				p[j], q[j] = s.CVR, s.CalibratedCVR
-			case 2:
-				p[j], q[j] = s.Joint, s.CalibratedJoint
-			}
-			y[j] = e.y
-		}
-		task := []*RTBResponseEvaluation{&out.CTR, &out.CVR, &out.Joint}[i]
-		task.Raw, err = metrics(p, y)
+	fit := RTBFit{
+		CTR: RTBFitTask{Model: a.CTR, Calibration: a.CTRCalibration, TrainN: a.Training.CTRN, CalibrationN: a.Calibration.CTRN},
+		CVR: RTBFitTask{Model: a.CVR, Calibration: a.CVRCalibration, TrainN: a.Training.CVRN, CalibrationN: a.Calibration.CVRN},
+	}
+	for _, task := range []struct {
+		dst      *RTBResponseEvaluation
+		evaluate func() (RTBMetricComparison, error)
+	}{
+		{&out.CTR, func() (RTBMetricComparison, error) { return evaluateRTBTask(fit.CTR, ctr) }},
+		{&out.CVR, func() (RTBMetricComparison, error) { return evaluateRTBTask(fit.CVR, cvr) }},
+		{&out.Joint, func() (RTBMetricComparison, error) { return evaluateRTBJoint(fit, joint) }},
+	} {
+		result, err := task.evaluate()
 		if err != nil {
 			return RTBDecisionExperiment{}, err
 		}
-		task.Calibrated, err = metrics(q, y)
-		if err != nil {
-			return RTBDecisionExperiment{}, err
-		}
+		*task.dst = RTBResponseEvaluation{Raw: result.Raw, Calibrated: result.Calibrated}
 	}
 	return out, nil
 }
