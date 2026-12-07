@@ -30,7 +30,7 @@ func TestOfflineProposalCLIConnectsCalibratedArtifactToPolicy(t *testing.T) {
 		t.Fatal(diag.String())
 	}
 	var got addecision.Proposal
-	if err := jsonUnmarshal(out.Bytes(), &got); err != nil {
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(path)
@@ -68,8 +68,4 @@ func TestOfflineProposalCLIRejectsMissingAndInvalidInputs(t *testing.T) {
 			t.Fatalf("invalid proposal accepted: %v", args)
 		}
 	}
-}
-
-func jsonUnmarshal(raw []byte, value any) error {
-	return json.Unmarshal(raw, value)
 }
