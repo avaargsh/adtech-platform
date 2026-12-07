@@ -40,6 +40,8 @@ type EffectiveAuctionGate struct {
  timeout time.Duration
  read effectiveReceiptReader
  sourceFenced bool
+ lease *leaseAdmission
+ drain runtimeDrain
  active atomic.Pointer[StagedWorkerRuntime]
 }
 
@@ -72,8 +74,13 @@ func(g *EffectiveAuctionGate) matches(a configsnapshot.RuntimeActivation,s *Stag
 // its local generation even if concurrent adoption results arrive late.
 func(g *EffectiveAuctionGate) Adopt(ctx context.Context,s *StagedWorkerRuntime)error{
  if g==nil||s==nil||s.identity.tenant!=g.tenant||s.worker!=g.worker{return errors.New("staged runtime identity mismatch")}
+ if !g.drain.enter(){return errors.New("effective gate draining")}
+ defer g.drain.leave()
  a,err:=g.receipt(ctx);if err!=nil{return err}
  if !g.matches(a,s){return errors.New("staged runtime not selected by effective receipt")}
+ if err:=g.requireLiveLease(ctx,s);err!=nil{return err}
+ g.drain.mu.Lock();defer g.drain.mu.Unlock()
+ if g.drain.draining{return errors.New("effective gate draining")}
  for{
   if err:=ctx.Err();err!=nil{return err}
   old:=g.active.Load()
@@ -87,11 +94,15 @@ func(g *EffectiveAuctionGate) ServeHTTP(w http.ResponseWriter,r *http.Request){
  // This gate deliberately grants no impression, health, or billing route.
  if r.URL.Path!="/v1/auction"{http.NotFound(w,r);return}
  if r.Method!=http.MethodPost{w.Header().Set("Allow",http.MethodPost);http.Error(w,"method not allowed",http.StatusMethodNotAllowed);return}
+ if g==nil||!g.drain.enter(){http.Error(w,"effective gate draining",http.StatusServiceUnavailable);return}
+ defer g.drain.leave()
  a,err:=g.receipt(r.Context())
  if err!=nil{http.Error(w,"effective runtime unavailable",http.StatusServiceUnavailable);return}
  s:=g.active.Load()
  if !g.matches(a,s)||r.Context().Err()!=nil{http.Error(w,"effective worker unavailable",http.StatusServiceUnavailable);return}
+ if err:=g.requireLiveLease(r.Context(),s);err!=nil{http.Error(w,"worker lease unavailable",http.StatusServiceUnavailable);return}
  // Keep this exact handler reference for the admitted request. Never
  // consult the local pointer again or retry under a newer generation.
+ if draining,_:=g.drain.status();draining||r.Context().Err()!=nil{http.Error(w,"effective gate draining or canceled",http.StatusServiceUnavailable);return}
  s.handler.ServeHTTP(w,r)
 }
