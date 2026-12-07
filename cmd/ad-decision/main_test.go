@@ -71,3 +71,20 @@ func TestCLIRejectsOversizedRequestWithoutOutput(t *testing.T) {
 		t.Fatalf("oversized request accepted: code=%d output=%d diagnostics=%q", code, out.Len(), diag.String())
 	}
 }
+
+
+func TestCLIRejectsDuplicateJSONKeysWithoutOutput(t *testing.T) {
+	path := artifactFile(t)
+	candidate := `{"id":"x","context":{"device":"mobile","placement":"feed","category":"grocery"},"conversion_value_nano":1000000000,"max_bid_micro_cpm":1000000000,"remaining_nano":1000000000,"floor_micro_cpm":1,"shading_bps":10000}`
+	inputs := []string{
+		`{"candidates":[],"candidates":[` + candidate + `]}`,
+		`{"candidates":[{"id":"ignored","id":"x","context":{"device":"mobile","placement":"feed","category":"grocery"},"conversion_value_nano":1000000000,"max_bid_micro_cpm":1000000000,"remaining_nano":1000000000,"floor_micro_cpm":1,"shading_bps":10000}]}`,
+		`{"candidates":[{"id":"x","context":{"device":"desktop","device":"mobile","placement":"feed","category":"grocery"},"conversion_value_nano":1000000000,"max_bid_micro_cpm":1000000000,"remaining_nano":1000000000,"floor_micro_cpm":1,"shading_bps":10000}]}`,
+	}
+	for _, input := range inputs {
+		var out, diag bytes.Buffer
+		if code := run([]string{"-artifact", path}, bytes.NewBufferString(input), &out, &diag); code == 0 || out.Len() != 0 || diag.Len() == 0 {
+			t.Fatalf("duplicate JSON key accepted: %s", input)
+		}
+	}
+}
