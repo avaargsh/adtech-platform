@@ -21,6 +21,7 @@ type DecisionStore interface {
 type durableConfig struct {
 	store DecisionStore
 	authorizer PolicyAuthorizer
+	admission *accountAdmission
 	tenant string
 	version string
 	timeout time.Duration
@@ -78,6 +79,11 @@ func(g *Gateway) durableAuction(parent context.Context,req demand.Request)(resul
 		return result{},errors.New("canonical route mismatch")
 	}
 	if _,ok,err:=auction.Clear(req.Auction,[]auction.Bid{w.Bid});err!=nil||!ok{return result{},errors.New("invalid canonical winner")}
+	if d.admission!=nil{
+		release,err:=d.admission.acquire(parent,route)
+		if err!=nil{return result{},err}
+		defer release()
+	}
 	state,err:=g.budget.reserveWinner(parent,req,w.Bid)
 	if err!=nil{return result{},err}
 	if state==reservation.Reserved{
