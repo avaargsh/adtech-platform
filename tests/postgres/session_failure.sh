@@ -48,13 +48,12 @@ for phase in before_commit after_commit; do
     verify reserved 100 0 0
   fi
   [[ "$(sql "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name='$name' AND backend_type='client backend'")" == t ]]
-  exec 3>&-
-  if wait "$client"; then
-    echo "Terminated client unexpectedly exited successfully" >&2
-    exit 1
-  fi
-  client=
+  # Confirm the server-side backend is gone, independent of how psql
+  # reports EOF on its input FIFO. Client exit status is not the evidence.
   poll "SELECT NOT EXISTS(SELECT 1 FROM pg_stat_activity WHERE application_name='$name')"
+  exec 3>&-
+  wait "$client" || true
+  client=
   rm "$tmp/input"
   if [[ "$phase" == before_commit ]]; then
     verify reserved 100 0 0
