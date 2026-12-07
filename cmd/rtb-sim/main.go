@@ -23,6 +23,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fixed := flags.Int64("fixed-bid-micro-cpm", int64(cfg.FixedBidMicroCPM), "fixed bid in micro currency units per thousand impressions")
 	flags.Int64Var(&cfg.ConversionValueNano, "conversion-value-nano", cfg.ConversionValueNano, "synthetic conversion value in nano currency units")
 	flags.StringVar(&cfg.ScenarioVersion, "scenario-version", "", "scenario version (default rtb-sim/v1; opt-in rtb-sim/v2)")
+	bidEvalSeed := flags.String("bid-eval-seed", "", "run learned bidding and prefix pacing on an independent seed (v2 only)")
 	holdoutSeed := flags.String("holdout-seed", "", "fit context baseline and evaluate on independent seed (v2 only)")
 	datasetStrategy := flags.String("dataset-strategy", "", "export one strategy dataset (fixed-v1 or expected-value-v1); empty emits paired report")
 	if err := flags.Parse(args); err != nil {
@@ -38,7 +39,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 	cfg.FixedBidMicroCPM = auction.Price(*fixed)
 	var report any
 	var err error
-	if *holdoutSeed != "" {
+	if *bidEvalSeed != "" {
+		if *holdoutSeed != "" || *datasetStrategy != "" {
+			fmt.Fprintln(stderr, "bid-eval-seed, holdout-seed and dataset-strategy are mutually exclusive")
+			return 2
+		}
+		seed, parseErr := strconv.ParseUint(*bidEvalSeed, 10, 64)
+		if parseErr != nil {
+			fmt.Fprintln(stderr, "invalid bid evaluation seed")
+			return 2
+		}
+		report, err = simulator.RunBidExperiment(cfg, seed)
+	} else if *holdoutSeed != "" {
 		if *datasetStrategy != "" {
 			fmt.Fprintln(stderr, "holdout-seed and dataset-strategy are mutually exclusive")
 			return 2

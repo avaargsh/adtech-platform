@@ -53,3 +53,31 @@ func TestContextExperimentCLI(t *testing.T) {
 		}
 	}
 }
+
+func TestBidExperimentCLI(t *testing.T) {
+	var out, stderr bytes.Buffer
+	args := []string{"-scenario-version", simulator.ContextVersion, "-requests", "10000", "-budget-nano", "10000000000", "-bid-eval-seed", "43"}
+	if code := run(args, &out, &stderr); code != 0 {
+		t.Fatalf("experiment failed: %d %s", code, stderr.String())
+	}
+	var r simulator.BidExperiment
+	if err := json.Unmarshal(out.Bytes(), &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.ExperimentVersion != simulator.BidExperimentVersion || r.Config.Seed != 43 || len(r.Results) != 4 {
+		t.Fatal("unexpected bid experiment")
+	}
+	for _, bad := range [][]string{
+		{"-bid-eval-seed", "-1"},
+		{"-bid-eval-seed", "43", "-dataset-strategy", "fixed-v1"},
+		{"-bid-eval-seed", "43", "-holdout-seed", "44"},
+		{"-scenario-version", simulator.ContextVersion, "-bid-eval-seed", "42"},
+		{"-bid-eval-seed", "43"},
+	} {
+		out.Reset()
+		stderr.Reset()
+		if code := run(bad, &out, &stderr); code == 0 || out.Len() != 0 {
+			t.Fatal("invalid bid experiment produced output", bad)
+		}
+	}
+}
