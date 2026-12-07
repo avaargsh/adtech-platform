@@ -48,6 +48,23 @@ docker compose run --rm -T --no-deps client prometheus
 
 The V0.3 preview uses one source schema 17, a separate configuration database at schema 7, and an optional independent consumer at schema 1. The explicit configure command registers the fixed synthetic manifest, publishes and verifies its projection, waits for the worker's ACK, activates generation 1 and projects the source epoch. The policy process uses only the restricted claimed trader; historical replay and signed billing share the same HTTP service. The frozen V0.2 preview at ebd15a5 uses schema 14. No automatic upgrade of existing volumes is provided. No host port is published; all processes in the shared loopback namespace must be trusted. Keep the generated .env private and with its volumes.
 
+### Runtime and product boundaries
+
+The supported runnable reference is the private `adtech-demo -mode policy`
+with the reclaimer and optional publisher/consumer. The candidate-only
+`-mode gateway` and `-mode mock-dsp` are development fixtures, not alternate
+financial authorities. PostgreSQL source migrations, not a Go in-memory
+balance model, define committed financial transitions.
+
+The schema17 candidate assembles those building blocks in the private
+Compose process: publish and confirm the registered manifest, stage and ACK
+the actual worker, activate and project the exact source epoch, and serve
+through the history-first claimed-auction path. The fixed single generation
+and worker are deliberate preview bounds. No dynamic rolling-update or
+worker-lease claim is made. Do not interpret an ACK or a registered manifest
+alone as permission to serve. The separate `legacy-policy` mode exists solely
+for historical regression coverage and is not provisioned in Compose.
+
 ### Engineering evidence and operations
 
 - [Compose preview runbook](docs/runbooks/compose-preview.md)
@@ -58,7 +75,17 @@ The V0.3 preview uses one source schema 17, a separate configuration database at
 - [Outbox backlog audit](ops/sql/outbox_backlog.sql)
 - [First-attempt reconciliation audit (schema17 candidate)](docs/runbooks/first-attempt-audit.md)
 
-CI covers Go validation, independent process smoke, PostgreSQL 15/16 integration, and the disposable Compose lifecycle. The latest accepted integrated baseline is [PR #74](https://github.com/avaargsh/adtech-platform/pull/74); consult the workflow results for the exact revision being used.
+CI covers Go validation, independent process smoke, PostgreSQL 15/16
+financial integration, the independent configuration registry matrix and
+the disposable Compose lifecycle. Accepted V0.3 increments:
+[#85](https://github.com/avaargsh/adtech-platform/pull/85) (schema 15),
+[#98](https://github.com/avaargsh/adtech-platform/pull/98) (runtime registry
+and preparation ACK), and [#106](https://github.com/avaargsh/adtech-platform/pull/106)
+(schema 16 and historical replay). Each was merged with its tested tree
+unchanged. V0.2 stays pinned to its original accepted SHA. Consult CI for
+the exact revision being used; newer code is not automatically accepted.
+See [configuration architecture](docs/architecture/config-snapshot-v1.md)
+and [projection reconciliation](docs/runbooks/config-projection-reconciliation.md).
 
 ### Limits
 

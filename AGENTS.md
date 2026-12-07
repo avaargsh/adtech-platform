@@ -1,0 +1,11 @@
+# AdTech Platform engineering contract
+
+- Product direction: a runnable, measurable synthetic RTB lifecycle with PostgreSQL as the financial authority. No real traffic or funds.
+- Start from the latest verified repository state. Before changing schema, trade admission, decision or ledger code, inspect open PRs and coordinate the single implementation.
+- V0.3 delivery candidate: the existing `integration/v0.3-single-source-admission` branch / PR #121 until acceptance and merge; after that use main. Do not create another delivery branch for overlapping authority.
+- The selected source migration is `0017_source_auction_admission.sql`; control schema 7 is independent. Do not apply the alternative schema17/18 Decision Fence / First Attempt implementation. Follow-on migrations must be additive to the selected tree and coordinated after the product gate.
+- The private Compose policy is the canonical product path: registered manifest, explicit publication/reconciliation, actual worker ACK, effective receipt, source epoch, history-first claim/record, canonical reserve, delivery authorization, verified billing and outbox. Worker processes cannot activate or project their own authority. No legacy fallback for an unknown or rejected claim.
+- PostgreSQL source decision, reservation and journal remain the only committed financial model. In-memory reference models and preceding-schema smoke paths are tests only; preserve useful regression evidence.
+- Freeze scope while a delivery candidate is under acceptance. Worker leases, stale-claim resolution and additional protocols need separate reviewed contracts, not competing implementations or speculative migration ordinals.
+- Record precise HEAD and fresh test evidence. Required delivery checks: Go build/test/race/vet, PG15/16 budget integration, configuration registry, trading process smoke and disposable Compose lifecycle. Static checks and skipped tests are not runtime acceptance; do not merge on queued/failing checks.
+- Keep the V0.2 frozen tree and release evidence unchanged. No destructive upgrade or release/tag mutation without explicit approval. Never expose preview credentials, bind the preview outside loopback, or use live data.
