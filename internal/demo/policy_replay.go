@@ -58,6 +58,12 @@ func prepareHistoricalReplayHandler(ctx context.Context, request decision.Histor
 		err:=pool.PingContext(ping);cancel()
 		if err!=nil{return nil,false,errors.New("historical replay database unavailable")}
 	}
+	if canonical{
+		bounded,cancel:=context.WithTimeout(ctx,d.DBTimeout)
+		err:=decision.RequireFencedTrader(bounded,trader)
+		cancel()
+		if err!=nil{return nil,false,err}
+	}
 	decisions,err:=decision.New(trader)
 	if err!=nil{return nil,false,err}
 	var funds *reservation.Store

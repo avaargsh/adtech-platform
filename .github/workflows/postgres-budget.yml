@@ -741,9 +741,22 @@ jobs:
           ADTECH_RUNTIME_ACTIVATOR_DSN: postgres://adtech_runtime_activator_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
           ADTECH_HISTORICAL_READER_DSN: postgres://adtech_decision_runtime_reader_test:test-only@localhost:5432/adtech_test?sslmode=disable
         run: go test -count=1 -v ./internal/demo -run '^TestPostgresEffectiveHistoricalRouter$'
-      - name: Verify source decision admission fencing
+      - name: Verify source-local first auction admission and epoch fencing
         env:
-          ADTECH_SOURCE_FENCE_TEST: '1'
+          ADTECH_SOURCE_ADMISSION_TEST: '1'
+          ADTECH_POLICY_INSTALL_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_POLICY_INSTALLER_DSN: postgres://adtech_policy_installer_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_POLICY_GATEWAY_TRADER_DSN: postgres://adtech_go_trader:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_POLICY_DELIVERY_DSN: postgres://adtech_policy_delivery_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_ADMISSION_PROJECTOR_DSN: postgres://adtech_admission_projector_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_SOURCE_FENCED_TRADER_DSN: postgres://adtech_fenced_trader_test:test-only@localhost:5432/adtech_test?sslmode=disable
+        run: |
+          export PGDATABASE=adtech_test
+          bash tests/postgres/schema17_upgrade_preservation.sh
+          go test -count=1 -v ./internal/demo -run '^TestPostgresSourceAuctionAdmission$'
+      - name: Verify composed source-fenced effective history-first router
+        env:
+          ADTECH_SOURCE_EFFECTIVE_ROUTER_TEST: '1'
           ADTECH_PROJECTION_WRITER_DSN: postgres://adtech_projection_writer_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
           ADTECH_PROJECTION_READER_DSN: postgres://adtech_projection_reader_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
           ADTECH_PROJECTION_PUBLISHER_DSN: postgres://adtech_projection_publisher_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
@@ -755,95 +768,72 @@ jobs:
           ADTECH_POLICY_INSTALLER_DSN: postgres://adtech_policy_installer_test:test-only@localhost:5432/adtech_test?sslmode=disable
           ADTECH_POLICY_VERIFIER_DSN: postgres://adtech_policy_verifier_test:test-only@localhost:5432/adtech_test?sslmode=disable
           ADTECH_POLICY_INSTALL_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_test?sslmode=disable
-          ADTECH_HISTORICAL_READER_DSN: postgres://adtech_decision_runtime_reader_test:test-only@localhost:5432/adtech_test?sslmode=disable
           ADTECH_POLICY_GATEWAY_TRADER_DSN: postgres://adtech_go_trader:test-only@localhost:5432/adtech_test?sslmode=disable
-          ADTECH_SOURCE_CUTOVER_DSN: postgres://adtech_source_cutover_test:test-only@localhost:5432/adtech_test?sslmode=disable
-          ADTECH_SOURCE_FENCED_TRADER_DSN: postgres://adtech_fenced_trader_test:test-only@localhost:5432/adtech_test?sslmode=disable
           ADTECH_POLICY_DELIVERY_DSN: postgres://adtech_policy_delivery_test:test-only@localhost:5432/adtech_test?sslmode=disable
           ADTECH_POLICY_BILLING_DSN: postgres://adtech_policy_evidence_test:test-only@localhost:5432/adtech_test?sslmode=disable
           ADTECH_RUNTIME_ACTIVATOR_DSN: postgres://adtech_runtime_activator_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
-        run: |
-          bash tests/postgres/schema17_upgrade_preservation.sh
-          go test -count=1 -v ./internal/demo -run '^TestPostgresSourceDecisionFence$'
-      - name: Install isolated first-attempt capability and race independent logins
-        shell: bash
-        run: |
-          set -euo pipefail
-          bash tests/postgres/schema18_upgrade_preservation.sh
-          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_first_attempt_test LOGIN PASSWORD 'test-only' IN ROLE adtech_budget_first_attempt_claimer"
-          psql -X -v ON_ERROR_STOP=1 -f tests/postgres/schema14_privilege_contract.sql
-          psql -X -v ON_ERROR_STOP=1 -f tests/postgres/first_attempt.sql
-          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_claimed_trader_test LOGIN PASSWORD 'test-only' IN ROLE adtech_budget_claimed_trader"
-          psql -X -v ON_ERROR_STOP=1 -f tests/postgres/claim_bound_privileges.sql
-          tmp=$(mktemp -d)
-          trap 'rm -rf "$tmp"' EXIT
-          claim_sql="SELECT adtech_budget.claim_first_attempt('first-attempt-race','a','i','USD',1)"
-          for attempt in a b; do
-            PGUSER=adtech_first_attempt_test psql -X -At -v ON_ERROR_STOP=1 -c "$claim_sql" > "$tmp/$attempt" &
-            if [ "$attempt" = a ]; then a=$!; else b=$!; fi
-          done
-          wait "$a"
-          wait "$b"
-          printf 'f\nt\n' > "$tmp/expected"
-          sort "$tmp/a" "$tmp/b" | diff -u "$tmp/expected" -
-          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.auction_first_attempt WHERE tenant_id='first-attempt-race'" | grep -x 1
-          PGUSER=adtech_first_attempt_test psql -X -At -v ON_ERROR_STOP=1 -c "$claim_sql" | grep -x f
-      - name: Verify durable first-attempt synthetic auction router
-        env:
-          ADTECH_DURABLE_FIRST_ATTEMPT_TEST: '1'
-          ADTECH_CLAIM_BOUND_TRADER_DSN: postgres://adtech_claimed_trader_test:test-only@localhost:5432/adtech_test?sslmode=disable
-          ADTECH_FIRST_ATTEMPT_DSN: postgres://adtech_first_attempt_test:test-only@localhost:5432/adtech_test?sslmode=disable
-          ADTECH_RUNTIME_ACK_DSN: postgres://adtech_runtime_ack_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
           ADTECH_HISTORICAL_READER_DSN: postgres://adtech_decision_runtime_reader_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_ADMISSION_PROJECTOR_DSN: postgres://adtech_admission_projector_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_SOURCE_FENCED_TRADER_DSN: postgres://adtech_fenced_trader_test:test-only@localhost:5432/adtech_test?sslmode=disable
+        run: go test -count=1 -v ./internal/demo -run '^TestPostgresSourceFencedEffectiveHistoricalRouter$'
+      - name: Verify converged source-fenced effective worker routers
+        env:
+          ADTECH_CONVERGED_ADMISSION_TEST: '1'
           ADTECH_PROJECTION_WRITER_DSN: postgres://adtech_projection_writer_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
           ADTECH_PROJECTION_READER_DSN: postgres://adtech_projection_reader_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
           ADTECH_PROJECTION_PUBLISHER_DSN: postgres://adtech_projection_publisher_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
           ADTECH_PROJECTION_CONTROLLER_DSN: postgres://adtech_projection_controller_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+          ADTECH_PROJECTION_CONFIG_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+          ADTECH_RUNTIME_WRITER_DSN: postgres://adtech_runtime_writer_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+          ADTECH_RUNTIME_READER_DSN: postgres://adtech_runtime_reader_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+          ADTECH_RUNTIME_ACK_DSN: postgres://adtech_runtime_ack_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
           ADTECH_POLICY_INSTALLER_DSN: postgres://adtech_policy_installer_test:test-only@localhost:5432/adtech_test?sslmode=disable
           ADTECH_POLICY_VERIFIER_DSN: postgres://adtech_policy_verifier_test:test-only@localhost:5432/adtech_test?sslmode=disable
           ADTECH_POLICY_INSTALL_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_test?sslmode=disable
-          ADTECH_RUNTIME_WRITER_DSN: postgres://adtech_runtime_writer_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
-          ADTECH_RUNTIME_READER_DSN: postgres://adtech_runtime_reader_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
-          ADTECH_SOURCE_FENCED_TRADER_DSN: postgres://adtech_fenced_trader_test:test-only@localhost:5432/adtech_test?sslmode=disable
-          ADTECH_SOURCE_CUTOVER_DSN: postgres://adtech_source_cutover_test:test-only@localhost:5432/adtech_test?sslmode=disable
-          ADTECH_RUNTIME_ACTIVATOR_DSN: postgres://adtech_runtime_activator_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+          ADTECH_POLICY_GATEWAY_TRADER_DSN: postgres://adtech_go_trader:test-only@localhost:5432/adtech_test?sslmode=disable
           ADTECH_POLICY_DELIVERY_DSN: postgres://adtech_policy_delivery_test:test-only@localhost:5432/adtech_test?sslmode=disable
-        run: go test -count=1 -v ./internal/demo -run '^TestPostgres(Durable|ClaimBound)FirstAttemptRouter$'
+          ADTECH_POLICY_BILLING_DSN: postgres://adtech_policy_evidence_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_RUNTIME_ACTIVATOR_DSN: postgres://adtech_runtime_activator_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+          ADTECH_HISTORICAL_READER_DSN: postgres://adtech_decision_runtime_reader_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_ADMISSION_PROJECTOR_DSN: postgres://adtech_admission_projector_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_SOURCE_FENCED_TRADER_DSN: postgres://adtech_fenced_trader_test:test-only@localhost:5432/adtech_test?sslmode=disable
+        run: go test -count=1 -v ./internal/demo -run '^TestPostgresConvergedAuctionAdmission$'
       - name: Verify read-only first-attempt audit and bounded operator report
         env:
           ADTECH_FIRST_ATTEMPT_AUDIT_TEST: '1'
           ADTECH_FIRST_ATTEMPT_AUDIT_DSN: postgres://adtech_first_attempt_audit_test:test-only@localhost:5432/adtech_test?sslmode=disable
           ADTECH_FIRST_ATTEMPT_MIXED_AUDIT_DSN: postgres://adtech_first_attempt_mixed_audit_test:test-only@localhost:5432/adtech_test?sslmode=disable
-          ADTECH_FIRST_ATTEMPT_DSN: postgres://adtech_first_attempt_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_SOURCE_FENCED_TRADER_DSN: postgres://adtech_fenced_trader_test:test-only@localhost:5432/adtech_test?sslmode=disable
           ADTECH_POLICY_INSTALL_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_test?sslmode=disable
         shell: bash
         run: |
           set -euo pipefail
           psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_first_attempt_audit_test LOGIN PASSWORD 'test-only' IN ROLE adtech_budget_auditor"
-          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_first_attempt_mixed_audit_test LOGIN PASSWORD 'test-only' IN ROLE adtech_budget_auditor,adtech_budget_first_attempt_claimer"
-          go test -count=1 -v ./internal/decision -run '^TestPostgres(FirstAttemptAudit|BoundFirstAttemptAudit)$'
+          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_first_attempt_mixed_audit_test LOGIN PASSWORD 'test-only' IN ROLE adtech_budget_auditor,adtech_budget_fenced_trader"
+          go test -count=1 -v ./internal/decision -run '^TestPostgresFirstAttemptAudit$'
           tmp=$(mktemp -d)
           trap 'rm -rf "$tmp"' EXIT
-          go run ./cmd/adtech-first-attempt-audit -tenant claim-audit-go -min-age-seconds 3600 -state UNRESOLVED -limit 1 > "$tmp/first.json"
-          go run ./cmd/adtech-first-attempt-audit -tenant claim-audit-go -min-age-seconds 3600 -state UNRESOLVED -limit 1 -after-auction a -after-impression 1 > "$tmp/next.json"
-          python3 - "$tmp/first.json" "$tmp/next.json" <<'PY'
+          go run ./cmd/adtech-first-attempt-audit -tenant source-auction-admission-go -state UNRESOLVED -limit 1 > "$tmp/first.json"
+          go run ./cmd/adtech-first-attempt-audit -tenant source-auction-admission-go -state UNRESOLVED -limit 1 -after-auction audit-key -after-impression 2 > "$tmp/second.json"
+          go run ./cmd/adtech-first-attempt-audit -tenant source-auction-admission-go -state UNRESOLVED -limit 1 -after-auction cutover-commit -after-impression i > "$tmp/third.json"
+          python3 - "$tmp/first.json" "$tmp/second.json" "$tmp/third.json" <<'PY'
           import json, sys
-          first, next_page = (json.load(open(path)) for path in sys.argv[1:])
-          assert first["tenant_id"] == next_page["tenant_id"] == "claim-audit-go"
-          assert first["min_age_seconds"] == next_page["min_age_seconds"] == 3600
-          assert first["state_filter"] == next_page["state_filter"] == "UNRESOLVED"
-          assert first["observed_at"] and next_page["observed_at"]
-          assert first["next"] == {"auction_id":"a","impression_id":"1"}
-          assert "next" not in next_page
-          for page, impression in [(first,"1"),(next_page,"2")]:
+          pages = [json.load(open(path)) for path in sys.argv[1:]]
+          for page, (auction, impression, generation) in zip(pages, [("audit-key","2",3),("cutover-commit","i",2),("stale","i",1)]):
+              assert page["tenant_id"] == "source-auction-admission-go"
+              assert page["observed_at"] and page["state_filter"] == "UNRESOLVED"
               assert len(page["entries"]) == 1
               entry = page["entries"][0]
-              assert set(entry) == {"key","claimed_at","state"}
-              assert entry["key"] == {"auction_id":"a","impression_id":impression}
-              assert entry["state"] == "UNRESOLVED" and entry["claimed_at"]
-          print("PASS: bounded CLI report continuation and state-only audit output")
+              assert set(entry) == {"key","state","claim_generation","source_generation"}
+              assert entry["key"] == {"auction_id":auction,"impression_id":impression}
+              assert entry["state"] == "UNRESOLVED"
+              assert entry["claim_generation"] == generation and entry["source_generation"] == 3
+          assert pages[0]["next"] == pages[0]["entries"][0]["key"]
+          assert pages[1]["next"] == pages[1]["entries"][0]["key"]
+          assert "next" not in pages[2]
+          print("PASS: bounded CLI continuation and generation-only audit output")
           PY
-          if ADTECH_FIRST_ATTEMPT_AUDIT_DSN="$ADTECH_FIRST_ATTEMPT_DSN" go run ./cmd/adtech-first-attempt-audit -tenant claim-audit-go > "$tmp/denied.json" 2>"$tmp/denied.err"; then
+          if ADTECH_FIRST_ATTEMPT_AUDIT_DSN="$ADTECH_SOURCE_FENCED_TRADER_DSN" go run ./cmd/adtech-first-attempt-audit -tenant source-auction-admission-go > "$tmp/denied.json" 2>"$tmp/denied.err"; then
             echo "non-auditor unexpectedly accepted" >&2
             exit 1
           fi

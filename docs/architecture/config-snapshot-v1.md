@@ -369,98 +369,14 @@ current ACK unchanged, no billing or drift. Unit gates cover normalized
 forwarding, fail-closed selection, bounded admission, key cleanup,
 cancellation and unrelated-key progress. No new migrations.
 
-## Durable one-shot first-attempt admission (candidate)
-
-The explicit fenced synthetic constructor uses source schema 0018, following the generation fence 0017, separate
-from configuration control migrations. The committed decision remains
-authoritative. The router first reads history; only observed absence reaches
-the dedicated claim function. It must obtain a positive, explicitly committed
-claim and re-read canonical history before new selection. A loser re-reads
-history, recovering a committed decision if now present; otherwise it fails
-closed. A claim error/cancellation never dispatches the new selector. Existing
-history bypasses claim entirely and can recover even if the claim DB handle
-is unavailable.
-
-The immutable claim primary key is tenant/auction/impression, independent of
-currency, floor or runtime generation; request currency/floor are audit
-metadata. A single restricted function-only role can create one claim, not
-read claims directly, modify decisions, reserve funds, authorize or bill.
-The auditor can read claims; no service can reset them. Each positive claim
-is consumed forever even if first selection, DSP, or canonical commit fails.
-This is intentional: without trustworthy downstream idempotency or recovery
-evidence, retrying a stranded claim may duplicate side effects. No expiry,
-lease stealing, rollover or automatic retry. Canonical decisions can still
-be replayed if an original attempt eventually commits.
-
-This is at-most-one first path **among cooperating fenced routers sharing the
-same trusted canonical source**, not exactly-once network delivery, protection
-against direct trader use, generation activation, worker authentication or a
-source transaction fence on legacy writers. The unclaimed constructors remain
-only the earlier single-instance reference. The combined typed constructor
-requires a source-fenced effective auction gate and derives its trusted tenant
-from the gate, not an independently injected selector; the source generation
-write fence remains authoritative. A missing/stale effective gate can strand
-an acquired claim before DSP, by design. No deployment/listener/real traffic,
-money or production latency claims. Production readiness requires retained
-claim lifecycle/capacity controls and a separate independently verified
-recovery protocol. Preview pins schema 18 but grants no claim login and does
-not run this router.
-
-PG15/16 gate applies schema18 and fingerprints all 14 existing source tables (including the source generation fence head and receipts)
-before/after. Exact role catalog checks, actual competing restricted logins
-(one true, one false), immutable rows, tenant/request conflict cases, two
-independent in-process routers with separate claim sessions and source-fenced effective gates, one DSP/grant
-for overlapping retry, stranded claim, runtime switch, claim outage and
-unavailable history are explicit tests. Assert two unique decisions,
-reservations/grants, three claims (including stranded), no billing or drift.
-
-### Claim-bound source writer (candidate hardening)
-
-The same unreleased source migration 0018 additionally defines a distinct
-claim-bound trader. Claim acquisition uses the exact installed source
-generation/runtime and normalized request, a private 256-bit random token
-(only its SHA-256 digest is stored), and an explicitly acknowledged
-READ COMMITTED transaction. The gateway checks history again, and only
-the holder of the request-bound recorder may start demand. No database
-transaction spans the network call. The commit transaction takes the source
-head share lock again and verifies the immutable claim, generation, runtime,
-request and token before using the installed-route canonical decision
-function. Source cutover invalidates unfinished claims, including same-digest
-generations. Existing canonical replay needs no attempt token.
-
-The typed claim-bound builder rejects older/mixed trader roles, and its
-effective gate rejects unclaimed staged tokens. The history-first constructor
-does not call the cooperative claim function, so no claim is consumed before
-effective worker selection. Its own selected handler claims before DSP.
-The new role has exactly five function capabilities, including canonical
-reservation and readback, but no raw record, arbitrary reserve, direct table
-or billing access. Older cooperative claims cannot be turned into
-claim-bound write authority. The previous constructors and credentials remain
-synthetic compatibility only; do not use them to serve the claim-bound path.
-The source generation/claim gates are not cross-database atomicity,
-authentication, global legacy credential revocation, or exactly-once DSP
-network delivery. Uncertain/abandoned attempts remain permanently stranded;
-no retry, recovery or TTL is introduced.
-
-The PG15/16 gate preserves the earlier cooperative acceptance and runs the
-same scenario with independent claim-bound staged handlers and pools, an
-independent historical replay trader, negative direct unclaimed/wrong-token/
-wrong-floor/high-isolation/stale-generation commits, exact claim bindings,
-and the same two unique grants/202 synthetic nano reserved, zero billing
-and drift. No additional migration number, preview credential, main merge,
-production listener or real money.
-
 ## Read-only first-attempt reconciliation (candidate)
 
-The claim/decision audit uses the existing independent auditor capability, no
-new migration or grant. A scoped bounded report classifies observed canonical
-relationships as unresolved, committed no-fill, committed winner, conflicting
-normalized request or bound runtime or unsupported runtime grammar in a single read-only
-repeatable-read snapshot. Time is read from the source DB; age is a report
-filter only. Each page is a fresh snapshot, not a complete frozen scan.
-Optional claim and current source generations identify a stale observation,
-not proven decision-generation lineage or eligibility to recover; tokens and
-digests are not reported. No retry/release/claim/decision or financial write is available. See
-[operator runbook](../runbooks/first-attempt-audit.md) for CLI and evidence
-boundaries. Mixed/privileged roles cannot run the reader; the existing
-auditor group remains trusted across tenants, not tenant isolation.
+On the converged source schema17, join immutable admission claims to their
+epoch runtime and the exact canonical decision in a bounded, read-only
+repeatable-read report. The source current generation is observed from
+epoch receipts. Missing decision remains unresolved regardless of generation.
+Expose no tokens or financial details, and never infer claim age from the
+observation clock (schema17 does not store claim timestamps).
+Separate capability/tenant scope and error handling are documented in the
+[operator runbook](../runbooks/first-attempt-audit.md). No migration, claim
+mutation, reclaim, or retry authority is introduced.

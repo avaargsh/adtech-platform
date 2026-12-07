@@ -20,7 +20,6 @@ func run(ctx context.Context,args []string,dsn string,stdout,stderr io.Writer)in
 	fs:=flag.NewFlagSet("adtech-first-attempt-audit",flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	tenant:=fs.String("tenant","","trusted tenant scope (required)")
-	age:=fs.Int64("min-age-seconds",60,"minimum claim age in seconds; not a timeout or retry policy")
 	limit:=fs.Int("limit",100,"page size (1-200)")
 	state:=fs.String("state","","optional exact claim audit state (e.g. UNRESOLVED)")
 	afterAuction:=fs.String("after-auction","","previous page next.auction_id")
@@ -33,7 +32,7 @@ func run(ctx context.Context,args []string,dsn string,stdout,stderr io.Writer)in
 		fmt.Fprintln(stderr,"tenant, audit DSN, and matching continuation fields required")
 		return 2
 	}
-	query:=decision.FirstAttemptAuditQuery{TenantID:*tenant,MinAgeSeconds:*age,Limit:*limit,State:decision.FirstAttemptAuditState(*state)}
+	query:=decision.FirstAttemptAuditQuery{TenantID:*tenant,Limit:*limit,State:decision.FirstAttemptAuditState(*state)}
 	if *afterAuction!=""{query.After=&decision.FirstAttemptAuditKey{AuctionID:*afterAuction,ImpressionID:*afterImpression}}
 	db,err:=sql.Open("postgres",dsn)
 	if err!=nil{fmt.Fprintln(stderr,"audit database unavailable");return 1}

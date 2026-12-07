@@ -23,16 +23,10 @@ type DecisionStore interface {
 	Record(context.Context, decision.Request, *decision.Winner) (decision.Result, error)
 }
 
-// ClaimedDecisionStore adds a durable permission to start demand. An
-// acknowledged claim returns a request-bound recorder; no permission on
-// false/error, and unresolved claims must never fall back to Record.
-type ClaimedDecisionStore interface {
-	DecisionStore
-	Claim(context.Context, decision.Request) (decision.ClaimedRecord, bool, error)
-}
-
 type durableConfig struct {
-	store DecisionStore
+	store DecisionReader
+	record func(context.Context, decision.Request, *decision.Winner) (decision.Result, error)
+	first *decision.FencedStore
 	replay *replayConfig
 	authorizer PolicyAuthorizer
 	tenant string
@@ -44,6 +38,14 @@ type durableConfig struct {
 // belong to its trusted tenant. The config version must identify the immutable
 // route and auction policy snapshot. No caller-supplied tenant or version.
 func NewDurable(engine *demand.Engine, limit int, funds ReservationStore, decisions DecisionStore, routes map[string]Route, tenant, version string, timeout time.Duration)(*Gateway,error){
+	if decisions==nil{return nil,errors.New("invalid durable decision configuration")}
+	g,err:=newDurable(engine,limit,funds,decisions,routes,tenant,version,timeout)
+	if err!=nil{return nil,err}
+	g.durable.record=decisions.Record
+	return g,nil
+}
+
+func newDurable(engine *demand.Engine, limit int, funds ReservationStore, decisions DecisionReader, routes map[string]Route, tenant, version string, timeout time.Duration)(*Gateway,error){
 	if decisions==nil||!validID(tenant)||!validID(version)||strings.ContainsRune(tenant,0)||strings.ContainsRune(version,0){return nil,errors.New("invalid durable decision configuration")}
 	g,err:=NewBudgeted(engine,limit,funds,routes,timeout)
 	if err!=nil{return nil,err}
@@ -64,24 +66,13 @@ func(g *Gateway) durableAuction(parent context.Context,req demand.Request)(resul
 	cancel()
 	if err!=nil{return result{},err}
 	if !found{
-		var record decision.ClaimedRecord = func(ctx context.Context,w *decision.Winner)(decision.Result,error){return d.store.Record(ctx,dr,w)}
-		if claims,ok:=d.store.(ClaimedDecisionStore);ok{
+		var claim *decision.FirstClaim
+		if d.first!=nil{
 			ctx,cancel:=context.WithTimeout(parent,d.timeout)
-			claimed,acquired,err:=claims.Claim(ctx,dr)
-			if err==nil{err=ctx.Err()}
+			claim,err=d.first.Claim(ctx,dr)
 			cancel()
 			if err!=nil{return result{},err}
-			if acquired!=(claimed!=nil){return result{},errors.New("invalid attempt authority")}
-			// Never dispatch stale absence: a concurrent canonical commit
-			// can win before the claim. A losing claimant can only replay.
-			ctx,cancel=context.WithTimeout(parent,d.timeout)
-			canonical,found,err=d.store.Read(ctx,dr)
-			if err==nil{err=ctx.Err()}
-			cancel()
-			if err!=nil{return result{},err}
-			if found{return g.finishCanonical(parent,req,canonical)}
-			if !acquired{return result{},errors.New("first attempt already claimed")}
-			record=claimed
+			if claim==nil{return result{},errors.New("first auction already claimed or committed")}
 		}
 		res,err:=g.engine.Query(parent,req)
 		if err!=nil{return result{},err}
@@ -98,7 +89,11 @@ func(g *Gateway) durableAuction(parent context.Context,req demand.Request)(resul
 			}
 		}
 		ctx,cancel:=context.WithTimeout(parent,d.timeout)
-		canonical,err=record(ctx,proposal)
+		if d.first!=nil{
+			canonical,err=d.first.Commit(ctx,claim,proposal)
+		}else{
+			canonical,err=d.record(ctx,dr,proposal)
+		}
 		if err==nil{err=ctx.Err()}
 		cancel()
 		if err!=nil{return result{},err}

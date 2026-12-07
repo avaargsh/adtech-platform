@@ -365,52 +365,68 @@ This is an in-process opt-in composition, not a live listener, source-side
 generation fence, global first-decision serialization, worker lease,
 authenticated identity or liveness. No production latency or traffic claim.
 
-## Source decision admission fence (source 0017 candidate)
+## Converged source-local auction admission (V0.3 candidate)
 
-Control EffectiveRuntime is not the data-plane cutover point. The source
-controller reads the explicitly requested effective generation with canonical
-manifest and projection, then advances an independent source head by CAS.
-The source transaction verifies exact already-installed projection bytes and
-records an immutable receipt referencing that installation. Exact current
-operation retries converge; conflicting/stale operation IDs and predecessor
-CAS fail closed. The cross-database observation is trusted and not atomic;
-the source head may lag the control head. No generation rewind is allowed.
-A newer control effective observation can supersede a pending replication;
-the source enforces only its own monotonic head, not current control liveness.
+Exactly one schema-17 migration, `0017_source_auction_admission.sql`, is
+selected. The alternative #116 head/decision fence and #117 cooperating
+router-only claim migrations are not additional schema changes. This
+candidate retains #118's append-only epoch and claim, adds #116's typed
+control-to-source projector and restricted canonical trading capability,
+and preserves #117's one-shot cross-instance semantics in the same claim.
+The #119 composed gate is retained and uses the same restricted role;
+#117's later schema18 split is an alternative, not an additive migration.
 
-For the new restricted fenced trader, absence of a committed decision
-requires a matching source generation before starting demand. That check is
-advisory: source cutover can occur while DSP is in flight. The first-decision
-commit takes a shared source head row lock and rechecks exact generation and
-runtime digest in the same transaction as the original canonical decision
-function. Cutover takes an exclusive lock. Once cutover commits, stale
-first-decision calls fail (even no-fill and same-digest generations). Calls
-committed before cutover may complete via their immutable canonical decision;
-historical replay never requires an active generation. Canonical reservation
-wrapper admits only an exact registered committed winner, not an arbitrary
-unbound proposal. Delivery retains its independent existing policy/lease
-authority. This is decision admission, not cancellation or drain of in-flight
-DSP work, a request lease, worker authentication, or per-decision generation
-attribution. BuildAndStageFencedWorkerRuntime constructs an auction-only handler before
-ACK and adopts its opaque token via EffectiveAuctionGate. Explicit worker IDs
-are trusted metadata, not authenticated process identity. Fenced historical
-replay uses a request-bound no-demand handler and canonical reserve only.
-The new fenced gate rejects legacy staged tokens, and the fenced history-first
-router composes only that gate with the restricted historical replay path.
+`ProjectEffectiveSourceEpoch` reads the exact independently committed
+effective receipt (not desired), restores the canonical snapshot and
+runtime, and supplies operation ID, generation, selected workers and exact
+bytes to the independent source authority. Source compares the projection
+bytes, installed-policy verification, immutable receipt identity and
+expected prior source generation; exact current retries converge. Control
+and source may temporarily disagree: there is no distributed transaction.
 
-The two new source capabilities have no raw table rights or membership in
-legacy trader roles. Legacy V0.2 and synthetic preview Trader privileges
-are deliberately preserved for compatibility; they can bypass the fence
-and MUST NOT be supplied to the new serving path. The preview only applies
-schema17 bootstrap, without configuring the source head or new logins.
-Production cutover, real credential rotation/revocation, worker authentication,
-tenant isolation and in-flight drain remain future gates.
+The new fenced runtime builder binds tenant, runtime digest, generation
+and worker to the selected ACK token. It requires a distinct restricted
+trader pool before ACK and has no signer or billing listener.
+`NewSourceFencedEffectiveAuctionGate` accepts only fenced tokens; its history-first
+router uses request-bound canonical reserve/replay, then a fresh effective
+read on clean absence. Historical success does not require current
+activation; it never queries demand. Legacy and mixed-role pools cannot
+prepare fenced runtime or fenced historical replay.
 
-PG15/16 checks preserve all 12 preexisting row fingerprints on quiescent
-schema16->17, audit exact restricted privileges and empty new tables. The
-runtime fixture separately stages control and source, tests future and absent
-fence refusal before demand, a real in-process synthetic DSP call crossing
-cutover, exact old grant reuse, fresh new grant, actual blocked decision
-backend on tentative cutover (commit and rollback), same-digest refusal,
-canonical reservation, role isolation and zero drift. This gate constructs the fenced handler before recording each ACK and
-invokes only synthetic in-process HTTP; it is not a listener deployment.
+For each projected tenant, epoch CAS, first claim, claimed decision commit
+and the legacy decision write share one short transaction-scoped tenant
+lock. READ COMMITTED is mandatory; old snapshots must not bypass a newer
+epoch. A first claim is keyed by tenant/auction/impression, binds normalized
+request and generation/worker, and retains only a SHA-256 digest of a
+private random token. Audit evidence is readable without exposing the
+bearer token. Only the committed newly inserted claim permits one demand
+fan-out. No DB transaction spans the DSP call. Commit revalidates source
+epoch, worker, request and token in a new transaction and requires an
+installed proposal route (or no-fill). The legacy first-decision interface
+rejects projected-tenant writes; the isolated fenced trader has only
+canonical read, claim, claimed record and canonical reserve grants.
+Legacy arbitrary reservation capabilities remain for older paths; do not
+route new traffic through those roles. Worker IDs and tenant are trusted
+deployment inputs, not caller authentication.
+
+A lost/abandoned claim is durable and denies further demand indefinitely
+until explicit recovery is designed. A racing loser may receive 503 until
+the original decision is committed; a later history-first retry can resume
+exact canonical completion. No automatic reclaim or timeout token reuse.
+Previously committed exact decisions can complete after cutoff; the source
+epoch is not a fence on already committed financial transitions. Per-tenant
+transaction serialization and additional DB round trips need real benchmark
+evidence. No live listener, traffic, production spend or V0.2 changes.
+
+PG15/16 gates: fingerprint all 12 existing tables over quiescent schema
+16->17, empty new tables and exact new/legacy ACL contracts; two independent
+source sessions competing claim, audit digest not usable as bearer,
+invalid route refusal, actual `pg_blocking_pids` overlap for cutover
+commit and rollback, stale in-flight mock demand, same-digest epochs,
+six claims/five decisions/two grants and 202 reserved nano; retain #119's
+single-worker projection-gap/history outage test (three grants, 303 nano);
+separate
+control/source two-worker HTTP-router gate with two epochs, two claims,
+two decisions, two actual mock DSP calls, two grants, 202 reserved nano,
+no billing/journal or reconciliation drift. These are test assertions,
+not executed results unless exact-head CI confirms them.
