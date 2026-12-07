@@ -31,11 +31,11 @@ type Candidate struct {
 }
 
 type Proposal struct {
-	Candidate Candidate
-	Scores    predict.CalibratedScores
-	CTRBPS    int64
-	CVRBPS    int64
-	Decision  bidpolicy.Decision
+	Candidate Candidate                  `json:"candidate"`
+	Scores    predict.CalibratedScores   `json:"scores"`
+	CTRBPS    int64                      `json:"ctr_bps"`
+	CVRBPS    int64                      `json:"cvr_bps"`
+	Decision  bidpolicy.Decision         `json:"decision"`
 }
 
 // basisPoints always rounds down, so probability quantization cannot inflate bids.
