@@ -9,8 +9,10 @@ BEGIN
  IF adtech_budget.reserve('roles','c','a','i','USD',100,'v1') <> 'reserved' THEN
    RAISE EXCEPTION 'trader cannot reserve';
  END IF;
- IF adtech_budget.reserve('roles','c','release','i','USD',20,'v1') <> 'reserved' OR
-    adtech_budget.release('roles','c','release','i') <> 'released' THEN
+ IF adtech_budget.reserve('roles','c','release','i','USD',20,'v1') <> 'reserved' THEN
+   RAISE EXCEPTION 'trader cannot reserve releasable amount';
+ END IF;
+ IF adtech_budget.release('roles','c','release','i') <> 'released' THEN
    RAISE EXCEPTION 'trader cannot release';
  END IF;
  BEGIN
