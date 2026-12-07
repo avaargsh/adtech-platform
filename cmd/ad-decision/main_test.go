@@ -62,3 +62,12 @@ func TestCLIRejectsMalformedOrInvalidInputWithoutOutput(t *testing.T) {
 		}
 	}
 }
+
+func TestCLIRejectsOversizedRequestWithoutOutput(t *testing.T) {
+	path := artifactFile(t)
+	input := bytes.NewReader(bytes.Repeat([]byte(" "), maxRequestBytes+1))
+	var out, diag bytes.Buffer
+	if code := run([]string{"-artifact", path}, input, &out, &diag); code == 0 || out.Len() != 0 || diag.Len() == 0 {
+		t.Fatalf("oversized request accepted: code=%d output=%d diagnostics=%q", code, out.Len(), diag.String())
+	}
+}
