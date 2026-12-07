@@ -48,9 +48,24 @@ func newSyntheticPolicyAuctionRouter(limit int,tenant string,history *decision.H
 			// the source transaction must still fence the decision write.
 			a,err:=claimGate.receipt(ctx)
 			if err!=nil{return false,err}
-			if !claimGate.matches(a,claimGate.active.Load()){
+			staged:=claimGate.active.Load()
+			if !claimGate.matches(a,staged){
 				return false,errors.New("effective worker unavailable before claim")
 			}
+			// The source head may still lag the adopted effective generation.
+			// Read the exact fenced identity before consuming an irrevocable
+			// claim. A canonical hit never grants permission to invoke DSP;
+			// the router re-reads history on a false claim result.
+			source,err:=decision.NewFenced(trader,tenant,staged.identity.generation,staged.identity.runtimeVersion)
+			if err!=nil{return false,err}
+			bounded,cancel:=context.WithTimeout(ctx,claimGate.timeout)
+			_,found,err:=source.Read(bounded,decision.Request{
+				TenantID:tenant,AuctionID:req.AuctionID,ImpressionID:req.ImpressionID,
+				Auction:req.Auction,ConfigVersion:staged.identity.runtimeVersion,
+			})
+			cancel()
+			if err!=nil{return false,err}
+			if found{return false,nil}
 			if err:=ctx.Err();err!=nil{return false,err}
 			return claim.Claim(ctx,identity(req))
 		},first)
@@ -93,7 +108,8 @@ func NewFencedEffectivePolicyAuctionRouter(limit int,history *decision.Historica
 // NewClaimedFencedEffectivePolicyAuctionRouter composes the source generation
 // write fence with one-shot first-attempt exclusion. Gate supplies the trusted
 // tenant; all claim, history and trading roles must share the same source.
-// Known unavailable or unadopted gates fail before taking a permanent claim.
+// Known unavailable or unadopted gates and stale source heads fail before
+// taking a permanent claim.
 // A subsequent authority change or failure can still strand an acquired
 // claim. This conservative synthetic path has no automatic reclaim.
 func NewClaimedFencedEffectivePolicyAuctionRouter(limit int,history *decision.HistoricalReader,registry *configsnapshot.RuntimeRegistryReader,trader,delivery *sql.DB,gate *EffectiveAuctionGate,claim *decision.FirstAttemptClaimer)(http.Handler,error){
