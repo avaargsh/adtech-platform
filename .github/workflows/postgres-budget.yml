@@ -222,3 +222,5 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 -f migrations/0009_authorized_billing.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/postgres/authorized_billing.sql
+      - name: Observe actual billing and reclamation lock overlap across expiry
+        run: bash tests/postgres/authorized_billing_lock_race.sh
