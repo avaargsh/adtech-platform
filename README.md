@@ -97,8 +97,13 @@ At-least-once reference delivery to a durable PostgreSQL receipt, not external e
 
 ### Campaign authoring (P1)
 
-The offline [Campaign draft compiler](docs/architecture/campaign-draft-v1.md)
-produces an existing immutable route-policy snapshot without publishing,
-activating, changing budget balances or accessing any database.
+Compile a bounded campaign draft into the existing canonical route-policy snapshot, then register that exact immutable snapshot with the existing control registry:
+
+```sh
+go run ./cmd/adtech-campaign-compile < campaign.json > compiled-campaign.json
+ADTECH_CONFIG_WRITER_DSN="$CONFIG_WRITER_DSN" go run ./cmd/adtech-campaign-register < compiled-campaign.json
+```
+
+The registration command requires a trusted operator-provisioned config-writer capability. It stores only the immutable snapshot; it does not publish, project, activate, serve, or change budget balances. It is not tenant authentication. Account/currency existence remains checked by the source policy-installation transaction before policy rows are staged. Both authoring commands are excluded from the serving image.
 
 Development proceeds through small, tested pull requests.
