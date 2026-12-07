@@ -146,5 +146,5 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_go_trader LOGIN PASSWORD 'test-only' IN ROLE adtech_budget_trader"
           go mod verify
-          go test -count=1 -v ./internal/reservation
+          go test -count=1 -v ./internal/reservation ./internal/gateway
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
