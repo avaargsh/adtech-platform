@@ -253,3 +253,5 @@ jobs:
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.journal WHERE tenant_id='policy-billing'" | grep -x 1
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.billing_outbox WHERE tenant_id='policy-billing'" | grep -x 1
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
+      - name: Verify policy billing and expiry with observed account lock overlap
+        run: bash tests/postgres/policy_billing_lock_race.sh
