@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -32,7 +33,14 @@ func TestPostgresGatewayBudgetContention(t *testing.T) {
 	admin, err := sql.Open("postgres", adminDSN)
 	if err != nil { t.Fatal(err) }
 	defer admin.Close()
-	db, err := sql.Open("postgres", dsn)
+	// The CI DSN is a PostgreSQL URL. Tag all pooled sessions uniquely to
+	// distinguish this test from concurrently executing reservation tests.
+	u, err := url.Parse(dsn)
+	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") { t.Fatal("expected PostgreSQL URL DSN") }
+	q := u.Query()
+	q.Set("application_name", "adtech-gateway-budget-contention")
+	u.RawQuery = q.Encode()
+	db, err := sql.Open("postgres", u.String())
 	if err != nil { t.Fatal(err) }
 	defer db.Close()
 	db.SetMaxOpenConns(2)
@@ -107,7 +115,7 @@ func TestPostgresGatewayBudgetContention(t *testing.T) {
 			t.Fatal("did not observe both reservation transactions waiting")
 		case <-ticker.C:
 			err := admin.QueryRowContext(ctx,`SELECT count(*)=2 AND coalesce(bool_or($1=ANY(pg_blocking_pids(pid))),false)
-				FROM pg_stat_activity WHERE usename='adtech_go_trader' AND wait_event_type='Lock'
+				FROM pg_stat_activity WHERE application_name='adtech-gateway-budget-contention' AND usename='adtech_go_trader' AND wait_event_type='Lock'
 				AND query LIKE 'SELECT adtech_budget.reserve_candidate%'`,holderPID).Scan(&blocked)
 			if err != nil { t.Fatal(err) }
 		}
