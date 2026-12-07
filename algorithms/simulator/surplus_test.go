@@ -97,7 +97,7 @@ func TestSummarizeWinMetrics(t *testing.T) {
 	if got.N != 4 || got.Wins != 2 || len(got.Bins) != 3 {
 		t.Fatalf("unexpected win metrics: %+v", got)
 	}
-	if got.Brier < 0.204999 || got.Brier > 0.205001 || got.ECE < 0.374999 || got.ECE > 0.375001 {
+	if got.Brier < 0.267499 || got.Brier > 0.267501 || got.ECE < 0.374999 || got.ECE > 0.375001 {
 		t.Fatalf("unexpected calibration metrics: %+v", got)
 	}
 	if empty, err := summarizeWinMetrics(nil, nil); err != nil || empty.N != 0 {

@@ -96,7 +96,8 @@ func TestCalibratedArtifactRejectsInvalidCalibration(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, mutate := range []func(*CalibrationReport){
-		func(c *CalibrationReport) { c.Version = "unknown" },\n\t\tfunc(c *CalibrationReport) { c.ModelSHA256 = "0000000000000000000000000000000000000000000000000000000000000000" },
+		func(c *CalibrationReport) { c.Version = "unknown" },
+		func(c *CalibrationReport) { c.ModelSHA256 = "0000000000000000000000000000000000000000000000000000000000000000" },
 		func(c *CalibrationReport) { c.Config.TestSeed++ },
 		func(c *CalibrationReport) { c.CTR.Parameters.Slope = 0 },
 		func(c *CalibrationReport) { c.CVR.Parameters.Slope = -1 },
