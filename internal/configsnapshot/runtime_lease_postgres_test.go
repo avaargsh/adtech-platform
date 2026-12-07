@@ -87,6 +87,13 @@ func TestPostgresWorkerIncarnationLease(t *testing.T) {
  live(2,worker,"lease-two",false)
  if _,err:=issue(issuer,2,worker,"lease-two",60);err==nil{t.Fatal("revoked lease resurrected")}
  if _,err:=renew(2,1,"lease-two",60);err==nil{t.Fatal("revoked lease renewed")}
+ // A trusted admin fixture sets an already elapsed lease without a sleep.
+ publish(3,"lease-desired-three");activate(3,"lease-effective-three")
+ if rev,err:=issue(issuer,3,worker,"lease-three",60);err!=nil||rev!=1{t.Fatalf("third lease %d %v",rev,err)}
+ if _,err:=admin.ExecContext(ctx,"UPDATE adtech_config.worker_incarnation_lease SET issued_at=clock_timestamp()-interval '2 minutes',expires_at=clock_timestamp()-interval '1 minute' WHERE tenant_id=$1 AND generation=3 AND worker_id=$2",tenant,worker);err!=nil{t.Fatal(err)}
+ live(3,worker,"lease-three",false)
+ if _,err:=renew(3,1,"lease-three",60);err==nil{t.Fatal("expired lease renewed")}
+ if _,err:=issue(issuer,3,worker,"replacement",60);err==nil{t.Fatal("expired lease replaced")}
  if _,err:=issuer.ExecContext(ctx,"SELECT * FROM adtech_config.worker_incarnation_lease");err==nil{t.Fatal("controller direct table access")}
  if _,err:=reader.ExecContext(ctx,"SELECT * FROM adtech_config.worker_incarnation_lease");err==nil{t.Fatal("reader direct table access")}
 }
