@@ -255,3 +255,5 @@ jobs:
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
       - name: Verify policy billing and expiry with observed account lock overlap
         run: bash tests/postgres/policy_billing_lock_race.sh
+      - name: Verify policy evidence negative cases and replay after expiry
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/postgres/policy_evidence_negative.sql
