@@ -7,17 +7,19 @@ import (
 )
 
 const DatasetVersion = "rtb-dataset/v1"
+const ContextDatasetVersion = "rtb-dataset/v2"
 
 // DatasetRow records observation, not counterfactual outcomes. A nil label
-// means unobserved, never a negative. Only floor is a candidate model feature;
+// means unobserved, never a negative. Floor and optional context are candidate features;
 // request ID and split are metadata, and labels must not be used as features.
 type DatasetRow struct {
-	RequestID                 string        `json:"request_id"`
-	Split                     string        `json:"split"`
-	FloorMicroCPM             auction.Price `json:"floor_micro_cpm"`
-	Click                     *bool         `json:"click"`
-	ConversionGivenClick      *bool         `json:"conversion_given_click"`
-	ConversionGivenImpression *bool         `json:"conversion_given_impression"`
+	Context                   *ObservableContext `json:"context,omitempty"`
+	RequestID                 string             `json:"request_id"`
+	Split                     string             `json:"split"`
+	FloorMicroCPM             auction.Price      `json:"floor_micro_cpm"`
+	Click                     *bool              `json:"click"`
+	ConversionGivenClick      *bool              `json:"conversion_given_click"`
+	ConversionGivenImpression *bool              `json:"conversion_given_impression"`
 }
 
 type Dataset struct {
@@ -39,8 +41,7 @@ func label(v bool) *bool {
 // exactly one behavior strategy. It never combines duplicated paired outcomes
 // or exposes oracle probabilities, competing bids or latent loss labels.
 // Ordered 60/20/20 splits are by synthetic request position, not event time.
-// This fixture validates label plumbing, not predictive utility: the generator
-// samples probabilities independently of the only candidate feature (floor).
+// V1 validates label plumbing. V2 adds a controlled synthetic context signal.
 func BuildDataset(cfg Config, strategy Strategy) (Dataset, error) {
 	if strategy != Fixed && strategy != ExpectedValue {
 		return Dataset{}, fmt.Errorf("unknown dataset strategy %q", strategy)
@@ -58,6 +59,9 @@ func BuildDataset(cfg Config, strategy Strategy) (Dataset, error) {
 		CampaignID: report.CampaignID, Config: cfg, Strategy: strategy,
 		Rows: make([]DatasetRow, 0, cfg.Requests),
 	}
+	if report.Version == ContextVersion {
+		dataset.Version = ContextDatasetVersion
+	}
 	for _, result := range report.Results {
 		if result.Strategy != strategy {
 			continue
@@ -69,7 +73,7 @@ func BuildDataset(cfg Config, strategy Strategy) (Dataset, error) {
 			} else if i < cfg.Requests*4/5 {
 				split = "validation"
 			}
-			row := DatasetRow{RequestID: d.Traffic.RequestID, Split: split, FloorMicroCPM: d.Traffic.FloorMicroCPM}
+			row := DatasetRow{Context: d.Traffic.Context, RequestID: d.Traffic.RequestID, Split: split, FloorMicroCPM: d.Traffic.FloorMicroCPM}
 			if d.Impression {
 				row.Click = label(d.Click)
 				row.ConversionGivenImpression = label(d.Conversion)
