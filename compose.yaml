@@ -56,7 +56,8 @@ services:
       dsp:
         condition: service_started
     entrypoint: ["/usr/local/bin/adtech-reclaimer"]
-    command: ["-tenant", "preview", "-batch", "32", "-interval", "2s"]
+    network_mode: "service:dsp"
+    command: ["-tenant", "preview", "-batch", "32", "-interval", "2s", "-metrics-listen", "127.0.0.1:9091"]
     environment:
       ADTECH_RECLAIMER_DSN: postgres://preview_reclaimer:${ADTECH_RECLAIMER_PASSWORD}@db:5432/adtech?sslmode=disable
     restart: "no"
