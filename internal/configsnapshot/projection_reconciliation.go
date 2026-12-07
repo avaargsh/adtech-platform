@@ -60,7 +60,8 @@ func(r *ProjectionReconciler) Reconcile(ctx context.Context,tenant string,genera
 // desired snapshot before any control binding or source mutation. SQL
 // still fences bind and confirm separately; a superseded attempt may
 // leave immutable staged source rows but cannot confirm a stale generation.
-// The caller must retain the exact manifest for retries. This is not activation.
+// The canonical manifest is committed atomically with the binding before
+// source work, enabling exact recovery by generation. This is not activation.
 func(r *ProjectionReconciler) ReconcileVerified(ctx context.Context,tenant string,generation int64,m *RuntimeManifest)error{
  if r==nil||r.reader==nil||r.installer==nil||r.verifier==nil||r.db==nil||
   !validID(tenant)||generation<=0||m==nil||m.TenantID()!=tenant{
@@ -72,7 +73,7 @@ func(r *ProjectionReconciler) ReconcileVerified(ctx context.Context,tenant strin
  verified,err:=RestoreRuntime(s,tenant,m.Version(),m.Canonical())
  if err!=nil{return fmt.Errorf("verify runtime manifest: %w",err)}
  runtime:=verified.Version()
- if err:=r.bind(ctx,generation,s,runtime);err!=nil{return fmt.Errorf("bind verified projection: %w",err)}
+ if err:=r.record(ctx,generation,"SELECT adtech_config.bind_verified_projection($1,$2,$3,$4,$5)",tenant,generation,s.Version(),runtime,verified.Canonical());err!=nil{return fmt.Errorf("bind verified projection: %w",err)}
  if _,err:=r.installer.InstallVerified(ctx,verified,s);err!=nil{return fmt.Errorf("install verified projection: %w",err)}
  count,err:=r.verifier.Verify(ctx,runtime,s)
  if err!=nil{return fmt.Errorf("verify projection: %w",err)}

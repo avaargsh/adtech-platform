@@ -73,9 +73,36 @@ and generation. A new credential revision requires a new runtime target;
 a conflicting target for an already bound generation is rejected.
 
 The existing Reconcile and SQL capabilities remain trusted low-level
-interfaces; the typed method is not an authorization cutover. Full
-manifest bytes are not stored by the control database in this change.
-A trusted caller must retain/recover them for exact retry; source receipts
-and control confirmations are not full manifest persistence or evidence
-of runtime adoption. No active pointer, worker ACK or distributed
-transaction is implied.
+interfaces; the typed method is not an authorization cutover. No active
+pointer, worker ACK or distributed transaction is implied.
+
+## Durable manifest recovery (config migration 0004)
+
+ReconcileVerified atomically binds the desired generation and persists the
+exact bounded canonical runtime manifest bytes before source installation.
+The manifest row has an immutable exact foreign key to the binding tuple
+and a database identity constraint over the bytes. No secret value or
+secret hash is part of the supported Go format. The SQL reconciler is
+trusted: structural and digest checks do not themselves enforce canonical
+Go semantics, credential provenance or source attestation.
+
+A failed source transaction, lost source ACK or unavailable readback may
+leave a committed binding and manifest. A new process using the restricted
+reader and reconciler can call ReconcileStored(tenant, generation), which
+restores the same snapshot and manifest from the control DB, then retries
+ReconcileVerified with the original identity. If no binding manifest has
+committed, recovery by generation is unavailable; retry the original
+caller input. If a new desired generation has committed, retrying the old
+generation fails closed. BoundRuntime provides historical readback by
+generation, not a lookup by auction decision runtime hash; it verifies
+both exact byte encodings within one read-only repeatable-read transaction.
+Legacy hash-only bindings do not manufacture manifest bytes. A typed
+retry may attach verified bytes to the same current exact binding; it
+cannot change the bound target.
+
+The PG15/16 gate exercises source rollback after manifest commit, distinct
+reconnected read/reconcile sessions, generation-fenced recovery, historical
+bytes after supersession, missing legacy bytes, SQL hash corruption,
+semantic malformed manifest rejection, immutable rows and restricted role
+denials. Source schema 15, funds, Compose and V0.2 remain unchanged.
+No process loads this configuration into the live auction path yet.

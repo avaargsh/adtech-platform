@@ -120,8 +120,9 @@ the verified complete configuration and current generation to this receipt
 before enabling runtime loading. The source trader remains a trusted
 capability, so this is not an independent enforcement barrier against a
 trader choosing a known installed version. Never interpret "installed" as
-"effective". The V0.2 Compose bootstrap remains schema 14; candidate CI
-applies 0015 only after all schema-14 gates. No production migration runner.
+"effective". The frozen V0.2 Compose bootstrap remains schema 14; the V0.3 integrated
+candidate uses schema 15 on fresh volumes. CI verifies schema 14→15 data
+preservation independently of Compose. No production migration runner.
 
 ## Verified synthetic runtime manifest (AD-CFG-005a)
 
@@ -149,3 +150,24 @@ transaction is implemented here. Before rollout, retain historical
 configuration and recover decisions using their original exact version;
 a retry with a conflicting configuration must fail closed rather than
 re-auction. The manifest is not proof that a running process adopted it.
+
+## Durable full manifest binding (AD-CFG-005b)
+
+The control migration 0004 extends the selected 0003 reconciliation
+design. The typed ReconcileVerified path commits the exact canonical
+manifest bytes and target binding atomically while holding the same
+publication head fence, before source installation. A generation-keyed
+immutable row has a foreign key to the full binding tuple and a SHA-256
+constraint. The trusted SQL reconciler can assert digest-valid noncanonical
+content; the read adapter restores both partial snapshot and full runtime
+manifest against trusted metadata and rejects such content. Historical
+readback does not authorize activation or certify current source health.
+
+BoundRuntime and ReconcileStored enable a new process to recover the
+original manifest after a partial attempt without caller-retained bytes.
+Recovery still checks current desired generation and both existing
+binding/confirmation fences. Old hash-only bindings have no manifest by
+default. Historical lookup is by generation, not yet by a durable auction's
+runtime version. No live runtime loader, effective pointer, worker ACK,
+credential resolver, source schema change, tenant authentication or
+distributed commit is added. See the reconciliation runbook.
