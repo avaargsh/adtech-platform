@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/avaargsh/adtech-platform/algorithms/addecision"
 	"github.com/avaargsh/adtech-platform/algorithms/contextdata"
 	"github.com/avaargsh/adtech-platform/algorithms/predict"
 )
@@ -63,12 +64,18 @@ func loadCalibratedArtifact(path string) (predict.CalibratedArtifact, error) {
 func run(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("ad-predict", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	mode := flags.String("mode", "report", "report, artifact, calibrated-artifact, score, calibrated-score or benchmark (offline only)")
+	mode := flags.String("mode", "report", "report, artifact, calibrated-artifact, score, calibrated-score, propose or benchmark (offline only)")
 	path := flags.String("artifact", "", "canonical model JSON file")
 	device := flags.String("device", "", "device")
 	placement := flags.String("placement", "", "placement")
 	category := flags.String("category", "", "category")
 	holdoutSeeds := flags.String("holdout-seeds", "", "comma-separated independent test seeds (2-8)")
+	candidateID := flags.String("candidate-id", "", "candidate identifier for offline proposal")
+	conversionValue := flags.Int64("conversion-value-nano", 0, "value per conversion in nano currency units")
+	maxBid := flags.Int64("max-bid-micro-cpm", 0, "maximum candidate bid in micro-CPM")
+	remaining := flags.Int64("remaining-nano", -1, "remaining synthetic budget in nano currency units")
+	floor := flags.Int64("floor-micro-cpm", -1, "minimum auction floor in micro-CPM")
+	shading := flags.Int64("shading-bps", 10000, "expected-value bid discount in basis points [0,10000]")
 	if err := flags.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return 0
@@ -85,7 +92,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	var raw []byte
 	switch *mode {
 	case "report", "artifact", "calibrated-artifact":
-		if *path != "" || *device != "" || *placement != "" || *category != "" || *holdoutSeeds != "" {
+		if *path != "" || *device != "" || *placement != "" || *category != "" || *holdoutSeeds != "" || *candidateID != "" || *conversionValue != 0 || *maxBid != 0 || *remaining != -1 || *floor != -1 || *shading != 10000 {
 			return fail(fmt.Errorf("artifact path, scoring context and holdout seeds are not valid in this mode"))
 		}
 		ds, err := contextdata.Generate(contextdata.DefaultConfig())
@@ -123,7 +130,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return fail(err)
 		}
 	case "benchmark":
-		if *path != "" || *device != "" || *placement != "" || *category != "" {
+		if *path != "" || *device != "" || *placement != "" || *category != "" || *candidateID != "" || *conversionValue != 0 || *maxBid != 0 || *remaining != -1 || *floor != -1 || *shading != 10000 {
 			return fail(fmt.Errorf("artifact path and scoring context are not valid in benchmark mode"))
 		}
 		seedText := *holdoutSeeds
@@ -143,8 +150,31 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return fail(err)
 		}
 		raw = append(raw, '\n')
+	case "propose":
+		if *holdoutSeeds != "" || *path == "" || *candidateID == "" || *device == "" || *placement == "" || *category == "" ||
+			*conversionValue <= 0 || *maxBid <= 0 || *remaining < 0 || *floor < 0 || *shading < 0 || *shading > 10000 {
+			return fail(fmt.Errorf("propose requires a calibrated artifact, candidate ID, context, positive value and bid cap, non-negative budget/floor, and shading in [0,10000]"))
+		}
+		a, err := loadCalibratedArtifact(*path)
+		if err != nil {
+			return fail(err)
+		}
+		proposal, err := addecision.Propose(a, addecision.Candidate{
+			ID: *candidateID,
+			Context: predict.Context{Device: *device, Placement: *placement, Category: *category},
+			ConversionValueNano: *conversionValue, MaxBidMicroCPM: *maxBid,
+			RemainingNano: *remaining, FloorMicroCPM: *floor, ShadingBPS: *shading,
+		})
+		if err != nil {
+			return fail(err)
+		}
+		raw, err = json.MarshalIndent(proposal, "", "  ")
+		if err != nil {
+			return fail(err)
+		}
+		raw = append(raw, '\n')
 	case "score", "calibrated-score":
-		if *holdoutSeeds != "" || *path == "" || *device == "" || *placement == "" || *category == "" {
+		if *holdoutSeeds != "" || *candidateID != "" || *conversionValue != 0 || *maxBid != 0 || *remaining != -1 || *floor != -1 || *shading != 10000 || *path == "" || *device == "" || *placement == "" || *category == "" {
 			return fail(fmt.Errorf("score requires artifact, device, placement and category"))
 		}
 		ctx := predict.Context{Device: *device, Placement: *placement, Category: *category}
