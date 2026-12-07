@@ -77,13 +77,39 @@ func TestPostgresWorkerIncarnationLease(t *testing.T) {
  live(1,worker,"lease-one",true);live(1,worker,"wrong",false)
  if rev,err:=renew(1,1,"lease-one",60);err!=nil||rev!=2{t.Fatalf("renew %d %v",rev,err)}
  if _,err:=renew(1,1,"lease-one",60);err==nil{t.Fatal("stale renewal accepted")}
+ // Exercise typed adapters over independent restricted pools.
+ lc,err:=NewWorkerLeaseController(issuer);if err!=nil{t.Fatal(err)}
+ lr,err:=NewWorkerLeaseReader(reader);if err!=nil{t.Fatal(err)}
+ key:=WorkerLeaseKey{TenantID:tenant,Generation:1,WorkerID:worker,LeaseID:"lease-one"}
+ if ok,err:=lr.Live(ctx,key);err!=nil||!ok{t.Fatalf("typed live %v %v",ok,err)}
+ if rev,err:=lc.Renew(ctx,key,2,60*time.Second);err!=nil||rev!=3{t.Fatalf("typed renewal %d %v",rev,err)}
+ if rev,err:=lc.Renew(ctx,key,2,60*time.Second);err==nil||rev!=0{t.Fatal("typed stale revision accepted")}
+ peerDB:=open("ADTECH_WORKER_LEASE_CONTROLLER_DSN")
+ peer,err:=NewWorkerLeaseController(peerDB);if err!=nil{t.Fatal(err)}
+ type outcome struct{rev int64;err error}
+ start,results:=make(chan struct{}),make(chan outcome,2)
+ for _,controller:=range []*WorkerLeaseController{lc,peer}{
+  go func(controller *WorkerLeaseController){<-start;rev,err:=controller.Renew(ctx,key,3,60*time.Second);results<-outcome{rev,err}}(controller)
+ }
+ close(start)
+ success:=0
+ for i:=0;i<2;i++{
+  select{case got:=<-results:
+   if got.err==nil{if got.rev!=4{t.Fatalf("wrong revision %d",got.rev)};success++}else if got.rev!=0{t.Fatal("failed operation returned a revision")}
+  case <-ctx.Done():t.Fatal(ctx.Err())}
+ }
+ if success!=1{t.Fatalf("renew CAS winners %d",success)}
+ canceled,stop:=context.WithCancel(ctx);stop()
+ if ok,err:=lr.Live(canceled,key);err==nil||ok{t.Fatal("canceled read granted lease")}
+ if rev,err:=lc.Renew(canceled,key,4,60*time.Second);err==nil||rev!=0{t.Fatal("canceled renewal succeeded")}
  publish(2,"lease-desired-two")
  live(1,worker,"lease-one",true)
  activate(2,"lease-effective-two")
  live(1,worker,"lease-one",false)
- if _,err:=renew(1,2,"lease-one",60);err==nil{t.Fatal("old generation renewed")}
- if rev,err:=issue(issuer,2,worker,"lease-two",60);err!=nil||rev!=1{t.Fatalf("new lease %d %v",rev,err)}
- if _,err:=issuer.ExecContext(ctx,"SELECT adtech_config.revoke_worker_lease($1,2,$2,'lease-two',1)",tenant,worker);err!=nil{t.Fatal(err)}
+ if _,err:=renew(1,4,"lease-one",60);err==nil{t.Fatal("old generation renewed")}
+ key2:=WorkerLeaseKey{TenantID:tenant,Generation:2,WorkerID:worker,LeaseID:"lease-two"}
+ if rev,err:=lc.Issue(ctx,key2,60*time.Second);err!=nil||rev!=1{t.Fatalf("typed issue %d %v",rev,err)}
+ if rev,err:=lc.Revoke(ctx,key2,1);err!=nil||rev!=2{t.Fatalf("typed revoke %d %v",rev,err)}
  live(2,worker,"lease-two",false)
  if _,err:=issue(issuer,2,worker,"lease-two",60);err==nil{t.Fatal("revoked lease resurrected")}
  if _,err:=renew(2,1,"lease-two",60);err==nil{t.Fatal("revoked lease renewed")}
