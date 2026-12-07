@@ -12,14 +12,20 @@ import (
 	"github.com/avaargsh/adtech-platform/internal/reservation"
 )
 
+// DecisionReader reads only canonical committed decisions.
+type DecisionReader interface {
+	Read(context.Context, decision.Request) (decision.Result, bool, error)
+}
+
 // DecisionStore returns canonical committed decisions, never speculative proposals.
 type DecisionStore interface {
-	Read(context.Context, decision.Request) (decision.Result, bool, error)
+	DecisionReader
 	Record(context.Context, decision.Request, *decision.Winner) (decision.Result, error)
 }
 
 type durableConfig struct {
 	store DecisionStore
+	replay *replayConfig
 	authorizer PolicyAuthorizer
 	tenant string
 	version string
@@ -41,9 +47,9 @@ func NewDurable(engine *demand.Engine, limit int, funds ReservationStore, decisi
 }
 
 func(g *Gateway) durableAuction(parent context.Context,req demand.Request)(result,error){
-	out:=result{AuctionID:req.AuctionID,ImpressionID:req.ImpressionID,Status:"NO_FILL",Currency:req.Auction.Currency}
 	d:=g.durable
 	dr:=decision.Request{TenantID:d.tenant,AuctionID:req.AuctionID,ImpressionID:req.ImpressionID,ConfigVersion:d.version,Auction:req.Auction}
+	if d.replay!=nil{return g.replayCommitted(parent,req,dr)}
 	ctx,cancel:=context.WithTimeout(parent,d.timeout)
 	canonical,found,err:=d.store.Read(ctx,dr)
 	if err==nil{err=ctx.Err()}
@@ -70,6 +76,14 @@ func(g *Gateway) durableAuction(parent context.Context,req demand.Request)(resul
 		cancel()
 		if err!=nil{return result{},err}
 	}
+	return g.finishCanonical(parent,req,canonical)
+}
+
+// finishCanonical shares the original canonical reserve/authorize path
+// for both new auctions and strictly read-only decision replay.
+func(g *Gateway) finishCanonical(parent context.Context,req demand.Request,canonical decision.Result)(result,error){
+	out:=result{AuctionID:req.AuctionID,ImpressionID:req.ImpressionID,Status:"NO_FILL",Currency:req.Auction.Currency}
+	d:=g.durable
 	if err:=parent.Err();err!=nil{return result{},err}
 	if canonical.Winner==nil{return out,nil}
 	w:=canonical.Winner

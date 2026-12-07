@@ -273,3 +273,20 @@ a structurally correlated noncanonical activation, but typed activation
 and canonical effective readback refuse it. A closed independent control
 reader returns failure, not absence, and cannot activate a target. No
 second 0007 migration is included. Source schema 16 remains independent.
+
+## Independent effective-head concurrency acceptance
+
+The config-only PG15/16 workflow applies 0007 after the existing ACK
+acceptance and provisions an actual restricted activator login. A pending
+activation holds the publication head; an independent publisher must wait
+on that exact backend (verified with pg_blocking_pids), while an unrelated
+tenant publishes. Before commit, the effective reader and receipt counts
+show only the prior committed state. Commit retains the new historical
+effective target after desired advances; rollback leaves neither receipt
+nor worker evidence and preserves the former effective head. Identical
+runtime digests across generations do not substitute for fresh ACKs.
+A second activation operation waits on the same head and loses the CAS;
+an exact current retry converges without adding evidence. Fresh reader
+connections recover the committed target. Fixture confirmations and ACKs
+are trusted claims, not source or worker health evidence; the separate
+source/handler acceptance remains mandatory. No serving permission is added.
