@@ -136,6 +136,25 @@ func TestPostgresDurableFirstAttemptRouter(t *testing.T) {
 		if w.Code!=200||json.Unmarshal(w.Body.Bytes(),&out)!=nil||out.Status!="DELIVERY_AUTHORIZED"||!out.Authorized||out.Authorization==""||out.Price!=101{t.Fatalf("invalid result %d %s",w.Code,w.Body.String())}
 		return out
 	}
+	// Known unadopted or unavailable gates must not burn a permanent
+	// claim. Both checks use the key later handled by the healthy router.
+	unadopted,err:=NewFencedEffectiveAuctionGate(tenant,worker,registry,time.Second);if err!=nil{t.Fatal(err)}
+	unadoptedRouter,err:=NewClaimedFencedEffectivePolicyAuctionRouter(4,history,registry,trader,delivery,unadopted,claim2);if err!=nil{t.Fatal(err)}
+	if w:=sendTo(unadoptedRouter,body);w.Code!=503||calls.Load()!=0{t.Fatal("unadopted gate admitted first request")}
+	checkUnclaimed:=func(){
+		t.Helper()
+		var n int
+		if err:=admin.QueryRowContext(ctx,"SELECT count(*) FROM adtech_budget.auction_first_attempt WHERE tenant_id=$1 AND auction_id='a' AND impression_id='i'",tenant).Scan(&n);err!=nil||n!=0{t.Fatalf("unavailable gate consumed first claim: %d %v",n,err)}
+	}
+	checkUnclaimed()
+	unavailableDB:=open("ADTECH_RUNTIME_READER_DSN")
+	unavailableReader,err:=configsnapshot.NewRuntimeRegistryReader(unavailableDB);if err!=nil{t.Fatal(err)}
+	unavailableGate,err:=NewFencedEffectiveAuctionGate(tenant,worker,unavailableReader,time.Second);if err!=nil{t.Fatal(err)}
+	if err:=unavailableGate.Adopt(ctx,gate1.active.Load());err!=nil{t.Fatal(err)}
+	if err:=unavailableDB.Close();err!=nil{t.Fatal(err)}
+	unavailableRouter,err:=NewClaimedFencedEffectivePolicyAuctionRouter(4,history,registry,trader,delivery,unavailableGate,claim2);if err!=nil{t.Fatal(err)}
+	if w:=sendTo(unavailableRouter,body);w.Code!=503||calls.Load()!=0{t.Fatal("unavailable gate admitted first request")}
+	checkUnclaimed()
 	results:=make(chan *httptest.ResponseRecorder,2)
 	go func(){results<-send(body)}()
 	select{case <-entered:case <-ctx.Done():t.Fatal("first DSP not entered")}
