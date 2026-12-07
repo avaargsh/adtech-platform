@@ -1,8 +1,10 @@
 # AD-ALG-001: Deterministic RTB simulator
 
 A CPU-only, offline experiment harness, not an alternate serving stack. It
-imports the existing `internal/auction.Clear` and `internal/budget.Reserve/Resolve`
-pure transition rules. It never connects to a gateway, DSP, PostgreSQL or live
+imports the existing `internal/auction.Clear` pure rule. A local synthetic
+spend counter enforces the experiment budget; it does not import or restore the
+historical in-memory budget model (test-only in the product candidate). It never
+connects to a gateway, DSP, PostgreSQL or live
 delivery/billing system, and has no new dependencies.
 
 ## Run and replay
@@ -40,7 +42,7 @@ invalid input exits nonzero without a report.
 - A proposed bid exceeding remaining focal budget is excluded before clearing,
   not clipped. Zero bid abstains. The existing auction handles floor, no-fill,
   winner and deterministic identity ties. Only a focal win triggers synthetic
-  immediate reserve → consume; competitor wins never charge the focal budget.
+  immediate synthetic charge; competitor wins never charge the focal budget.
 - JSON report contains version, currency, campaign, config, scenario hash and
   both strategies' summaries plus one ordered decision per request. Decision
   records include proposed/admitted bid, market bids, winner, clearing price,
