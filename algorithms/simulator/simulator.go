@@ -178,7 +178,13 @@ func evaluate(cfg Config, strategy Strategy, scenario []fixture) (Result, error)
 		// The policy receives only features; market prices and labels do not
 		// enter the baseline proposal. Competing prices are for offline audit.
 		features := Traffic{PCTRBPS: f.Traffic.PCTRBPS, PCVRBPS: f.Traffic.PCVRBPS}
-		d := Decision{Traffic: f.Traffic, CandidateMicroCPM: propose(cfg, strategy, features)}
+		// Each returned policy owns its market evidence; copying the struct
+		// alone would alias the slice across otherwise independent reports.
+		traffic := f.Traffic
+		if traffic.Market != nil {
+			traffic.Market = append(make([]MarketBid, 0, len(traffic.Market)), traffic.Market...)
+		}
+		d := Decision{Traffic: traffic, CandidateMicroCPM: propose(cfg, strategy, features)}
 		bids := make([]auction.Bid, 0, len(f.Traffic.Market)+1)
 		for _, m := range f.Traffic.Market {
 			bids = append(bids, auction.Bid{BidderID: m.BidderID, BidID: f.Traffic.RequestID, Currency: "CNY", Price: m.MicroCPM})
