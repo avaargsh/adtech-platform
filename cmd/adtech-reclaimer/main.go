@@ -8,7 +8,6 @@ import (
  "flag"
  "log"
  "net"
- "net/http"
 
  "github.com/avaargsh/adtech-platform/internal/demo"
  "os"
