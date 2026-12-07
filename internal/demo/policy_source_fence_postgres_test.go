@@ -1,0 +1,208 @@
+package demo
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/avaargsh/adtech-platform/internal/auction"
+	"github.com/avaargsh/adtech-platform/internal/configsnapshot"
+	"github.com/avaargsh/adtech-platform/internal/decision"
+	"github.com/lib/pq"
+)
+
+func TestPostgresSourceDecisionFence(t *testing.T) {
+	if os.Getenv("ADTECH_SOURCE_FENCE_TEST") != "1" { t.Skip("explicit disposable two-database fence integration required") }
+	ctx,cancel := context.WithTimeout(context.Background(),45*time.Second)
+	defer cancel()
+	open := func(key string) *sql.DB {
+		t.Helper()
+		dsn := os.Getenv(key)
+		if dsn == "" { t.Fatalf("missing %s",key) }
+		db,err := sql.Open("postgres",dsn)
+		if err != nil { t.Fatal(err) }
+		t.Cleanup(func(){ db.Close() })
+		if err := db.PingContext(ctx); err != nil { t.Fatal(err) }
+		return db
+	}
+	writerDB,readerDB,publisherDB,controllerDB := open("ADTECH_PROJECTION_WRITER_DSN"),open("ADTECH_PROJECTION_READER_DSN"),open("ADTECH_PROJECTION_PUBLISHER_DSN"),open("ADTECH_PROJECTION_CONTROLLER_DSN")
+	rwDB,rrDB,ackDB,actDB := open("ADTECH_RUNTIME_WRITER_DSN"),open("ADTECH_RUNTIME_READER_DSN"),open("ADTECH_RUNTIME_ACK_DSN"),open("ADTECH_RUNTIME_ACTIVATOR_DSN")
+	source,cutoverDB,trader := open("ADTECH_POLICY_INSTALL_ADMIN_DSN"),open("ADTECH_SOURCE_CUTOVER_DSN"),open("ADTECH_SOURCE_FENCED_TRADER_DSN")
+	delivery := open("ADTECH_POLICY_DELIVERY_DSN")
+	installerDB,verifierDB := open("ADTECH_POLICY_INSTALLER_DSN"),open("ADTECH_POLICY_VERIFIER_DSN")
+	code := func(err error,want string) {
+		t.Helper()
+		var e *pq.Error
+		if !errors.As(err,&e) || string(e.Code)!=want { t.Fatalf("SQLSTATE want %s: %v",want,err) }
+	}
+	writer,_ := configsnapshot.NewRegistryWriter(writerDB)
+	reader,_ := configsnapshot.NewRegistryReader(readerDB)
+	publisher,_ := configsnapshot.NewPublisher(publisherDB)
+	rw,_ := configsnapshot.NewRuntimeRegistryWriter(rwDB)
+	rr,_ := configsnapshot.NewRuntimeRegistryReader(rrDB)
+	installer,_ := configsnapshot.NewPolicyInstaller(installerDB)
+	verifier,_ := configsnapshot.NewPolicyVerifier(verifierDB)
+	controller,err := configsnapshot.NewProjectionReconciler(controllerDB,reader,installer,verifier)
+	if err != nil { t.Fatal(err) }
+	acker,_ := configsnapshot.NewRuntimePreparationAcker(ackDB)
+	activator,err := configsnapshot.NewRuntimeActivator(actDB,rr)
+	if err != nil { t.Fatal(err) }
+	cutover,err := configsnapshot.NewSourceDecisionFence(cutoverDB,rr)
+	if err != nil { t.Fatal(err) }
+	const tenant = "source-decision-fence-go"
+	const worker = "worker-fence-1"
+	if _,err := source.ExecContext(ctx,"INSERT INTO adtech_budget.account(tenant_id,campaign_id,currency,limit_nano) VALUES($1,'campaign','USD',1000)",tenant); err != nil { t.Fatal(err) }
+
+	mock,err := MockDSP("USD","0.000101")
+	if err != nil { t.Fatal(err) }
+	var calls atomic.Int32
+	var blocked atomic.Bool
+	started := make(chan struct{},1)
+	release := make(chan struct{})
+	dsp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request) {
+		calls.Add(1)
+		if blocked.Load() {
+			started <- struct{}{}
+			select { case <-release: case <-r.Context().Done(): return }
+		}
+		mock.ServeHTTP(w,r)
+	}))
+	defer dsp.Close()
+	s,draft := policyManifestFixture(t,tenant,dsp.URL+"/bid")
+	draft.DemandTimeout = time.Second
+	m,err := configsnapshot.CompileRuntime(s,draft)
+	if err != nil { t.Fatal(err) }
+	if err := writer.Put(ctx,s); err != nil { t.Fatal(err) }
+	if err := rw.Put(ctx,m,s); err != nil { t.Fatal(err) }
+	stage := func(gen int64,publishOp,activateOp string) {
+		t.Helper()
+		if got,err := publisher.Request(ctx,publishOp,gen-1,s); err != nil || got != gen { t.Fatalf("publication %d %v",got,err) }
+		if err := controller.ReconcileRegistered(ctx,tenant,gen,s.Version(),m.Version(),rr); err != nil { t.Fatal(err) }
+		// This trusted fixture asserts preparation; #107/#110 separately
+		// exercise real handler construction before ACK.
+		if err := acker.Record(ctx,tenant,gen,worker,s.Version(),m.Version()); err != nil { t.Fatal(err) }
+		a := configsnapshot.RuntimeActivation{Generation:gen,ExpectedEffectiveGeneration:gen-1,OperationID:activateOp,SnapshotVersion:s.Version(),RuntimeVersion:m.Version(),WorkerIDs:[]string{worker}}
+		if err := activator.Activate(ctx,tenant,a); err != nil { t.Fatal(err) }
+	}
+	build := func(gen int64) http.Handler {
+		t.Helper()
+		h,err := PrepareEffectiveAuctionRuntime(ctx,tenant,gen,worker,rr,trader,delivery)
+		if err != nil || h==nil { t.Fatalf("effective handler %d: %v",gen,err) }
+		return h
+	}
+	type response struct {
+		Status string `json:"status"`
+		Authorization string `json:"authorization_id"`
+		Authorized bool `json:"delivery_authorized"`
+		Price int64 `json:"price_micro_cpm"`
+	}
+	send := func(h http.Handler,id string) *httptest.ResponseRecorder {
+		req:=httptest.NewRequest(http.MethodPost,"/v1/auction",strings.NewReader(`{"auction_id":"`+id+`","impression_id":"i","currency":"USD","floor":0.000001}`)).WithContext(ctx)
+		req.Header.Set("Content-Type","application/json")
+		w:=httptest.NewRecorder()
+		h.ServeHTTP(w,req)
+		return w
+	}
+	grant := func(w *httptest.ResponseRecorder) response {
+		t.Helper()
+		var r response
+		if w.Code!=http.StatusOK || json.Unmarshal(w.Body.Bytes(),&r)!=nil || r.Status!="DELIVERY_AUTHORIZED" || !r.Authorized || r.Authorization=="" || r.Price!=101 { t.Fatalf("no grant: %d %s",w.Code,w.Body.String()) }
+		return r
+	}
+	deny := func(w *httptest.ResponseRecorder) {
+		t.Helper()
+		if w.Code!=http.StatusServiceUnavailable { t.Fatalf("unexpected stale response %d %s",w.Code,w.Body.String()) }
+	}
+	stage(1,"desired-one","effective-one")
+	h1:=build(1)
+	deny(send(h1,"before-source-fence"))
+	if calls.Load()!=0 { t.Fatal("missing source fence reached demand") }
+	for i:=0;i<2;i++ { if err := cutover.Advance(ctx,tenant,1,0); err != nil { t.Fatal(err) } }
+	first:=grant(send(h1,"first"))
+	if calls.Load()!=1 { t.Fatal("first request did not query demand exactly once") }
+	stage(2,"desired-two","effective-two")
+	h2:=build(2)
+	// Control activation is not a data-plane cutover.
+	deny(send(h2,"ahead-of-source"))
+	if calls.Load()!=1 { t.Fatal("future source generation reached demand") }
+	if h,err:=PrepareEffectiveAuctionRuntime(ctx,tenant,2,"not-selected",rr,trader,delivery);err==nil||h!=nil { t.Fatal("unselected worker prepared") }
+	// Start a genuine old-generation DSP call before source cutover.
+	blocked.Store(true)
+	late:=make(chan *httptest.ResponseRecorder,1)
+	go func(){ late<-send(h1,"late") }()
+	select { case <-started: case <-ctx.Done(): t.Fatal(ctx.Err()) }
+	advanceErr:=cutover.Advance(ctx,tenant,2,1)
+	blocked.Store(false);close(release)
+	if advanceErr!=nil { t.Fatal(advanceErr) }
+	select { case w:=<-late: deny(w); case <-ctx.Done():t.Fatal(ctx.Err()) }
+	if calls.Load()!=2 { t.Fatalf("unexpected in-flight calls %d",calls.Load()) }
+	deny(send(h1,"after-cutover"))
+	if got:=grant(send(h1,"first"));got!=first { t.Fatal("historical grant changed") }
+	second:=grant(send(h2,"second"))
+	if second.Authorization==first.Authorization || calls.Load()!=3 { t.Fatal("new generation failed distinct fresh auction") }
+	// The old request has the identical runtime digest, not just a version
+	// mismatch. The source fence still rejects even explicit SQL retries.
+	d1,err:=decision.NewFenced(trader,tenant,1,m.Version())
+	if err!=nil { t.Fatal(err) }
+	d2,err:=decision.NewFenced(trader,tenant,2,m.Version())
+	if err!=nil { t.Fatal(err) }
+	r:=decision.Request{TenantID:tenant,AuctionID:"direct-stale",ImpressionID:"i",ConfigVersion:m.Version(),Auction:auction.Request{Currency:"USD",Floor:1}}
+	_,err=d1.Record(ctx,r,nil);code(err,"40001")
+	_,err=trader.ExecContext(ctx,"SELECT adtech_budget.reserve_canonical_candidate($1,'campaign','missing','i','USD',101,'contract-v2','mock','bid')",tenant);code(err,"23514")
+	if err:=cutover.Advance(ctx,tenant,1,0);err==nil { t.Fatal("superseded effective observation advanced source") }
+
+	// A tentative source cutover locks out concurrent first-decision
+	// commit; rollback lets the exact prior generation proceed.
+	stage(3,"desired-three","effective-three")
+	trader.SetMaxOpenConns(1)
+	var traderPID,cutoverPID int
+	if err:=trader.QueryRowContext(ctx,"SELECT pg_backend_pid()").Scan(&traderPID);err!=nil { t.Fatal(err) }
+	pending,err:=cutoverDB.BeginTx(ctx,nil)
+	if err!=nil { t.Fatal(err) }
+	defer pending.Rollback()
+	if err:=pending.QueryRowContext(ctx,"SELECT pg_backend_pid()").Scan(&cutoverPID);err!=nil { t.Fatal(err) }
+	const advance="SELECT adtech_budget.advance_decision_fence($1,$2,$3,$4,$5,$6,$7)"
+	var gen int64
+	if err:=pending.QueryRowContext(ctx,advance,tenant,3,2,"effective-three",s.Version(),m.Version(),s.Canonical()).Scan(&gen);err!=nil||gen!=3 { t.Fatalf("tentative fence %d %v",gen,err) }
+	r.AuctionID="rollback-nofill"
+	done:=make(chan error,1)
+	go func(){ _,err:=d2.Record(ctx,r,nil);done<-err }()
+	deadline:=time.Now().Add(5*time.Second)
+	for {
+		var waits bool
+		if err:=source.QueryRowContext(ctx,"SELECT $1::integer=ANY(pg_blocking_pids($2::integer))",cutoverPID,traderPID).Scan(&waits);err!=nil { t.Fatal(err) }
+		if waits { break }
+		select {case err:=<-done:t.Fatalf("no observed fence overlap %v",err);default:}
+		if time.Now().After(deadline){t.Fatal("first decision did not wait for source cutover")}
+		time.Sleep(20*time.Millisecond)
+	}
+	if err:=pending.Rollback();err!=nil { t.Fatal(err) }
+	select {case err:=<-done:if err!=nil{t.Fatal(err)};case <-ctx.Done():t.Fatal(ctx.Err())}
+	if err:=cutover.Advance(ctx,tenant,3,2);err!=nil { t.Fatal(err) }
+	if got,found,err:=d2.Read(ctx,r);err!=nil||!found||got.Winner!=nil { t.Fatalf("historical no-fill %+v %v %v",got,found,err) }
+	_,err=d2.Record(ctx,r,nil);code(err,"40001")
+	// Actual new logins do not inherit the legacy trader or cutover role.
+	_,err=trader.ExecContext(ctx,"SELECT * FROM adtech_budget.record_auction_decision($1,'bypass','i','USD',1,$2,NULL,NULL,NULL,NULL,NULL)",tenant,m.Version());code(err,"42501")
+	_,err=trader.ExecContext(ctx,"SELECT adtech_budget.reserve_candidate($1,'campaign','bypass','i','USD',101,'contract-v2','mock','bid')",tenant);code(err,"42501")
+	_,err=trader.ExecContext(ctx,advance,tenant,4,3,"forged",s.Version(),m.Version(),s.Canonical());code(err,"42501")
+	_,err=cutoverDB.ExecContext(ctx,"SELECT * FROM adtech_budget.record_fenced_auction_decision(3,$1,'bypass','i','USD',1,$2,NULL,NULL,NULL,NULL,NULL)",tenant,m.Version());code(err,"42501")
+	_,err=cutoverDB.ExecContext(ctx,"UPDATE adtech_budget.decision_fence_head SET generation=1 WHERE tenant_id=$1",tenant);code(err,"42501")
+	_,err=source.ExecContext(ctx,"DELETE FROM adtech_budget.decision_fence_receipt WHERE tenant_id=$1",tenant);code(err,"23514")
+
+	var reserved,consumed,decisions,grants,journal,drift int
+	if err:=source.QueryRowContext(ctx,`SELECT reserved_nano,consumed_nano,
+	 (SELECT count(*) FROM adtech_budget.auction_decision WHERE tenant_id=$1),
+	 (SELECT count(*) FROM adtech_budget.delivery_authorization WHERE tenant_id=$1),
+	 (SELECT count(*) FROM adtech_budget.journal WHERE tenant_id=$1)
+	 FROM adtech_budget.account WHERE tenant_id=$1 AND campaign_id='campaign'`,tenant).Scan(&reserved,&consumed,&decisions,&grants,&journal);err!=nil||reserved!=202||consumed!=0||decisions!=3||grants!=2||journal!=0 { t.Fatalf("financial state %d %d %d %d %d: %v",reserved,consumed,decisions,grants,journal,err) }
+	if err:=source.QueryRowContext(ctx,"SELECT count(*) FROM adtech_budget.reconciliation_violations").Scan(&drift);err!=nil||drift!=0 { t.Fatalf("financial drift %d %v",drift,err) }
+	t.Log("PASS: separate source fence, real in-flight stale DSP rejection, same-digest generation, historical winner and no-fill, observed rollback lock, exact roles, two synthetic grants and zero drift")
+}
