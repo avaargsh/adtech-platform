@@ -80,3 +80,20 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_runtime_writer_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_runtime_writer"
           psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_runtime_reader_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_runtime_reader"
           go test -count=1 -v ./internal/configsnapshot -run '^TestPostgresRuntimeRegistry$'
+      - name: Verify publication waits for runtime ACK commit or rollback
+        env:
+          ADTECH_ACK_PUBLICATION_WAIT_TEST: '1'
+          ADTECH_CONFIG_WRITER_DSN: postgres://adtech_config_writer_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_CONFIG_READER_DSN: postgres://adtech_config_reader_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_CONFIG_PUBLISHER_DSN: postgres://adtech_config_publisher_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_CONFIG_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_CONFIG_CONTROLLER_DSN: postgres://adtech_config_controller_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_RUNTIME_WRITER_DSN: postgres://adtech_runtime_writer_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_RUNTIME_READER_DSN: postgres://adtech_runtime_reader_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_RUNTIME_ACK_DSN: postgres://adtech_runtime_ack_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f migrations/config/0005_registered_projection_binding.sql
+          psql -X -v ON_ERROR_STOP=1 -f migrations/config/0006_runtime_preparation_ack.sql
+          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_config_controller_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_projection_reconciler"
+          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_runtime_ack_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_runtime_acknowledger"
+          go test -count=1 -v ./internal/configsnapshot -run '^TestPostgresRuntimeACKPublicationWait$'
