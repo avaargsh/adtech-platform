@@ -18,6 +18,7 @@ type StagedWorkerRuntime struct {
  identity preparedConfirmation
  worker string
  handler http.Handler
+ sourceFenced bool
 }
 
 func(p *PreparedPolicyRuntime) BuildAndStageWorkerRuntime(ctx context.Context,worker string,acker *configsnapshot.RuntimePreparationAcker,trader,delivery,billing *sql.DB)(*StagedWorkerRuntime,error){
@@ -38,6 +39,7 @@ type EffectiveAuctionGate struct {
  tenant,worker string
  timeout time.Duration
  read effectiveReceiptReader
+ sourceFenced bool
  active atomic.Pointer[StagedWorkerRuntime]
 }
 
@@ -59,7 +61,7 @@ func(g *EffectiveAuctionGate) receipt(ctx context.Context)(configsnapshot.Runtim
  return a,nil
 }
 func(g *EffectiveAuctionGate) matches(a configsnapshot.RuntimeActivation,s *StagedWorkerRuntime)bool{
- if s==nil||s.handler==nil||s.identity.tenant!=g.tenant||s.worker!=g.worker||
+ if s==nil||s.handler==nil||s.sourceFenced!=g.sourceFenced||s.identity.tenant!=g.tenant||s.worker!=g.worker||
   s.identity.generation!=a.Generation||s.identity.snapshotVersion!=a.SnapshotVersion||s.identity.runtimeVersion!=a.RuntimeVersion{return false}
  for _,worker:=range a.WorkerIDs{if worker==g.worker{return true}}
  return false

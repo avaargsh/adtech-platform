@@ -414,3 +414,34 @@ simultaneous claims, same-digest generation advance while a mock demand
 request is blocked, legacy bypass/role/isolation rejection, exact replay,
 four claims (including an abandoned claim), four decisions (two no-fill),
 two grants, 202 synthetic reserved nano and no billing/ledger drift.
+
+### Explicit effective-to-source admission composition (synthetic)
+
+After independently reading the exact desired binding and confirming the
+source projection, build with `BuildAndStageClaimedWorkerRuntime` rather
+than the legacy runtime builder. This only prepares and ACKs an auction-only
+handler. Activate the selected worker set through the existing control CAS;
+then explicitly invoke `ProjectEffectiveSourceEpoch` with the expected
+effective generation and expected source predecessor. The runtime/snapshot
+digests and selected workers are derived solely from the verified effective
+receipt; the source projector role independently enforces its local CAS.
+
+A `NewSourceFencedEffectiveAuctionGate` adopts only the exact selected
+claim-enabled stage and uses a fresh control read. The typed
+`NewSourceFencedEffectivePolicyAuctionRouter` routes committed history first.
+When control and source disagree or the source epoch is not yet projected,
+new requests refuse before fan-out; committed historical work stays on the
+existing replay path. Stage adoption does not imply source availability,
+and projecting the source does not imply continued control availability.
+An already admitted in-flight attempt may still commit before the source
+epoch advances; cross-database atomic activation is not claimed. Once the
+source epoch advances, the old first claim cannot commit. Never retry an
+abandoned claim with new demand; no reclaim is implemented.
+
+Use independent trusted registry reader, source projector, trader, history
+reader and delivery pools; no billing pool or endpoint is needed in the
+claimed stage. The existing synthetic trader role is not a dedicated
+fenced-only role and worker IDs remain trusted assertions, not authentication.
+No automatic projection, activation, worker lease, production listener,
+real DSP traffic or billing is introduced. Keep Draft/HOLD until exact-head
+PG15/16 and all other gates have actually passed.
