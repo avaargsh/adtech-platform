@@ -26,7 +26,8 @@ const (
 // AdmissionObservation describes one source statement snapshot. Zero
 // generations mean no source epoch/claim respectively; a legacy committed
 // decision can exist without a claim. ClaimedAt is insertion time, not
-// observed DSP execution time. The zero value is not an observed state.
+// observed DSP execution time. Zero ClaimedAt with a positive ClaimGeneration
+// means historical insertion time is unknown (pre-schema18 claim). The zero value is not an observed state.
 type AdmissionObservation struct {
 	State            AdmissionState
 	SourceGeneration int64
@@ -89,7 +90,7 @@ func (o AdmissionObservation) valid() bool {
 	}
 	hasClaim := o.ClaimGeneration > 0
 	if hasClaim {
-		if o.ClaimedAt.IsZero() || !validRuntimeDigest(o.ClaimRuntime) {
+		if !validRuntimeDigest(o.ClaimRuntime) {
 			return false
 		}
 	} else if !o.ClaimedAt.IsZero() || o.ClaimRuntime != "" {
@@ -170,7 +171,9 @@ func (o *AdmissionObserver) Lookup(ctx context.Context, auctionID, impressionID 
 
 // OldestUnresolved returns at most limit (1..100) unresolved claims at or
 // before the inclusive cutoff from one source statement snapshot. Results
-// may be truncated; this is a backlog sample, not an exhaustive scan.
+// exclude pre-schema18 claims with unknown insertion time (use exact Lookup
+// or the separate generation-based first-attempt audit). Results may be
+// truncated; this is a backlog sample, not an exhaustive scan.
 // Each operation has a two-second upper deadline. On any error no partial results are returned.
 func (o *AdmissionObserver) OldestUnresolved(ctx context.Context, before time.Time, limit int) ([]UnresolvedAdmission, error) {
 	if o == nil || o.db == nil || before.IsZero() || limit < 1 || limit > 100 {
@@ -203,7 +206,7 @@ func (o *AdmissionObserver) OldestUnresolved(ctx context.Context, before time.Ti
 		}
 		if !validObservationRequest(item.AuctionID, item.ImpressionID, item.Auction) ||
 			(item.Observation.State != AdmissionUnresolvedCurrent && item.Observation.State != AdmissionUnresolvedStale) ||
-			item.Observation.ClaimedAt.After(before) || len(result) >= limit {
+			item.Observation.ClaimedAt.IsZero() || item.Observation.ClaimedAt.After(before) || len(result) >= limit {
 			return nil, errors.New("inconsistent admission backlog")
 		}
 		result = append(result, item)

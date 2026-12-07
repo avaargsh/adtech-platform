@@ -27,7 +27,7 @@ type admissionBidder func(context.Context, demand.Request)(demand.Quote,bool,err
 func (f admissionBidder) Bid(ctx context.Context,r demand.Request)(demand.Quote,bool,error){return f(ctx,r)}
 
 func TestPostgresSourceAuctionAdmission(t *testing.T) {
-	if os.Getenv("ADTECH_SOURCE_ADMISSION_TEST")!="1" { t.Skip("explicit disposable schema17 integration required") }
+	if os.Getenv("ADTECH_SOURCE_ADMISSION_TEST")!="1" { t.Skip("explicit disposable schema18 admission/observer integration required") }
 	ctx,cancel:=context.WithTimeout(context.Background(),45*time.Second)
 	defer cancel()
 	open:=func(key string)*sql.DB{

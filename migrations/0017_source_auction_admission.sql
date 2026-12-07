@@ -4,7 +4,6 @@
 BEGIN;
 CREATE ROLE adtech_budget_admission_projector NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 CREATE ROLE adtech_budget_fenced_trader NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
-CREATE ROLE adtech_budget_admission_observer NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 ALTER TABLE adtech_budget.policy_projection_installation
  ADD CONSTRAINT policy_projection_admission_identity UNIQUE(tenant_id,runtime_version,snapshot_version);
 
@@ -29,12 +28,9 @@ CREATE TABLE adtech_budget.auction_admission_claim (
  generation bigint NOT NULL,
  worker_id text NOT NULL,
  token_digest bytea NOT NULL CHECK (octet_length(token_digest)=32),
- -- Insertion time, not DSP execution/commit evidence or a reclaim deadline.
- claimed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  PRIMARY KEY(tenant_id,auction_id,impression_id),
  FOREIGN KEY(tenant_id,generation) REFERENCES adtech_budget.auction_admission_epoch(tenant_id,generation)
 );
-CREATE INDEX auction_admission_claim_age_idx ON adtech_budget.auction_admission_claim(tenant_id,claimed_at,auction_id COLLATE "C",impression_id COLLATE "C");
 ALTER TABLE adtech_budget.auction_admission_epoch OWNER TO adtech_budget_owner;
 ALTER TABLE adtech_budget.auction_admission_claim OWNER TO adtech_budget_owner;
 REVOKE ALL ON adtech_budget.auction_admission_epoch,adtech_budget.auction_admission_claim FROM PUBLIC;
@@ -136,8 +132,7 @@ BEGIN
   IF c.currency IS DISTINCT FROM p_currency OR c.floor_micro_cpm IS DISTINCT FROM p_floor THEN RAISE EXCEPTION 'auction admission request conflict' USING ERRCODE='23505'; END IF;
   RETURN false;
  END IF;
- INSERT INTO adtech_budget.auction_admission_claim
- (tenant_id,auction_id,impression_id,currency,floor_micro_cpm,generation,worker_id,token_digest) VALUES(p_tenant,p_auction,p_impression,p_currency,p_floor,p_generation,p_worker,sha256(convert_to(p_token,'UTF8')))
+ INSERT INTO adtech_budget.auction_admission_claim VALUES(p_tenant,p_auction,p_impression,p_currency,p_floor,p_generation,p_worker,sha256(convert_to(p_token,'UTF8')))
  ON CONFLICT DO NOTHING;
  GET DIAGNOSTICS inserted=ROW_COUNT;
  RETURN inserted=1;
@@ -224,78 +219,4 @@ REVOKE ALL ON FUNCTION adtech_budget.reserve_canonical_candidate(text,text,text,
 GRANT USAGE ON SCHEMA adtech_budget TO adtech_budget_fenced_trader;
 GRANT EXECUTE ON FUNCTION adtech_budget.read_auction_decision(text,text,text,text,bigint,text),
  adtech_budget.reserve_canonical_candidate(text,text,text,text,text,bigint,text,text,text) TO adtech_budget_fenced_trader;
--- Independent operational evidence only. STABLE functions use the caller's
--- statement snapshot; no locks on the admission path, no claim token/digest,
--- no delivery/budget writes, and no state that authorizes a new demand call.
--- Historical decision versions are returned, not rebound to today's runtime.
-CREATE FUNCTION adtech_budget.observe_auction_admission(
- p_tenant text,p_auction text,p_impression text,p_currency text,p_floor bigint
-) RETURNS TABLE(state text,source_generation bigint,claim_generation bigint,claimed_at timestamptz,claim_runtime text,decision_runtime text,closed_generation bigint)
- LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog,pg_temp AS $$
-DECLARE
- head bigint;
- c adtech_budget.auction_admission_claim%ROWTYPE;
- d adtech_budget.auction_decision%ROWTYPE;
- runtime text;
-BEGIN
- IF p_tenant IS NULL OR octet_length(p_tenant) NOT BETWEEN 1 AND 128 OR btrim(p_tenant)<>p_tenant
- OR p_auction IS NULL OR octet_length(p_auction) NOT BETWEEN 1 AND 128 OR btrim(p_auction)<>p_auction
- OR p_impression IS NULL OR octet_length(p_impression) NOT BETWEEN 1 AND 128 OR btrim(p_impression)<>p_impression
- OR p_currency IS NULL OR p_currency COLLATE "C" !~ '^[A-Z]{3}$' OR p_floor IS NULL OR p_floor<0 THEN
-  RAISE EXCEPTION 'invalid admission observation identity' USING ERRCODE='23514';
- END IF;
- SELECT COALESCE(max(e.generation),0) INTO head FROM adtech_budget.auction_admission_epoch e WHERE e.tenant_id=p_tenant;
- SELECT * INTO c FROM adtech_budget.auction_admission_claim WHERE tenant_id=p_tenant AND auction_id=p_auction AND impression_id=p_impression;
- SELECT * INTO d FROM adtech_budget.auction_decision WHERE tenant_id=p_tenant AND auction_id=p_auction AND impression_id=p_impression;
- IF (c.auction_id IS NOT NULL AND (c.currency IS DISTINCT FROM p_currency OR c.floor_micro_cpm IS DISTINCT FROM p_floor))
- OR (d.auction_id IS NOT NULL AND (d.currency IS DISTINCT FROM p_currency OR d.floor_micro_cpm IS DISTINCT FROM p_floor)) THEN
-  RAISE EXCEPTION 'admission observation request conflict' USING ERRCODE='23505';
- END IF;
- IF c.auction_id IS NOT NULL THEN
-  SELECT e.runtime_version INTO runtime FROM adtech_budget.auction_admission_epoch e WHERE e.tenant_id=p_tenant AND e.generation=c.generation;
-  IF runtime IS NULL OR c.generation>head OR (d.auction_id IS NOT NULL AND d.config_version IS DISTINCT FROM runtime) THEN
-   RAISE EXCEPTION 'inconsistent admission evidence' USING ERRCODE='23514';
-  END IF;
- END IF;
- RETURN QUERY SELECT
-  CASE WHEN d.auction_id IS NOT NULL AND d.bidder_id IS NULL THEN 'COMMITTED_NO_FILL'
-       WHEN d.auction_id IS NOT NULL THEN 'COMMITTED_WINNER'
-       WHEN c.auction_id IS NULL THEN 'ABSENT'
-       WHEN c.generation=head THEN 'UNRESOLVED_CURRENT'
-       ELSE 'UNRESOLVED_STALE' END,
-  head,COALESCE(c.generation,0),c.claimed_at,COALESCE(runtime,''),COALESCE(d.config_version,''),0::bigint;
-END $$;
-ALTER FUNCTION adtech_budget.observe_auction_admission(text,text,text,text,bigint) OWNER TO adtech_budget_owner;
-REVOKE ALL ON FUNCTION adtech_budget.observe_auction_admission(text,text,text,text,bigint) FROM PUBLIC;
-
--- Bounded oldest-first backlog sample, not a full sweep or a proof of
--- abandonment. Cutoff is inclusive. The output limit does not bound the
--- number of database rows examined; use a caller deadline. No token data.
-CREATE FUNCTION adtech_budget.list_unresolved_auction_admissions(
- p_tenant text,p_before timestamptz,p_limit integer
-) RETURNS TABLE(auction_id text,impression_id text,currency text,floor_micro_cpm bigint,
- state text,source_generation bigint,claim_generation bigint,claimed_at timestamptz,claim_runtime text,decision_runtime text,closed_generation bigint)
- LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog,pg_temp AS $$
-DECLARE head bigint;
-BEGIN
- IF p_tenant IS NULL OR octet_length(p_tenant) NOT BETWEEN 1 AND 128 OR btrim(p_tenant)<>p_tenant
- OR p_before IS NULL OR NOT isfinite(p_before) OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 100 THEN
-  RAISE EXCEPTION 'invalid admission backlog query' USING ERRCODE='23514';
- END IF;
- SELECT COALESCE(max(e.generation),0) INTO head FROM adtech_budget.auction_admission_epoch e WHERE e.tenant_id=p_tenant;
- RETURN QUERY SELECT c.auction_id,c.impression_id,c.currency,c.floor_micro_cpm,
-  CASE WHEN c.generation=head THEN 'UNRESOLVED_CURRENT' ELSE 'UNRESOLVED_STALE' END,
-  head,c.generation,c.claimed_at,e.runtime_version,''::text,0::bigint
- FROM adtech_budget.auction_admission_claim c
- JOIN adtech_budget.auction_admission_epoch e ON e.tenant_id=c.tenant_id AND e.generation=c.generation
- WHERE c.tenant_id=p_tenant AND c.claimed_at<=p_before
- AND NOT EXISTS(SELECT 1 FROM adtech_budget.auction_decision d WHERE d.tenant_id=c.tenant_id AND d.auction_id=c.auction_id AND d.impression_id=c.impression_id)
- ORDER BY c.claimed_at,c.auction_id COLLATE "C",c.impression_id COLLATE "C" LIMIT p_limit;
-END $$;
-ALTER FUNCTION adtech_budget.list_unresolved_auction_admissions(text,timestamptz,integer) OWNER TO adtech_budget_owner;
-REVOKE ALL ON FUNCTION adtech_budget.list_unresolved_auction_admissions(text,timestamptz,integer) FROM PUBLIC;
-GRANT USAGE ON SCHEMA adtech_budget TO adtech_budget_admission_observer;
-GRANT EXECUTE ON FUNCTION adtech_budget.observe_auction_admission(text,text,text,text,bigint),
- adtech_budget.list_unresolved_auction_admissions(text,timestamptz,integer) TO adtech_budget_admission_observer;
-
 COMMIT;

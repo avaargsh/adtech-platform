@@ -376,7 +376,7 @@ epoch runtime and the exact canonical decision in a bounded, read-only
 repeatable-read report. The source current generation is observed from
 epoch receipts. Missing decision remains unresolved regardless of generation.
 Expose no tokens or financial details, and never infer claim age from the
-observation clock. Separately, the same unreleased migration stores an immutable source insertion timestamp for a function-only admission observer; age is not proof of failure.
+observation clock. Separately, additive schema18 records immutable source insertion time for new claims; canonical schema17 remains unchanged. Pre-upgrade claim insertion time is unknown (NULL), not migration time, and those claims are excluded from age-bounded samples but preserved in exact lookup. Age is not proof of failure.
 Separate capability/tenant scope and error handling are documented in the
 [operator runbook](../runbooks/first-attempt-audit.md). The observer is read-only; no claim mutation, reclaim, or retry authority is introduced by it.
 
@@ -435,4 +435,4 @@ successful seal. The read-only report requires source schema18 and never
 grants mutation or retry permission. A report is an observation; use
 independent original request/epoch evidence for any explicit resolution.
 
-The narrow observer returns the immutable closing generation for a valid seal. The unreleased schema17 function already includes a zero-valued `closed_generation` column, and schema18 preserves the signature and grants. Every observation verifies exact role capabilities on the same read-only transaction session and uses one source statement snapshot. After a later cutover, the closing generation remains pinned; an inconsistent receipt on a winner is rejected. The observer remains separate from the forensic auditor and resolver.
+The narrow observer returns the immutable closing generation for a valid seal. The observer and resolver are added together in schema18, without modifying canonical schema17. The observer exposes a zero-valued `closed_generation` for non-seal states and an immutable closing generation for valid seals. Every observation verifies exact role capabilities on the same read-only transaction session and uses one source statement snapshot. After a later cutover, the closing generation remains pinned; an inconsistent receipt on a winner is rejected. The observer remains separate from the forensic auditor and resolver.

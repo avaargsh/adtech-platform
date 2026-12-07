@@ -180,5 +180,5 @@ func TestPostgresFirstAttemptAudit(t *testing.T){
 	 reserved_nano,consumed_nano,(SELECT count(*) FROM adtech_budget.journal WHERE tenant_id=$1),
 	 (SELECT count(*) FROM adtech_budget.reconciliation_violations)
 	 FROM adtech_budget.account WHERE tenant_id=$1 AND campaign_id='campaign'`,tenant).Scan(&claims,&decisions,&grants,&reserved,&consumed,&journal,&drift);err!=nil||claims!=11||decisions!=9||grants!=2||reserved!=202||consumed!=0||journal!=0||drift!=0{t.Fatalf("audit changed authorities %d %d %d %d %d %d %d %v",claims,decisions,grants,reserved,consumed,journal,drift,err)}
-	t.Log("PASS: actual schema17 source/worker fixtures, five states, stale unresolved generations, compound pagination, committed MVCC transition, role denial and unchanged financial outcome")
+	t.Log("PASS: actual source and worker fixtures across schema17 -> 18, five states, stale unresolved generations, compound pagination, committed MVCC transition, role denial and unchanged financial outcome")
 }

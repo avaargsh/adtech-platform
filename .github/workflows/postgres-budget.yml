@@ -741,20 +741,19 @@ jobs:
           ADTECH_RUNTIME_ACTIVATOR_DSN: postgres://adtech_runtime_activator_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
           ADTECH_HISTORICAL_READER_DSN: postgres://adtech_decision_runtime_reader_test:test-only@localhost:5432/adtech_test?sslmode=disable
         run: go test -count=1 -v ./internal/demo -run '^TestPostgresEffectiveHistoricalRouter$'
-      - name: Verify source-local first auction admission and epoch fencing
+      - name: Seed historical claims and winner under canonical schema17
         env:
-          ADTECH_SOURCE_ADMISSION_TEST: '1'
+          ADTECH_ADMISSION_UPGRADE_PHASE: seed
           ADTECH_POLICY_INSTALL_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_test?sslmode=disable
           ADTECH_POLICY_INSTALLER_DSN: postgres://adtech_policy_installer_test:test-only@localhost:5432/adtech_test?sslmode=disable
           ADTECH_POLICY_GATEWAY_TRADER_DSN: postgres://adtech_go_trader:test-only@localhost:5432/adtech_test?sslmode=disable
           ADTECH_POLICY_DELIVERY_DSN: postgres://adtech_policy_delivery_test:test-only@localhost:5432/adtech_test?sslmode=disable
           ADTECH_ADMISSION_PROJECTOR_DSN: postgres://adtech_admission_projector_test:test-only@localhost:5432/adtech_test?sslmode=disable
           ADTECH_SOURCE_FENCED_TRADER_DSN: postgres://adtech_fenced_trader_test:test-only@localhost:5432/adtech_test?sslmode=disable
-          ADTECH_ADMISSION_OBSERVER_DSN: postgres://adtech_admission_observer_test:test-only@localhost:5432/adtech_test?sslmode=disable
         run: |
           export PGDATABASE=adtech_test
           bash tests/postgres/schema17_upgrade_preservation.sh
-          go test -count=1 -v ./internal/demo -run '^TestPostgresSourceAuctionAdmission$'
+          go test -count=1 -v ./internal/demo -run '^TestPostgresAdmissionUpgrade$'
       - name: Verify composed source-fenced effective history-first router
         env:
           ADTECH_SOURCE_EFFECTIVE_ROUTER_TEST: '1'
@@ -806,6 +805,33 @@ jobs:
         run: |
           export PGDATABASE=adtech_test
           bash tests/postgres/schema18_resolution_upgrade.sh
+      - name: Verify historical claim upgrade and sealed replay
+        env:
+          ADTECH_ADMISSION_UPGRADE_PHASE: verify
+          ADTECH_POLICY_INSTALL_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_POLICY_INSTALLER_DSN: postgres://adtech_policy_installer_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_POLICY_GATEWAY_TRADER_DSN: postgres://adtech_go_trader:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_POLICY_DELIVERY_DSN: postgres://adtech_policy_delivery_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_ADMISSION_PROJECTOR_DSN: postgres://adtech_admission_projector_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_SOURCE_FENCED_TRADER_DSN: postgres://adtech_fenced_trader_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_ADMISSION_OBSERVER_DSN: postgres://adtech_admission_observer_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_CLAIM_RESOLVER_DSN: postgres://adtech_admission_resolver_test:test-only@localhost:5432/adtech_test?sslmode=disable
+        run: |
+          export PGDATABASE=adtech_test
+          go test -count=1 -v ./internal/demo -run '^TestPostgresAdmissionUpgrade$'
+      - name: Verify schema18 source-local admission and observation
+        env:
+          ADTECH_SOURCE_ADMISSION_TEST: '1'
+          ADTECH_POLICY_INSTALL_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_POLICY_INSTALLER_DSN: postgres://adtech_policy_installer_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_POLICY_GATEWAY_TRADER_DSN: postgres://adtech_go_trader:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_POLICY_DELIVERY_DSN: postgres://adtech_policy_delivery_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_ADMISSION_PROJECTOR_DSN: postgres://adtech_admission_projector_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_SOURCE_FENCED_TRADER_DSN: postgres://adtech_fenced_trader_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_ADMISSION_OBSERVER_DSN: postgres://adtech_admission_observer_test:test-only@localhost:5432/adtech_test?sslmode=disable
+        run: |
+          export PGDATABASE=adtech_test
+          go test -count=1 -v ./internal/demo -run '^TestPostgresSourceAuctionAdmission$'
       - name: Verify read-only first-attempt audit and bounded operator report
         env:
           ADTECH_FIRST_ATTEMPT_AUDIT_TEST: '1'
