@@ -11,16 +11,17 @@ import (
 
 const Version = "ad-lr/v1"
 
-// Weights order: intercept, mobile, feed, electronics, grocery (reference encoding).
+// Weights follow the enclosing report or artifact feature schema.
+// The original context fixture uses intercept, mobile, feed, electronics, grocery.
 type Model struct {
 	Weights  [5]float64 `json:"weights"`
 	Constant float64    `json:"constant"`
 }
 type Metrics struct {
-	N       int     `json:"n"`
-	AUC     float64 `json:"auc"`
-	LogLoss float64 `json:"log_loss"`
-	Brier   float64 `json:"brier"`
+	N           int         `json:"n"`
+	AUC         float64     `json:"auc"`
+	LogLoss     float64     `json:"log_loss"`
+	Brier       float64     `json:"brier"`
 	Calibration Calibration `json:"calibration"`
 }
 type Evaluation struct {
@@ -33,11 +34,11 @@ type TaskReport struct {
 	Evaluations []Evaluation `json:"evaluations"`
 }
 type Report struct {
-	Version string             `json:"version"`
-	Config  contextdata.Config `json:"config"`
-	CTR     TaskReport         `json:"ctr"`
-	CVR     TaskReport         `json:"conditional_cvr"`
-	JointConversion []Evaluation `json:"joint_conversion"`
+	Version         string             `json:"version"`
+	Config          contextdata.Config `json:"config"`
+	CTR             TaskReport         `json:"ctr"`
+	CVR             TaskReport         `json:"conditional_cvr"`
+	JointConversion []Evaluation       `json:"joint_conversion"`
 }
 
 type example struct {
@@ -105,6 +106,10 @@ func fit(rows []contextdata.Row, cvr bool) (Model, error) {
 	if err != nil {
 		return Model{}, err
 	}
+	return fitExamples(es)
+}
+
+func fitExamples(es []example) (Model, error) {
 	var n int
 	for _, e := range es {
 		if e.y {
@@ -185,7 +190,9 @@ func metrics(p []float64, y []bool) (Metrics, error) {
 	m.LogLoss /= float64(len(p))
 	m.Brier /= float64(len(p))
 	cal, err := calibration(p, y)
-	if err != nil { return Metrics{}, err }
+	if err != nil {
+		return Metrics{}, err
+	}
 	m.Calibration = cal
 	return m, nil
 }
@@ -194,6 +201,10 @@ func evaluate(m Model, s contextdata.Split, cvr bool) (Evaluation, error) {
 	if err != nil {
 		return Evaluation{}, err
 	}
+	return evaluateExamples(m, s.Name, es)
+}
+
+func evaluateExamples(m Model, split string, es []example) (Evaluation, error) {
 	p, q, y := make([]float64, len(es)), make([]float64, len(es)), make([]bool, len(es))
 	for i, e := range es {
 		p[i] = probability(m.Weights, e.x)
@@ -208,7 +219,7 @@ func evaluate(m Model, s contextdata.Split, cvr bool) (Evaluation, error) {
 	if err != nil {
 		return Evaluation{}, err
 	}
-	return Evaluation{Split: s.Name, Model: a, Constant: b}, nil
+	return Evaluation{Split: split, Model: a, Constant: b}, nil
 }
 
 // Run fits only train and reports fixed validation and test metrics. It accepts

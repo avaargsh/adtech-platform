@@ -30,3 +30,34 @@ expected-value shading discount, then enforces the cap, floor and supplied
 budget snapshot. It does not reserve funds, clear an auction, or authorize
 production spending. All monetary values use the repository's synthetic
 integer nano-currency and micro-CPM units; no currency conversion is performed.
+
+### Train and evaluate LR on the canonical RTB dataset
+
+The fully observed context fixture remains a CPU regression benchmark. For
+auction-observed labels, generate a v2 paired report and replay-verify it:
+
+```sh
+go run ./cmd/rtb-sim -scenario-version rtb-sim/v2 -seed 42 -requests 10000 \
+  -fixed-bid-micro-cpm 850000 -budget-nano 30000000000 > rtb.json
+go run ./cmd/ad-predict -mode rtb-report -rtb-source rtb.json \
+  -rtb-strategy fixed-v1 > rtb-lr.json
+```
+
+The RTB report has a separate version (`rtb-lr/v1`) and feature schema
+(`rtb-context-and-floor/v1`), with weights ordered as intercept, mobile,
+native, video and floor CPM (micro-CPM / 1,000,000). Desktop and banner
+are reference categories. It shares the original LR optimizer and metrics
+but is **not** a legacy context model artifact and cannot be used in the
+existing score/propose modes. Source and scenario digests link the evaluation
+to the canonical replay; one strategy is selected, never pooled.
+
+Only the ordered 60% training split fits model weights and constant
+comparators; validation and test each use the following 20% of requests.
+CTR and joint conversion are measured on observed impressions only; conditional
+CVR is measured on clicked impressions only. A lost auction has no label,
+not a negative label. The report includes observed coverage, AUC, LogLoss,
+Brier and ECE against constant train prevalence; one-class or empty samples
+fail explicitly. Splits are by synthetic request order, not independent
+holdout seeds or production event time. Selection bias remains; results are
+synthetic offline diagnostics rather than estimates of counterfactual profit,
+real traffic, or deployment readiness.

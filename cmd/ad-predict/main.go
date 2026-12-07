@@ -13,6 +13,7 @@ import (
 	"github.com/avaargsh/adtech-platform/algorithms/addecision"
 	"github.com/avaargsh/adtech-platform/algorithms/contextdata"
 	"github.com/avaargsh/adtech-platform/algorithms/predict"
+	"github.com/avaargsh/adtech-platform/algorithms/simulator"
 )
 
 func parseHoldoutSeeds(raw string) ([]uint64, error) {
@@ -50,7 +51,9 @@ func loadCalibratedArtifact(path string) (predict.CalibratedArtifact, error) {
 func run(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("ad-predict", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	mode := flags.String("mode", "report", "report, artifact, calibrated-artifact, score, calibrated-score, propose or benchmark (offline only)")
+	mode := flags.String("mode", "report", "report, artifact, calibrated-artifact, score, calibrated-score, propose, benchmark or rtb-report (offline only)")
+	rtbSource := flags.String("rtb-source", "", "replay-verified rtb-sim/v2 paired report JSON file")
+	rtbStrategy := flags.String("rtb-strategy", "", "one observed behavior strategy: fixed-v1 or expected-value-v1")
 	path := flags.String("artifact", "", "canonical model JSON file")
 	device := flags.String("device", "", "device")
 	placement := flags.String("placement", "", "placement")
@@ -69,8 +72,43 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fail := func(err error) int { fmt.Fprintln(stderr, err); return 1 }
 	if flags.NArg() != 0 { return fail(fmt.Errorf("unexpected positional arguments")) }
 	hasProposalArgs := *candidateID != "" || *valueNano != 0 || *maxBid != 0 || *remaining != -1 || *floor != -1 || *shading != 10000
+	var invalidRTBFlags bool
+	flags.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "mode":
+		case "rtb-source", "rtb-strategy":
+			invalidRTBFlags = invalidRTBFlags || *mode != "rtb-report"
+		default:
+			invalidRTBFlags = invalidRTBFlags || *mode == "rtb-report"
+		}
+	})
+	if invalidRTBFlags {
+		return fail(fmt.Errorf("RTB source/strategy flags are exclusive to rtb-report mode"))
+	}
 	var raw []byte
 	switch *mode {
+	case "rtb-report":
+		if *rtbSource == "" || *rtbStrategy == "" {
+			return fail(fmt.Errorf("rtb-report requires rtb-source and rtb-strategy"))
+		}
+		f, err := os.Open(*rtbSource)
+		if err != nil {
+			return fail(err)
+		}
+		defer f.Close()
+		source, err := simulator.DecodeReport(f)
+		if err != nil {
+			return fail(err)
+		}
+		report, err := predict.RunRTB(source, simulator.Strategy(*rtbStrategy))
+		if err != nil {
+			return fail(err)
+		}
+		raw, err = json.MarshalIndent(report, "", "  ")
+		if err != nil {
+			return fail(err)
+		}
+		raw = append(raw, '\n')
 	case "report", "artifact", "calibrated-artifact":
 		if *path != "" || *device != "" || *placement != "" || *category != "" || *holdoutSeeds != "" || hasProposalArgs {
 			return fail(fmt.Errorf("unexpected arguments for model generation mode"))
