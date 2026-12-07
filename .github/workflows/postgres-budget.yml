@@ -779,6 +779,8 @@ jobs:
       - name: Verify converged source-fenced effective worker routers
         env:
           ADTECH_CONVERGED_ADMISSION_TEST: '1'
+          ADTECH_WORKER_LEASE_CONTROLLER_DSN: postgres://adtech_worker_lease_controller_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+          ADTECH_WORKER_LEASE_READER_DSN: postgres://adtech_worker_lease_reader_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
           ADTECH_DRIFT_TRADER_DSN: postgres://adtech_fenced_drift_test:test-only@localhost:5432/adtech_test?sslmode=disable
           ADTECH_PROJECTION_WRITER_DSN: postgres://adtech_projection_writer_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
           ADTECH_PROJECTION_READER_DSN: postgres://adtech_projection_reader_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
@@ -800,6 +802,9 @@ jobs:
           ADTECH_SOURCE_FENCED_TRADER_DSN: postgres://adtech_fenced_trader_test:test-only@localhost:5432/adtech_test?sslmode=disable
         run: |
           PGDATABASE=adtech_test psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_fenced_drift_test LOGIN PASSWORD 'test-only' IN ROLE adtech_budget_fenced_trader"
+          PGDATABASE=adtech_projection_config_test psql -X -v ON_ERROR_STOP=1 -f migrations/config/0008_worker_incarnation_lease.sql
+          PGDATABASE=adtech_projection_config_test psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_worker_lease_controller_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_worker_lease_controller"
+          PGDATABASE=adtech_projection_config_test psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_worker_lease_reader_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_worker_lease_reader"
           go test -count=1 -v ./internal/demo -run '^TestPostgresConvergedAuctionAdmission$'
       - name: Verify read-only first-attempt audit and bounded operator report
         env:

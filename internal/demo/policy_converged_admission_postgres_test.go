@@ -57,6 +57,22 @@ func TestPostgresConvergedAuctionAdmission(t *testing.T) {
 	const tenant = "converged-auction-admission-go"
 	const worker = "worker-fence-1"
 	const peer = "worker-fence-2"
+	leaseController,err:=configsnapshot.NewWorkerLeaseController(open("ADTECH_WORKER_LEASE_CONTROLLER_DSN"))
+	if err!=nil{t.Fatal(err)}
+	leaseDB:=open("ADTECH_WORKER_LEASE_READER_DSN")
+	leaseReader,err:=configsnapshot.NewWorkerLeaseReader(leaseDB)
+	if err!=nil{t.Fatal(err)}
+	leaseAdmin:=open("ADTECH_PROJECTION_CONFIG_ADMIN_DSN")
+	leaseKey:=func(g int64,id string)configsnapshot.WorkerLeaseKey{return configsnapshot.WorkerLeaseKey{TenantID:tenant,Generation:g,WorkerID:worker,LeaseID:id}}
+	key1,key2:=leaseKey(1,"lease-one"),leaseKey(2,"lease-two")
+	leasedRouter:=func(key configsnapshot.WorkerLeaseKey)(*EffectiveAuctionGate,http.Handler){
+		t.Helper()
+		g,err:=NewLeasedSourceFencedEffectiveAuctionGate(key,rr,leaseReader,2*time.Second);if err!=nil{t.Fatal(err)}
+		h,err:=NewSourceFencedEffectivePolicyAuctionRouter(8,history,rr,trader,delivery,g);if err!=nil{t.Fatal(err)}
+		return g,h
+	}
+	leasedOne,routeOne:=leasedRouter(key1)
+	leasedTwo,routeTwo:=leasedRouter(key2)
 	peerTrader:=open("ADTECH_SOURCE_FENCED_TRADER_DSN")
 	// A separate disposable login lets CI inject drift without changing the
 	// actual service group's privilege contract or the active worker pools.
@@ -191,12 +207,24 @@ func TestPostgresConvergedAuctionAdmission(t *testing.T) {
 	deny(send(router,"before-source-fence"))
 	if calls.Load()!=0{t.Fatal("missing source fence reached demand")}
 	for i:=0;i<2;i++{if err:=advance(tenant,1,0);err!=nil{t.Fatal(err)}}
+	// The real lease authority is independent of the source database.
+	if err:=leasedOne.Adopt(ctx,one);err==nil{t.Fatal("unissued lease adopted")}
+	deny(send(routeOne,"first"))
+	if calls.Load()!=0{t.Fatal("unissued lease reached DSP")}
+	checkNoClaim:=func(id string){
+		t.Helper()
+		var n int
+		if err:=source.QueryRowContext(ctx,"SELECT count(*) FROM adtech_budget.auction_admission_claim WHERE tenant_id=$1 AND auction_id=$2",tenant,id).Scan(&n);err!=nil||n!=0{t.Fatalf("denied lease consumed claim %d %v",n,err)}
+	}
+	checkNoClaim("first")
+	if rev,err:=leaseController.Issue(ctx,key1,60*time.Second);err!=nil||rev!=1{t.Fatalf("issue first lease %d %v",rev,err)}
+	if err:=leasedOne.Adopt(ctx,one);err!=nil{t.Fatal(err)}
 	// Independent routers and independent restricted trader pools race on
 	// the same request. A losing claim may return 503 until canonical history
 	// is durable; neither a local router lock nor a shared Go object suffices.
 	start:=make(chan struct{})
 	results:=make(chan *httptest.ResponseRecorder,2)
-	for _,h:=range []http.Handler{router,peerRouter}{
+	for _,h:=range []http.Handler{routeOne,peerRouter}{
 		go func(h http.Handler){<-start;results<-send(h,"first")}(h)
 	}
 	close(start)
@@ -215,6 +243,10 @@ func TestPostgresConvergedAuctionAdmission(t *testing.T) {
 	}
 	if winners<1||calls.Load()!=1{t.Fatalf("first grant count=%d DSP calls=%d",winners,calls.Load())}
 	if got:=grant(send(peerRouter,"first"));got!=first{t.Fatal("peer replay changed grant")}
+	if rev,err:=leaseController.Revoke(ctx,key1,1);err!=nil||rev!=2{t.Fatalf("revoke first lease %d %v",rev,err)}
+	deny(send(routeOne,"revoked-lease"))
+	checkNoClaim("revoked-lease")
+	if got:=grant(send(routeOne,"first"));got!=first||calls.Load()!=1{t.Fatal("revocation broke history")}
 	driftRouter,err:=NewSourceFencedEffectivePolicyAuctionRouter(8,history,rr,driftTrader,delivery,gate)
 	if err!=nil{t.Fatal(err)}
 	if got:=grant(send(driftRouter,"first"));got!=first{t.Fatal("clean independent replay changed grant")}
@@ -244,7 +276,22 @@ func TestPostgresConvergedAuctionAdmission(t *testing.T) {
 	deny(send(replay,"new-replay-key"))
 	if h,_,err:=PrepareFencedHistoricalReplayHandler(ctx,request,history,rr,legacy,delivery);err==nil||h!=nil{t.Fatal("legacy replay pool accepted")}
 	if got:=grant(send(peerRouter,"first"));got!=first{t.Fatal("history-first router grant changed")}
-	second:=grant(send(router,"second"))
+	if err:=leasedOne.Adopt(ctx,two);err==nil{t.Fatal("old lease reused for new generation")}
+	if err:=leasedTwo.Adopt(ctx,two);err==nil{t.Fatal("new generation adopted without lease")}
+	deny(send(routeTwo,"second"))
+	checkNoClaim("second")
+	if rev,err:=leaseController.Issue(ctx,key2,60*time.Second);err!=nil||rev!=1{t.Fatalf("issue second lease %d %v",rev,err)}
+	if err:=leasedTwo.Adopt(ctx,two);err!=nil{t.Fatal(err)}
+	second:=grant(send(routeTwo,"second"))
+	// Deterministically age only the disposable control fixture, no sleep.
+	if _,err:=leaseAdmin.ExecContext(ctx,"UPDATE adtech_config.worker_incarnation_lease SET issued_at=clock_timestamp()-interval '2 minutes',expires_at=clock_timestamp()-interval '1 minute' WHERE tenant_id=$1 AND generation=2 AND worker_id=$2",tenant,worker);err!=nil{t.Fatal(err)}
+	deny(send(routeTwo,"expired-lease"))
+	checkNoClaim("expired-lease")
+	if got:=grant(send(routeTwo,"second"));got!=second{t.Fatal("expiry broke history")}
+	if err:=leaseDB.Close();err!=nil{t.Fatal(err)}
+	deny(send(routeTwo,"lease-reader-offline"))
+	checkNoClaim("lease-reader-offline")
+	if got:=grant(send(routeTwo,"first"));got!=first{t.Fatal("lease reader outage broke history")}
 	if second.Authorization==first.Authorization||calls.Load()!=2{t.Fatal("new generation failed distinct fresh auction")}
 	if err:=advance(tenant,1,0);err==nil{t.Fatal("superseded source projection")}
 	// A separate closed control reader cannot assert a source advancement.
