@@ -72,7 +72,7 @@ func TestPostgresDurableFirstAttemptRouter(t *testing.T) {
 	s,d:=policyManifestFixture(t,tenant,dsp.URL+"/bid")
 	d.DemandTimeout=time.Second
 	if err:=writer.Put(ctx,s);err!=nil{t.Fatal(err)}
-	stage:=func(op,revision string,expected int64)string{
+	stage:=func(op,revision string,expected int64,beforeCutover func())string{
 		t.Helper()
 		d.CredentialRevision=revision
 		m,err:=configsnapshot.CompileRuntime(s,d);if err!=nil{t.Fatal(err)}
@@ -87,12 +87,16 @@ func TestPostgresDurableFirstAttemptRouter(t *testing.T) {
 		token,err:=p.BuildAndStageFencedWorkerRuntime(ctx,worker,acker,trader,delivery);if err!=nil||token==nil{t.Fatalf("prepare and ACK %v",err)}
 		a:=configsnapshot.RuntimeActivation{Generation:g,ExpectedEffectiveGeneration:expected,OperationID:"activate-"+op,SnapshotVersion:s.Version(),RuntimeVersion:m.Version(),WorkerIDs:[]string{worker}}
 		if err:=activator.Activate(ctx,tenant,a);err!=nil{t.Fatal(err)}
-		if err:=cutover.Advance(ctx,tenant,g,expected);err!=nil{t.Fatal(err)}
+		if beforeCutover==nil{if err:=cutover.Advance(ctx,tenant,g,expected);err!=nil{t.Fatal(err)}}
 		if err:=gate1.Adopt(ctx,token);err!=nil{t.Fatal(err)}
 		if err:=gate2.Adopt(ctx,token);err!=nil{t.Fatal(err)}
+		if beforeCutover!=nil{
+			beforeCutover()
+			if err:=cutover.Advance(ctx,tenant,g,expected);err!=nil{t.Fatal(err)}
+		}
 		return m.Version()
 	}
-	initialVersion:=stage("first","rev1",0)
+	initialVersion:=stage("first","rev1",0,nil)
 	claimDB1,claimDB2:=open("ADTECH_FIRST_ATTEMPT_DSN"),open("ADTECH_FIRST_ATTEMPT_DSN")
 	for _,db:=range []*sql.DB{claimDB1,claimDB2}{
 		var claimSource string
@@ -173,7 +177,14 @@ func TestPostgresDurableFirstAttemptRouter(t *testing.T) {
 	if ok,err:=claim2.Claim(ctx,stranded);err!=nil||ok{t.Fatalf("duplicate durable claim %v %v",ok,err)}
 	if w:=sendTo(router2,strings.Replace(body,`"a"`,`"stranded"`,1));w.Code!=503||calls.Load()!=1{t.Fatal("unresolved claim was retried")}
 	if w:=sendTo(router2,strings.Replace(strings.Replace(body,`"a"`,`"stranded"`,1),"USD","EUR",1));w.Code!=503||calls.Load()!=1{t.Fatal("conflicting claim bypassed")}
-	nextVersion:=stage("second","rev2",1)
+	nextVersion:=stage("second","rev2",1,func(){
+		// The control plane is already effective and locally adopted, but
+		// source cutover has not committed. This must not burn the key.
+		if w:=send(strings.Replace(body,`"a"`,`"new"`,1));w.Code!=503||calls.Load()!=1{t.Fatal("source gap admitted first request")}
+		var n int
+		if err:=admin.QueryRowContext(ctx,"SELECT count(*) FROM adtech_budget.auction_first_attempt WHERE tenant_id=$1 AND auction_id='new' AND impression_id='i'",tenant).Scan(&n);err!=nil||n!=0{t.Fatalf("source gap consumed first claim: %d %v",n,err)}
+		if out:=read(send(body));out!=first||calls.Load()!=1{t.Fatal("source gap blocked historical replay")}
+	})
 	if nextVersion==initialVersion{t.Fatal("new revision did not change digest")}
 	if w:=sendTo(router2,strings.Replace(body,`"a"`,`"stranded"`,1));w.Code!=503||calls.Load()!=1{t.Fatal("generation switch reclaimed unresolved claim")}
 	if out:=read(send(body));out!=first||calls.Load()!=1{t.Fatal("history failed after runtime switch")}
