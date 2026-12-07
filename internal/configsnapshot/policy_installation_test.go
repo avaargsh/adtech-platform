@@ -42,6 +42,12 @@ func TestPostgresPolicyProjection(t *testing.T){
  if _,err:=installer.Install(ctx,version,changed);err==nil{t.Fatal("conflicting runtime target accepted")}
  if _,err:=verifier.Verify(ctx,version,changed);err==nil{t.Fatal("wrong snapshot verified")}
  if _,err:=installer.Install(ctx,s.Version(),s);err==nil{t.Fatal("partial hash accepted as runtime identity")}
+ // Refuse adoption of independently created policy rows without a receipt.
+ legacy:=fmt.Sprintf("runtime-sha256:%064x",2)
+ exec("INSERT INTO adtech_budget.delivery_policy(tenant_id,config_version,bidder_id,campaign_id,contract_version,publisher_id,creative_id,fee_bps,ttl_seconds) VALUES ($1,$2,'legacy','c','v1','pub','creative',0,1)",d.TenantID,legacy)
+ if _,err:=installer.Install(ctx,legacy,s);err==nil{t.Fatal("preexisting unmanifested policy accepted")}
+ var legacyReceipts int
+ if err:=admin.QueryRowContext(ctx,"SELECT count(*) FROM adtech_budget.policy_projection_installation WHERE tenant_id=$1 AND runtime_version=$2",d.TenantID,legacy).Scan(&legacyReceipts);err!=nil||legacyReceipts!=0{t.Fatalf("unexpected legacy receipt %d %v",legacyReceipts,err)}
  for _,probe:=range []struct{db *sql.DB;q string;args []any}{
   {installerDB,"UPDATE adtech_budget.delivery_policy SET fee_bps=0",nil},
   {installerDB,"SELECT * FROM adtech_budget.policy_projection_installation",nil},
@@ -56,7 +62,9 @@ func TestPostgresPolicyProjection(t *testing.T){
  if _,err:=tx.ExecContext(ctx,"SELECT adtech_budget.verify_policy_projection($1,$2,$3,$4)",s.TenantID(),version,s.Version(),s.Canonical());err==nil{t.Fatal("extra authority row not detected")}
  if err:=tx.Rollback();err!=nil{t.Fatal(err)}
  if n,err:=verifier.Verify(ctx,version,s);err!=nil||n!=2{t.Fatalf("rollback recheck %d %v",n,err)}
- count("policy_projection_installation",1);count("delivery_policy",2)
+ count("policy_projection_installation",1);count("delivery_policy",3)
+ var reserved,consumed int64
+ if err:=admin.QueryRowContext(ctx,"SELECT sum(reserved_nano),sum(consumed_nano) FROM adtech_budget.account WHERE tenant_id=$1",d.TenantID).Scan(&reserved,&consumed);err!=nil||reserved!=0||consumed!=0{t.Fatalf("unexpected funds movement %d/%d %v",reserved,consumed,err)}
  var drift int
  if err:=admin.QueryRowContext(ctx,"SELECT count(*) FROM adtech_budget.reconciliation_violations").Scan(&drift);err!=nil||drift!=0{t.Fatalf("financial drift %d %v",drift,err)}
  t.Log("PASS: atomic policy projection, concurrent exact install, verified readback, drift detection and restricted capabilities")
