@@ -99,6 +99,8 @@ func TestCLIRejectsCaseAliasedJSONKeysWithoutOutput(t *testing.T) {
 		"context alias": `{"candidates":[` + strings.Replace(candidate, `"device":"mobile"`, `"DEVICE":"desktop","device":"mobile"`, 1) + `]}`,
 		"budget alias": `{"candidates":[` + strings.Replace(candidate, `"remaining_nano":1000000000`, `"REMAINING_NANO":0,"remaining_nano":1000000000`, 1) + `]}`,
 		"single alias": `{"CANDIDATES":[` + candidate + `]}`,
+		"escaped case alias": `{"candidates":[` + strings.Replace(candidate, `"id":"x"`, `"\u0049D":"ignored","id":"x"`, 1) + `]}`,
+		"escaped duplicate": `{"candidates":[` + strings.Replace(candidate, `"id":"x"`, `"\u0069d":"ignored","id":"x"`, 1) + `]}`,
 		"unicode fold alias": `{"candidates":[` + strings.Replace(candidate, `"shading_bps":10000`, `"ſhading_bps":0,"shading_bps":10000`, 1) + `]}`,
 	}
 	for name, input := range inputs {
