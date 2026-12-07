@@ -57,5 +57,6 @@ func PrepareConfirmedPolicyRuntime(ctx context.Context, tenant string, generatio
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	p.confirmed = &preparedConfirmation{tenant: tenant, generation: generation, snapshotVersion: s.Version(), runtimeVersion: m.Version()}
 	return p, nil
 }
