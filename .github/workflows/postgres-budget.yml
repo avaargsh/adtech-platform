@@ -107,3 +107,5 @@ jobs:
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.billing_outbox WHERE tenant_id='roles' AND event_id='restart-event'" | grep -x 1
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT consumed_nano FROM adtech_budget.account WHERE tenant_id='roles' AND campaign_id='c'" | grep -x 130
           psql -X -At -v ON_ERROR_STOP=1 -c "SET ROLE adtech_budget_auditor; SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
+      - name: Verify actual lock overlap for consume and release
+        run: bash tests/postgres/terminal_race.sh
