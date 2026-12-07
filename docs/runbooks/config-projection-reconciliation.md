@@ -452,3 +452,32 @@ ACLs and the existing source claim/epoch/decision functions enforce the
 source transaction boundary. Provision pool credentials independently; do
 not allow untrusted session role changes or arbitrary SQL. No schema change,
 new role in production bootstrap, real traffic or live funds is introduced.
+
+### Explicit stale first-attempt resolution (synthetic candidate)
+
+Use only for a known normalized claim that must terminate without delivery.
+Do not infer abandonment solely from age, a canceled HTTP response, or an
+unavailable worker. Independently review the original immutable claim and
+current source epoch using authorized audit evidence. Keep the original
+tenant/auction/impression/currency/floor/runtime and claim generation,
+expected current source generation, and unique operation ID. Require the
+source generation to have advanced; do not trigger a config cutover just to
+clear a claim. Use a dedicated resolver login and bounded context with
+`decision.ClaimResolver.Resolve`. No resolver login is provisioned by preview.
+No automation, public listener or CLI runs this write.
+
+- SEALED_NO_DELIVERY: the canonical no-winner and STALE_UNRESOLVED receipt
+  committed atomically. The original token and all new DSP attempts remain
+  barred. Existing history serves terminal NO_FILL; the receipt establishes
+  administrative termination, not DSP outcome.
+- ALREADY_COMMITTED: preserve the existing canonical result. Recover through
+  historical replay; do not attempt a new claim.
+- Unknown/failed response: do not retry demand or change the operation ID.
+  Reconcile exact operation identity using the same resolution call. Conflicts,
+  missing/active claim, stale source expectation, unsafe role or unavailable
+  authority are hard failures. Preserve evidence and escalate rather than
+  bypassing through SQL/manual row edits.
+
+Never use a legacy trader to reserve against a sealed claim; no legacy
+financial cleanup, external settlement or downstream DSP reconciliation is
+provided. Scope remains disposable synthetic fixtures only.

@@ -29,7 +29,7 @@ trap cleanup EXIT
 docker compose build dsp
 docker compose up -d --wait --wait-timeout 120 --no-build db dsp policy reclaimer
 client ready
-[[ "$(sql "SELECT schema_version FROM public.preview_bootstrap WHERE ready")" == 17 ]]
+[[ "$(sql "SELECT schema_version FROM public.preview_bootstrap WHERE ready")" == 18 ]]
 docker compose --profile monitoring up -d --no-build prometheus
 client prometheus
 grant=$(client authorize)
@@ -66,7 +66,7 @@ client prometheus
 # DB volume restart must retain the committed ledger, not reinitialize.
 docker compose restart db
 for _ in $(seq 1 30); do
-  if [[ "$(sql "SELECT ready AND schema_version=17 FROM public.preview_bootstrap" 2>/dev/null || true)" == t ]]; then break; fi
+  if [[ "$(sql "SELECT ready AND schema_version=18 FROM public.preview_bootstrap" 2>/dev/null || true)" == t ]]; then break; fi
   sleep 1
 done
 [[ "$(sql "SELECT reserved_nano||':'||consumed_nano FROM adtech_budget.account WHERE tenant_id='preview'")" == 0:101 ]]
