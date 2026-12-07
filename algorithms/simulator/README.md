@@ -1,8 +1,10 @@
 # AD-ALG-001: Deterministic RTB simulator
 
 A CPU-only, offline experiment harness, not an alternate serving stack. It
-imports the existing `internal/auction.Clear` and `internal/budget.Reserve/Resolve`
-pure transition rules. It never connects to a gateway, DSP, PostgreSQL or live
+imports the existing `internal/auction.Clear` pure rule. A local synthetic
+spend counter enforces the experiment budget; it does not import or restore the
+historical in-memory budget model (test-only in the product candidate). It never
+connects to a gateway, DSP, PostgreSQL or live
 delivery/billing system, and has no new dependencies.
 
 ## Run and replay
@@ -13,7 +15,7 @@ From the repository root (Go 1.23+):
 go run ./cmd/rtb-sim -seed 42 -requests 1000 > report.json
 go run ./cmd/rtb-sim -seed 42 -requests 1000 > replay.json
 cmp report.json replay.json
-go test -count=1 ./algorithms/simulator ./cmd/rtb-sim
+go test -count=1 ./algorithms/simulator/... ./cmd/rtb-sim
 ```
 
 Use `-budget-nano`, `-fixed-bid-micro-cpm`, and `-conversion-value-nano`
@@ -39,8 +41,8 @@ invalid input exits nonzero without a report.
   All charges and budgets use integer nano currency units.
 - A proposed bid exceeding remaining focal budget is excluded before clearing,
   not clipped. Zero bid abstains. The existing auction handles floor, no-fill,
-  winner and deterministic identity ties. Only a focal win triggers synthetic
-  immediate reserve → consume; competitor wins never charge the focal budget.
+  winner and deterministic identity ties. Only a focal win triggers an
+  immediate synthetic charge; competitor wins never charge the focal budget.
 - JSON report contains version, currency, campaign, config, scenario hash and
   both strategies' summaries plus one ordered decision per request. Decision
   records include proposed/admitted bid, market bids, winner, clearing price,
@@ -51,7 +53,7 @@ invalid input exits nonzero without a report.
   Flags on losses mean **not observed**, not negative training labels.
 - No timestamps, maps in output, process-global randomness or network effects.
   Byte-identical replay requires the same v1 implementation and config.
-  The original Go validation workflow discovers both new test packages.
+  The original Go validation workflow discovers all algorithm and CLI test packages.
 
 ## Example executed synthetic comparison
 
@@ -74,6 +76,22 @@ These are **equal budget caps**, not equal realized spend; the intentionally
 fixed baseline is weak. This experiment does not establish strategy superiority
 or generalization. CPA is undefined when conversions are zero, and ROAS uses
 synthetic conversion value, not measured revenue.
+
+## Explicit multi-bidder scenario replay (AD-ALG-001a)
+
+`algorithms/simulator/replay` preserves the explicit ordered-round replay
+from #128. Every participant has a finite synthetic budget; unaffordable
+bids are excluded before first-price clearing. It copies the input balances,
+rejects unknown bidders/duplicate rounds/duplicate bid identities and
+returns no partial result on validation error. Both offline modes share
+`internal/auction.Clear`; neither imports the retired budget model.
+
+Unlike the paired focal-campaign experiment above, replay depletes the
+winning bidder's own synthetic balance, including competitors. The paired
+experiment instead treats the competitor quotes as exogenous and charges
+only the focal campaign. Do not substitute one model for the other or compare
+results without declaring the market assumptions. The replay library is not
+a new HTTP endpoint, production budget manager or settlement authority.
 
 ## Evidence boundary and next step
 

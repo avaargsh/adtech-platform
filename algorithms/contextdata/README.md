@@ -26,3 +26,9 @@ go test -count=1 ./algorithms/contextdata
 
 Call Generate(DefaultConfig()) from Go and serialize the returned Dataset.
 A separate export CLI and baseline training evaluator are follow-up work.
+
+Before consuming an imported typed dataset, call `Validate(ds)`. It checks
+version, ordered split/seed/cardinality, canonical row identity, categorical
+vocabulary, nullable conditional-label consistency, recomputed counts and
+positive/negative coverage in each split. This is structural validation,
+not authentication of dataset provenance or a guarantee of model quality.

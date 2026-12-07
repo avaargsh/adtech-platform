@@ -178,3 +178,21 @@ func TestReportInvariants(t *testing.T) {
 		}
 	}
 }
+
+// A caller may annotate one policy's report after Run without changing
+// the other policy's paired market evidence.
+func TestPairedMarketEvidenceIsIndependent(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Requests = 2
+	report, err := Run(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	left, right := &report.Results[0].Decisions[0], &report.Results[1].Decisions[0]
+	before := append([]MarketBid(nil), right.Traffic.Market...)
+	left.Traffic.Market[0].BidderID = "annotated"
+	left.Traffic.Market[0].MicroCPM++
+	if !reflect.DeepEqual(right.Traffic.Market, before) {
+		t.Fatal("one policy mutated the other policy's market evidence")
+	}
+}
