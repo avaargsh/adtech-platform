@@ -93,3 +93,32 @@ binding, active version, worker ACK, tenant authentication or cross-database
 atomicity is provided. A subsequent activation protocol must obtain evidence
 of authoritative policy installation and runtime adoption for the same
 generation before marking anything effective. No V0.2 runtime change.
+
+## Source authority policy projection installation (V0.3 candidate)
+
+Source migration 0015 creates an immutable installation manifest keyed by
+tenant and target runtime version, and restricted installer/verifier roles.
+The trusted caller must supply a separate `runtime-sha256:<digest>` identity
+for a complete runtime configuration. The current partial route/policy
+compiler does not compute or prove that complete identity. The Go installer
+first validates the partial snapshot via Restore; SQL checks the digest,
+tenant, shape, bounds and registered account/currency. In one transaction,
+the manifest and all projected rows in the existing delivery_policy table
+are written. The existing billing and authorization functions are unchanged.
+Exact retries verify the complete row set, conflicting targets and existing
+unmanifested policy rows are rejected. Independent readback compares receipt
+bytes and every projected policy row plus exact count. Neither installation
+nor readback changes budget balances or grants delivery by itself.
+
+The source SQL installer is a trusted capability, not an authenticated
+control-plane publication service; its parser does not enforce every Go
+canonical JSON rule. The receipt demonstrates a particular source projection,
+not provenance of the complete runtime digest, current desired generation,
+tenant authorization, or runtime adoption. No generation reconciliation
+or cross-database transaction is claimed. Future orchestration must bind
+the verified complete configuration and current generation to this receipt
+before enabling runtime loading. The source trader remains a trusted
+capability, so this is not an independent enforcement barrier against a
+trader choosing a known installed version. Never interpret "installed" as
+"effective". The V0.2 Compose bootstrap remains schema 14; candidate CI
+applies 0015 only after all schema-14 gates. No production migration runner.
