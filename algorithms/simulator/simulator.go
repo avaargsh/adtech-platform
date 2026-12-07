@@ -14,6 +14,7 @@ import (
 
 const (
 	Version                      = "rtb-sim/v1"
+	ContextVersion               = "rtb-sim/v2"
 	CampaignID                   = "campaign"
 	MaxRequests                  = 10_000
 	MaxConversionValueNano int64 = 1_000_000_000_000
@@ -28,6 +29,7 @@ const (
 )
 
 type Config struct {
+	ScenarioVersion     string        `json:"scenario_version,omitempty"`
 	Seed                uint64        `json:"seed"`
 	Requests            int           `json:"requests"`
 	BudgetNano          int64         `json:"budget_nano"`
@@ -40,6 +42,9 @@ func DefaultConfig() Config {
 }
 
 func (c Config) validate() error {
+	if c.ScenarioVersion != "" && c.ScenarioVersion != Version && c.ScenarioVersion != ContextVersion {
+		return fmt.Errorf("unknown scenario version %q", c.ScenarioVersion)
+	}
 	if c.Requests < 1 || c.Requests > MaxRequests {
 		return fmt.Errorf("requests must be in [1,%d]", MaxRequests)
 	}
@@ -56,11 +61,12 @@ type MarketBid struct {
 }
 
 type Traffic struct {
-	RequestID     string        `json:"request_id"`
-	FloorMicroCPM auction.Price `json:"floor_micro_cpm"`
-	PCTRBPS       int64         `json:"pctr_bps"`
-	PCVRBPS       int64         `json:"pcvr_bps"`
-	Market        []MarketBid   `json:"market"`
+	Context       *ObservableContext `json:"context,omitempty"`
+	RequestID     string             `json:"request_id"`
+	FloorMicroCPM auction.Price      `json:"floor_micro_cpm"`
+	PCTRBPS       int64              `json:"pctr_bps"`
+	PCVRBPS       int64              `json:"pcvr_bps"`
+	Market        []MarketBid        `json:"market"`
 }
 
 // fixture holds potential outcomes generated before either strategy runs.
@@ -119,12 +125,17 @@ func Run(cfg Config) (Report, error) {
 		return Report{}, err
 	}
 	scenario := generate(cfg.Seed, cfg.Requests)
+	version := Version
+	if cfg.ScenarioVersion == ContextVersion {
+		version = ContextVersion
+		addContext(cfg.Seed, scenario)
+	}
 	encoded, err := json.Marshal(scenario)
 	if err != nil {
 		return Report{}, err
 	}
 	digest := sha256.Sum256(encoded)
-	r := Report{Version: Version, Currency: "CNY", CampaignID: CampaignID, Config: cfg, ScenarioSHA256: hex.EncodeToString(digest[:])}
+	r := Report{Version: version, Currency: "CNY", CampaignID: CampaignID, Config: cfg, ScenarioSHA256: hex.EncodeToString(digest[:])}
 	for _, strategy := range []Strategy{Fixed, ExpectedValue} {
 		result, err := evaluate(cfg, strategy, scenario)
 		if err != nil {
@@ -181,6 +192,10 @@ func evaluate(cfg Config, strategy Strategy, scenario []fixture) (Result, error)
 		// Each returned policy owns its market evidence; copying the struct
 		// alone would alias the slice across otherwise independent reports.
 		traffic := f.Traffic
+		if traffic.Context != nil {
+			context := *traffic.Context
+			traffic.Context = &context
+		}
 		if traffic.Market != nil {
 			traffic.Market = append(make([]MarketBid, 0, len(traffic.Market)), traffic.Market...)
 		}

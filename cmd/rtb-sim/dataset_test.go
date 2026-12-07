@@ -26,3 +26,30 @@ func TestDatasetCLI(t *testing.T) {
 		t.Fatal("invalid strategy produced output")
 	}
 }
+
+func TestContextExperimentCLI(t *testing.T) {
+	var out, stderr bytes.Buffer
+	args := []string{"-scenario-version", simulator.ContextVersion, "-requests", "10000", "-budget-nano", "10000000000", "-fixed-bid-micro-cpm", "900001", "-holdout-seed", "43"}
+	if code := run(args, &out, &stderr); code != 0 {
+		t.Fatalf("experiment failed: %d %s", code, stderr.String())
+	}
+	var r simulator.ContextExperiment
+	if err := json.Unmarshal(out.Bytes(), &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.Version != simulator.ExperimentVersion || r.Holdout.Seed != 43 {
+		t.Fatal("unexpected experiment")
+	}
+	for _, bad := range [][]string{
+		{"-holdout-seed", "42"},
+		{"-holdout-seed", "-1"},
+		{"-holdout-seed", "43", "-dataset-strategy", "fixed-v1"},
+		{"-scenario-version", simulator.ContextVersion, "-holdout-seed", "42"},
+	} {
+		out.Reset()
+		stderr.Reset()
+		if code := run(bad, &out, &stderr); code == 0 || out.Len() != 0 {
+			t.Fatal("invalid experiment produced output", bad)
+		}
+	}
+}
