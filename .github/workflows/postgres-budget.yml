@@ -107,3 +107,31 @@ jobs:
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.billing_outbox WHERE tenant_id='roles' AND event_id='restart-event'" | grep -x 1
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT consumed_nano FROM adtech_budget.account WHERE tenant_id='roles' AND campaign_id='c'" | grep -x 130
           psql -X -At -v ON_ERROR_STOP=1 -c "SET ROLE adtech_budget_auditor; SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
+      - name: Bind trusted auction candidate to reservation
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f migrations/0005_candidate_binding.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/postgres/candidate_binding.sql
+      - name: Concurrent candidate identity conflict
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          psql -X -v ON_ERROR_STOP=1 -c "INSERT INTO adtech_budget.account(tenant_id,campaign_id,currency,limit_nano) VALUES ('candidate-race','c','USD',1000)"
+          for bidder in dsp-a dsp-b; do
+            (
+              if psql -X -At -v ON_ERROR_STOP=1 -c "SET ROLE adtech_budget_trader; SELECT adtech_budget.reserve_candidate('candidate-race','c','a','i','USD',100,'v1','$bidder','bid')" > "$tmp/$bidder.out" 2> "$tmp/$bidder.err"; then
+                grep -x reserved "$tmp/$bidder.out"
+                echo reserved > "$tmp/$bidder.result"
+              else
+                grep -F 'candidate identity conflict' "$tmp/$bidder.err"
+                echo conflict > "$tmp/$bidder.result"
+              fi
+            ) &
+          done
+          wait
+          printf 'conflict\nreserved\n' > "$tmp/expected"
+          sort "$tmp"/*.result | diff -u "$tmp/expected" -
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT reserved_nano FROM adtech_budget.account WHERE tenant_id='candidate-race'" | grep -x 100
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.candidate_binding WHERE tenant_id='candidate-race'" | grep -x 1
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
