@@ -3,7 +3,6 @@ package main
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -23,7 +22,9 @@ func main() {
 	if err := run(); err != nil { log.Fatal(err) }
 }
 func run() error {
-	mode := flag.String("mode", "policy", "gateway, mock-dsp, policy, configure-preview or legacy-policy (test only)")
+	modeHelp := "gateway, mock-dsp, policy or configure-preview"
+	if legacyPolicyEnabled { modeHelp += ", legacy-policy (regression only)" }
+	mode := flag.String("mode", "policy", modeHelp)
 	listen := flag.String("listen", "", "literal loopback address; default depends on mode")
 	endpoint := flag.String("dsp", "http://127.0.0.1:8081/bid", "trusted synthetic DSP endpoint")
 	currency := flag.String("currency", "USD", "mock DSP currency")
@@ -51,6 +52,7 @@ func run() error {
 		h, closePools, err = effectivePreviewRuntime(ctx)
 		if closePools != nil { defer closePools() }
 	case "legacy-policy":
+		if !legacyPolicyEnabled { return fmt.Errorf("unknown mode %q", *mode) }
 		if *listen == "" { *listen = "127.0.0.1:8080" }
 		if err := demo.ValidateListen(*listen); err != nil { return err }
 		var closePools func()
@@ -68,18 +70,6 @@ func run() error {
 	if err != nil { return err }
 	log.Printf("synthetic %s listening on %s; no real advertising or spend", *mode, l.Addr())
 	return demo.Serve(ctx, l, h)
-}
-
-func legacyPolicyRuntime(ctx context.Context,endpoint,currency string,admission,fanout int,timeout time.Duration)(http.Handler,func(),error){
- secret,err:=hex.DecodeString(os.Getenv("ADTECH_DEMO_HMAC_HEX"))
- if err!=nil{return nil,nil,errors.New("invalid policy demo HMAC secret encoding")}
- c:=demo.PolicyConfig{Endpoint:endpoint,Currency:currency,Admission:admission,Fanout:fanout,DemandTimeout:timeout,DBTimeout:time.Second,
-  Tenant:os.Getenv("ADTECH_DEMO_TENANT"),Campaign:os.Getenv("ADTECH_DEMO_CAMPAIGN"),Contract:os.Getenv("ADTECH_DEMO_CONTRACT"),Version:os.Getenv("ADTECH_DEMO_CONFIG"),Creative:os.Getenv("ADTECH_DEMO_CREATIVE"),KeyID:os.Getenv("ADTECH_DEMO_KEY_ID"),Secret:secret}
- pools,closePools,err:=capabilityPools("ADTECH_DEMO_","TRADER","DELIVERY","BILLING")
- if err!=nil{return nil,nil,err}
- h,err:=demo.PolicyTrading(ctx,c,pools["TRADER"],pools["DELIVERY"],pools["BILLING"])
- if err!=nil{closePools();return nil,nil,err}
- return h,closePools,nil
 }
 
 // Effective policy settings come from the registered manifest, not old CLI

@@ -62,8 +62,10 @@ the actual worker, activate and project the exact source epoch, and serve
 through the history-first claimed-auction path. The fixed single generation
 and worker are deliberate preview bounds. No dynamic rolling-update or
 worker-lease claim is made. Do not interpret an ACK or a registered manifest
-alone as permission to serve. The separate `legacy-policy` mode exists solely
-for historical regression coverage and is not provisioned in Compose.
+alone as permission to serve. The normal product binary rejects the preceding-schema `legacy-policy`
+mode. Only the dedicated historical regression build
+(`go build -tags adtech_legacy_test ./cmd/adtech-demo`) includes it; the
+implementation is excluded from the product Docker build context.
 
 ### Engineering evidence and operations
 
