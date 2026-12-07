@@ -366,3 +366,8 @@ jobs:
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
       - name: Verify outbox concurrent claims and late ACK under observed lock overlap
         run: bash tests/postgres/outbox_lock_race.sh
+      - name: Verify Go outbox publisher retry with restricted database login
+        env:
+          ADTECH_OUTBOX_DSN: postgres://adtech_outbox_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_OUTBOX_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_test?sslmode=disable
+        run: go test -count=1 -v ./internal/outbox
