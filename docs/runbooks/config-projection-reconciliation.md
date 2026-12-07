@@ -187,3 +187,30 @@ The helper does not read a decision, pick an active version, reconcile,
 acknowledge a worker, or authorize traffic. The explicit PG15/16 synthetic
 gate demonstrates new control-reader connections and exact historical
 authorization replay, not a live retry router or process restart.
+
+## Runtime preparation ACK (config 0006 candidate)
+
+A confirmed preparation carries its exact tenant, generation, snapshot and
+runtime identity internally. BuildAndAcknowledge first constructs the
+synthetic handler, then records an immutable per-worker ACK through a
+distinct restricted control capability. SQL uses the same publication head
+row lock as intent and confirmation and requires a registered link and
+matching confirmation. Exact current retries converge; stale attempts,
+including previously acknowledged workers, fail closed. The current read
+restores both canonical documents and never presents historical ACKs as
+current. No handler is returned if the ACK fails or its outcome is unknown.
+
+Worker ID is trusted instance metadata, not authenticated by this role.
+Direct trusted SQL can assert preparation without constructing a handler.
+ACK is point-in-time evidence, not a live process, heartbeat, credential
+attestation, active pointer, traffic grant or distributed transaction.
+Use a fresh worker instance ID for a new worker incarnation. The generation
+can advance immediately after ACK commit; a separate fenced activation
+and runtime serving protocol is still necessary. Source schema 15 and
+V0.2 stay unchanged.
+
+PG15/16 acceptance builds a confirmed handler without serving it, rejects
+failed builds and historical-only preparation, proves exact ACK retries,
+observes actual backend lock contention with a publisher, rejects delayed
+ACKs after supersession, checks independent worker identities, immutable
+rows and restricted roles, and checks zero funds/financial drift.
