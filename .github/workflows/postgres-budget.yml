@@ -148,3 +148,7 @@ jobs:
           go mod verify
           go test -count=1 -v ./internal/reservation ./internal/gateway
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
+      - name: Verify actual lock overlap for consume and release
+        run: bash tests/postgres/terminal_race.sh
+      - name: Verify backend termination before and after commit
+        run: bash tests/postgres/session_failure.sh
