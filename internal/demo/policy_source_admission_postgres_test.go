@@ -105,7 +105,7 @@ func TestPostgresSourceAuctionAdmission(t *testing.T) {
 	_,err=aDB.ExecContext(ctx,"SELECT * FROM adtech_budget.record_auction_decision($1,'bypass','i','USD',1,$2,NULL,NULL,NULL,NULL,NULL)",tenant,m.Version());code(err,"42501")
 	_,err=aDB.ExecContext(ctx,"SELECT adtech_budget.reserve_candidate($1,'campaign','missing','i','USD',101,'contract-v2','mock','bid')",tenant);code(err,"42501")
 	_,err=aDB.ExecContext(ctx,"SELECT adtech_budget.reserve_canonical_candidate($1,'campaign','missing','i','USD',101,'contract-v2','mock','bid')",tenant);code(err,"23514")
-	if c,err:=fenced(legacyDB,1,"worker-a").Claim(ctx,request("legacy-claim"));err==nil||c!=nil{t.Fatal("legacy role claimed")}else{code(err,"42501")
+	if c,err:=fenced(legacyDB,1,"worker-a").Claim(ctx,request("legacy-claim"));err==nil||c!=nil{t.Fatal("legacy role claimed")}else{code(err,"42501")}
 	for _,db:=range []*sql.DB{aDB,projectDB}{
 		_,err:=db.ExecContext(ctx,"SELECT * FROM adtech_budget.auction_admission_claim")
 		code(err,"42501")
