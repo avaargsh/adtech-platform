@@ -181,3 +181,26 @@ jobs:
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.auction_decision WHERE tenant_id='decision-go'" | grep -x 2
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reservation WHERE tenant_id='decision-go'" | grep -x 0
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
+      - name: Verify immutable delivery authority with restricted login
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -f migrations/0007_delivery_authority.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/postgres/delivery_authority.sql
+          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_delivery_test LOGIN PASSWORD 'test-only' IN ROLE adtech_budget_delivery"
+          PGUSER=adtech_delivery_test psql -X -v ON_ERROR_STOP=1 -f tests/postgres/delivery_authority_runtime.sql
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.delivery_authorization WHERE tenant_id='delivery-test'" | grep -x 2
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.delivery_authorization a JOIN adtech_budget.delivery_policy p USING(tenant_id,config_version,bidder_id,campaign_id,contract_version) WHERE a.tenant_id='delivery-test' AND p.publisher_id='pub' AND p.creative_id='creative' AND p.fee_bps=1000 AND a.amount_nano=100" | grep -x 2
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT reserved_nano||':'||consumed_nano FROM adtech_budget.account WHERE tenant_id='delivery-test' AND campaign_id='c'" | grep -x '599:0'
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT adtech_budget.release('delivery-test','c','a','i')" | grep -x released
+          tmp=$(mktemp)
+          trap 'rm -f "$tmp"' EXIT
+          if PGUSER=adtech_delivery_test psql -X -v ON_ERROR_STOP=1 -c "SELECT adtech_budget.authorize_delivery('delivery-test','a','i')" > "$tmp" 2>&1; then
+            echo "released authorization reopened" >&2
+            exit 1
+          fi
+          grep -F 'reservation not eligible for delivery' "$tmp"
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT reserved_nano||':'||consumed_nano FROM adtech_budget.account WHERE tenant_id='delivery-test' AND campaign_id='c'" | grep -x '499:0'
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.journal WHERE tenant_id='delivery-test'" | grep -x 0
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.billing_outbox WHERE tenant_id='delivery-test'" | grep -x 0
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
