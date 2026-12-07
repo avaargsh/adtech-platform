@@ -13,6 +13,7 @@ import (
 type leaseAdmission struct {
  key configsnapshot.WorkerLeaseKey
  read func(context.Context,configsnapshot.WorkerLeaseKey)(bool,error)
+ ready func(configsnapshot.WorkerLeaseKey)bool
 }
 
 // NewLeasedSourceFencedEffectiveAuctionGate opts into an additional live
@@ -34,14 +35,29 @@ func NewLeasedSourceFencedEffectiveAuctionGate(key configsnapshot.WorkerLeaseKey
  return g,nil
 }
 
+// NewSupervisedSourceFencedEffectiveAuctionGate additionally requires the
+// local supervisor to remain ready. The supervisor is run by the trusted
+// controller lifecycle, not by the HTTP handler. No renewal credentials
+// are passed to the request path. The independent database read is mandatory.
+func NewSupervisedSourceFencedEffectiveAuctionGate(key configsnapshot.WorkerLeaseKey,registry *configsnapshot.RuntimeRegistryReader,reader *configsnapshot.WorkerLeaseReader,supervisor *configsnapshot.WorkerLeaseSupervisor,timeout time.Duration)(*EffectiveAuctionGate,error){
+ if supervisor==nil{return nil,errors.New("missing local lease supervisor")}
+ g,err:=NewLeasedSourceFencedEffectiveAuctionGate(key,registry,reader,timeout)
+ if err!=nil{return nil,err}
+ g.lease.ready=supervisor.Ready
+ return g,nil
+}
+
 func(g *EffectiveAuctionGate) requireLiveLease(ctx context.Context,s *StagedWorkerRuntime)error{
  if g.lease==nil{return ctx.Err()}
  l:=g.lease
  if !g.sourceFenced||s==nil||l.read==nil||l.key.TenantID!=s.identity.tenant||l.key.Generation!=s.identity.generation||l.key.WorkerID!=s.worker{return errors.New("worker lease identity mismatch")}
+ if l.ready!=nil&&!l.ready(l.key){return errors.New("local worker lease supervisor not ready")}
  bounded,cancel:=context.WithTimeout(ctx,g.timeout);defer cancel()
  live,err:=l.read(bounded,l.key)
  if err!=nil{return err}
  if err:=bounded.Err();err!=nil{return err}
  if !live{return errors.New("worker lease not live")}
+ // The supervisor may have stopped while the independent read was in flight.
+ if l.ready!=nil&&!l.ready(l.key){return errors.New("local worker lease supervisor stopped")}
  return nil
 }
