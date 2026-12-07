@@ -54,11 +54,15 @@ func TestPostgresRegisteredRuntimeReconciliation(t *testing.T) {
  for err:=range writes{if err!=nil{t.Fatal(err)}}
  for _,pair:=range []struct{m *RuntimeManifest;s *Snapshot}{{m2,a},{mb,b}}{if err:=rw.Put(ctx,pair.m,pair.s);err!=nil{t.Fatal(err)}}
  _,err=dbs[8].ExecContext(ctx,"SELECT adtech_config.put_runtime_manifest($1,$2,$3,$4)",tenant,m1.Version(),b.Version(),m1.Canonical())
- state(err,"23505")
+ state(err,"23514")
  _,err=dbs[8].ExecContext(ctx,"SELECT adtech_config.put_runtime_manifest($1,$2,$3,$4)",tenant,m1.Version(),a.Version(),[]byte("wrong"))
  state(err,"23514")
- // Direct trusted SQL can inject digest-consistent but malformed bytes.
- malformed:=[]byte("{\"format\":\"unsupported\"}")
+ // Reject structurally invalid digest-consistent input at the SQL seam.
+ invalid:=[]byte("{\"format\":\"unsupported\"}")
+ _,err=dbs[8].ExecContext(ctx,"SELECT adtech_config.put_runtime_manifest($1,$2,$3,$4)",tenant,"runtime-"+contentVersion(invalid),a.Version(),invalid)
+ state(err,"23514")
+ // A structurally correlated but noncanonical document can still reach SQL.
+ malformed:=append([]byte(" "),m1.Canonical()...)
  badVersion:="runtime-"+contentVersion(malformed)
  if _,err:=dbs[8].ExecContext(ctx,"SELECT adtech_config.put_runtime_manifest($1,$2,$3,$4)",tenant,badVersion,a.Version(),malformed);err!=nil{t.Fatal(err)}
  if m,p,found,err:=rr.Get(ctx,tenant,badVersion);err==nil||found||m!=nil||p!=nil{t.Fatal("malformed runtime was usable")}

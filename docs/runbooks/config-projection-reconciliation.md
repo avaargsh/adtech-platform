@@ -89,8 +89,12 @@ same-tenant projection foreign key and DB digest/size constraints. Writer
 and reader are distinct capabilities without direct table access; the reader
 returns both byte sequences from one read-only MVCC snapshot and restores
 both with canonical codecs. Registry absence and read/verification failure
-are distinct. Trusted SQL writers can store digest-valid noncanonical
-documents, but the Go reader and orchestration reject them. The registry
+are distinct. SQL also checks the manifest's string-valued format, tenant
+and snapshot identity against the row's bound metadata after verifying the
+bounded exact digest. JSONB is used only for that structural validation;
+raw bytes remain immutable. Trusted SQL writers can still store structurally
+correlated, digest-valid noncanonical documents (for example whitespace
+changes), but the Go reader and orchestration reject them. The registry
 does not authenticate the credential revision, verify actual executing code,
 authorize tenants or prevent a compromised trusted SQL capability from
 asserting evidence. It stores no credential values in the supported Go format;
@@ -132,8 +136,7 @@ same runtime hash. No inferred legacy backfill.
 The lookup is historical, not permission to activate. Registry and binding
 authority connections must address the same trusted control database.
 The PG15/16 acceptance adds reconnect recovery after source rollback and
-checks restricted lookup, stale and unbound rejection. No new migration
-number, duplicate manifest table, active pointer or runtime ACK.
+checks restricted lookup, stale and unbound rejection. No duplicate manifest table, active pointer or runtime ACK.
 
 ## Recovery of exact registered generation (config 0005)
 
@@ -158,3 +161,18 @@ The PG15/16 test covers missing accounts, reconnect without caller-held
 target/bytes, exact retries, historical restore and stale rejection, legacy
 distinction including a matching registered hash, trusted malformed bytes,
 permission denials and zero financial drift. No activation authority.
+
+## Standalone runtime registry acceptance
+
+The independent configuration workflow applies the same single migration
+0004, preserving the registered-binding and distinct runtime-role design.
+It exercises actual restricted runtime and partial registry logins in
+PostgreSQL 15 and 16 without provisioning source tables: eight concurrent
+exact writes, independently reopened historical reads, digest and structural
+rejection, exact-byte canonical rejection, direct table/function permission
+denials, and mutation-trigger rejection in the disposable administrator
+session. The existing separate source/control gate still exercises registered
+reconciliation, stale generations and financial invariants. Migration 0004
+is a single V0.3 candidate, not an additional migration alongside the
+registry-only candidate. These checks do not establish tenant authorization
+or a runtime activation capability.

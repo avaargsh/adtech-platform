@@ -163,3 +163,10 @@ does not follow the desired pointer. See the
 The source SQL and legacy trusted binding capabilities remain explicit
 low-level seams; no worker adoption, effective version, domain
 authorization, or durable decision retry loader is implemented.
+
+The convergence gate additionally checks the manifest's structural format,
+tenant and snapshot identity at the trusted SQL put boundary, while keeping
+exact bytes and strict Go restoration. A separate PG15/16 config-only gate
+exercises the runtime writer/reader (without source DB dependencies), eight
+concurrent exact writes, mutation trigger and denied partial-role grants.
+The existing registered-reconciliation gate remains unchanged in purpose.
