@@ -234,3 +234,31 @@ advances without any ACK row. A different tenant can publish while this
 head is held. The fixture asserts source confirmation through the trusted
 controller capability, so the existing source/handler gate is still
 required. This test adds no activation or source schema change.
+
+## Effective runtime activation (config 0007 candidate)
+
+The effective head is distinct from desired publication and from handler
+serving state. An explicit trusted activation operation names the desired
+generation, exact snapshot and runtime hashes, expected previous effective
+generation, and a nonempty unique set of 1–32 worker incarnation IDs.
+The control transaction locks the same publication head as publication and
+ACK, requires the exact registered/confirmed binding and each named worker's
+immutable ACK, records the operation and worker evidence using foreign keys,
+and advances the separate effective head atomically. The same current
+operation and normalized worker set are idempotent; conflicting operations,
+CAS conflicts and stale-generation attempts fail closed. A new desired
+publication leaves the old effective head unchanged until a new activation.
+A rollback is a new increasing generation using the old immutable bytes,
+never a pointer rewind. A restricted runtime reader restores the exact
+effective manifest and projection in one read snapshot, not the current desired.
+
+The activator role cannot directly mutate the receipt, worker evidence or
+head. The typed entry revalidates canonical bound content; direct trusted
+SQL can still assert operation authority and worker metadata. The list is
+an explicitly supplied required set, not independently discovered worker
+membership/quorum or identity authentication. ACK is not continuous health.
+The effective pointer does not grant permission to serve, fence in-flight
+requests, or modify a live handler. No CLI/Compose, source schema, or trading
+runtime changes. PG15/16 gate exercises partial ACK refusal, CAS and exact
+retry, transaction rollback, observed lock overlap, historical rollback via
+new generation, role isolation and zero financial drift.
