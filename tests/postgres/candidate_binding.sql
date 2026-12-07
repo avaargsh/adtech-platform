@@ -33,8 +33,10 @@ BEGIN
    PERFORM adtech_budget.reserve_candidate('candidate','c','legacy','i','USD',10,'v1','dsp','bid');
    RAISE EXCEPTION 'unbound legacy reservation claimed';
  EXCEPTION WHEN unique_violation THEN NULL; END;
- IF adtech_budget.release('candidate','c','a','i') <> 'released' OR
-    adtech_budget.reserve_candidate('candidate','c','a','i','USD',100,'v1','dsp','bid') <> 'released' THEN
+ IF adtech_budget.release('candidate','c','a','i') <> 'released' THEN
+   RAISE EXCEPTION 'release failed';
+ END IF;
+ IF adtech_budget.reserve_candidate('candidate','c','a','i','USD',100,'v1','dsp','bid') <> 'released' THEN
    RAISE EXCEPTION 'released replay reopened';
  END IF;
  IF adtech_budget.reserve_candidate('candidate','c','bill','i','USD',123,'v1','dsp','bid') <> 'reserved' THEN
