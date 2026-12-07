@@ -21,6 +21,7 @@ type Metrics struct {
 	AUC     float64 `json:"auc"`
 	LogLoss float64 `json:"log_loss"`
 	Brier   float64 `json:"brier"`
+	Calibration Calibration `json:"calibration"`
 }
 type Evaluation struct {
 	Split    string  `json:"split"`
@@ -182,6 +183,9 @@ func metrics(p []float64, y []bool) (Metrics, error) {
 	m.AUC = wins / (float64(pos) * float64(len(p)-pos))
 	m.LogLoss /= float64(len(p))
 	m.Brier /= float64(len(p))
+	cal, err := calibration(p, y)
+	if err != nil { return Metrics{}, err }
+	m.Calibration = cal
 	return m, nil
 }
 func evaluate(m Model, s contextdata.Split, cvr bool) (Evaluation, error) {
