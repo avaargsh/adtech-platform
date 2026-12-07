@@ -14,7 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/avaargsh/adtech-platform/internal/auction"
 	"github.com/avaargsh/adtech-platform/internal/configsnapshot"
+	"github.com/avaargsh/adtech-platform/internal/decision"
 	_ "github.com/lib/pq"
 )
 
@@ -39,6 +41,18 @@ func TestPostgresRegisteredPolicyRuntime(t *testing.T) {
 	if os.Getenv("ADTECH_REGISTERED_RUNTIME_TEST") != "1" {
 		t.Skip("explicit disposable two-database runtime integration required")
 	}
+	testPostgresRegisteredPolicyRuntime(t, false)
+}
+
+func TestPostgresHistoricalDecisionRuntime(t *testing.T) {
+	if os.Getenv("ADTECH_HISTORICAL_RUNTIME_TEST") != "1" {
+		t.Skip("explicit disposable decision recovery integration required")
+	}
+	testPostgresRegisteredPolicyRuntime(t, true)
+}
+
+func testPostgresRegisteredPolicyRuntime(t *testing.T, decisionLookup bool) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	open := func(name string) *sql.DB {
@@ -76,7 +90,8 @@ func TestPostgresRegisteredPolicyRuntime(t *testing.T) {
 	controller, err := configsnapshot.NewProjectionReconciler(open("ADTECH_PROJECTION_CONTROLLER_DSN"), reader, installer, verifier)
 	if err != nil { t.Fatal(err) }
 	trader, delivery, billing := open("ADTECH_POLICY_GATEWAY_TRADER_DSN"), open("ADTECH_POLICY_DELIVERY_DSN"), open("ADTECH_POLICY_BILLING_DSN")
-	const tenant = "registered-prepared-runtime-go"
+	tenant := "registered-prepared-runtime-go"
+	if decisionLookup { tenant = "decision-history-runtime-go" }
 	if _, err := admin.ExecContext(ctx, "INSERT INTO adtech_budget.account(tenant_id,campaign_id,currency,limit_nano) VALUES ($1,'campaign','USD',1000)", tenant); err != nil { t.Fatal(err) }
 
 	mock, err := MockDSP("USD", "0.000101")
@@ -129,7 +144,7 @@ func TestPostgresRegisteredPolicyRuntime(t *testing.T) {
 		Authorized bool `json:"delivery_authorized"`
 		Price int64 `json:"price_micro_cpm"`
 	}
-	auction := func(h http.Handler, wantStatus int) outcome {
+	sendAuction := func(h http.Handler, wantStatus int) outcome {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, "/v1/auction", strings.NewReader(`{"auction_id":"a","impression_id":"i","currency":"USD","floor":0.000001}`)).WithContext(ctx)
 		req.Header.Set("Content-Type", "application/json")
@@ -143,7 +158,7 @@ func TestPostgresRegisteredPolicyRuntime(t *testing.T) {
 		return result
 	}
 
-	grant := auction(build(rr, firstVersion, "rev1"), http.StatusOK)
+	grant := sendAuction(build(rr, firstVersion, "rev1"), http.StatusOK)
 	if grant.Status != "DELIVERY_AUTHORIZED" || !grant.Authorized || grant.Authorization == "" || grant.Price != 101 || calls.Load() != 1 {
 		t.Fatalf("unexpected synthetic authorization %+v calls=%d", grant, calls.Load())
 	}
@@ -154,7 +169,7 @@ func TestPostgresRegisteredPolicyRuntime(t *testing.T) {
 	if err != nil || !found || confirmation.Generation != 2 || confirmation.RuntimeVersion != secondVersion {
 		t.Fatalf("unexpected current projection confirmation %+v %v %v", confirmation, found, err)
 	}
-	auction(build(rr, secondVersion, "rev2"), http.StatusServiceUnavailable)
+	sendAuction(build(rr, secondVersion, "rev2"), http.StatusServiceUnavailable)
 	if calls.Load() != 1 { t.Fatal("conflicting runtime re-auctioned") }
 
 	// Close the original runtime-reader pool and use a new independent
@@ -166,7 +181,39 @@ func TestPostgresRegisteredPolicyRuntime(t *testing.T) {
 	if err := admin.QueryRowContext(ctx, "SELECT config_version,bidder_id,campaign_id,contract_version FROM adtech_budget.auction_decision WHERE tenant_id=$1", tenant).Scan(&recordedVersion, &bidder, &campaign, &contract); err != nil || recordedVersion != firstVersion || bidder != "mock" || campaign != "campaign" || contract != "contract-v2" {
 		t.Fatalf("decision identity mismatch: %v", err)
 	}
-	if replay := auction(build(fresh, recordedVersion, "rev1"), http.StatusOK); replay != grant || calls.Load() != 1 {
+	var historicalHandler http.Handler
+	if decisionLookup {
+		// The fixture above verifies persisted state, but the recovery API is
+		// given only normalized request identity and two restricted readers.
+		sourceReaderDB := open("ADTECH_HISTORICAL_READER_DSN")
+		history, err := decision.NewHistoricalReader(sourceReaderDB)
+		if err != nil { t.Fatal(err) }
+		request := decision.HistoricalRequest{TenantID:tenant,AuctionID:"a",ImpressionID:"i",Auction:auction.Request{Currency:"USD",Floor:1}}
+		bad := request; bad.Auction.Floor++
+		if p,found,err:=PrepareHistoricalDecisionRuntime(ctx,bad,history,fresh,resolve("rev1"));p!=nil||found||err==nil||resolutions!=2{t.Fatal("changed request reached credentials")}
+		bad=request;bad.Auction.Currency="EUR"
+		if p,found,err:=PrepareHistoricalDecisionRuntime(ctx,bad,history,fresh,resolve("rev1"));p!=nil||found||err==nil||resolutions!=2{t.Fatal("changed currency reached credentials")}
+		bad=request;bad.AuctionID="absent"
+		if p,found,err:=PrepareHistoricalDecisionRuntime(ctx,bad,history,fresh,resolve("rev1"));p!=nil||found||err!=nil||resolutions!=2{t.Fatal("missing decision was not clean absence")}
+		bad=request;bad.TenantID="another-tenant"
+		if p,found,err:=PrepareHistoricalDecisionRuntime(ctx,bad,history,fresh,resolve("rev1"));p!=nil||found||err!=nil||resolutions!=2{t.Fatal("other tenant lookup crossed key boundary")}
+		// A committed decision with no matching registry record is an error,
+		// not permission to choose a currently available manifest.
+		fixtureStore,err:=decision.New(trader)
+		if err!=nil{t.Fatal(err)}
+		if _,err:=fixtureStore.Record(ctx,decision.Request{TenantID:bad.TenantID,AuctionID:bad.AuctionID,ImpressionID:bad.ImpressionID,Auction:bad.Auction,ConfigVersion:firstVersion},nil);err!=nil{t.Fatal(err)}
+		if p,found,err:=PrepareHistoricalDecisionRuntime(ctx,bad,history,fresh,resolve("rev1"));p!=nil||found||err==nil||resolutions!=2{t.Fatal("missing registry record was treated as absence")}
+		if p,found,err:=PrepareHistoricalDecisionRuntime(ctx,request,history,rr,resolve("rev1"));p!=nil||found||err==nil||resolutions!=2{t.Fatal("unavailable control registry was treated as absence")}
+		p,found,err:=PrepareHistoricalDecisionRuntime(ctx,request,history,fresh,resolve("rev1"))
+		if err!=nil||!found||p==nil||p.config.Version!=firstVersion{t.Fatalf("historical decision preparation failed: %v %v",found,err)}
+		historicalHandler,err=p.BuildHandler(ctx,trader,delivery,billing)
+		if err!=nil{t.Fatal(err)}
+		if err:=sourceReaderDB.Close();err!=nil{t.Fatal(err)}
+		if p,found,err:=PrepareHistoricalDecisionRuntime(ctx,request,history,fresh,resolve("rev1"));p!=nil||found||err==nil||resolutions!=3{t.Fatal("closed decision reader was treated as absence")}
+	} else {
+		historicalHandler=build(fresh, recordedVersion, "rev1")
+	}
+	if replay := sendAuction(historicalHandler, http.StatusOK); replay != grant || calls.Load() != 1 {
 		t.Fatalf("historical replay mismatch %+v calls=%d", replay, calls.Load())
 	}
 	if resolutions != 3 { t.Fatalf("unexpected credential resolution count %d", resolutions) }
