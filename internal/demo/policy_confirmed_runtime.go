@@ -57,5 +57,18 @@ func PrepareConfirmedPolicyRuntime(ctx context.Context, tenant string, generatio
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	p.confirmedIdentity = &configsnapshot.RuntimeACKTarget{Tenant: tenant, Generation: generation, SnapshotVersion: s.Version(), RuntimeVersion: m.Version()}
 	return p, nil
+}
+
+// Acknowledge records the exact confirmed preparation identity. The worker
+// identifiers are trusted inputs, not authenticated identities. The database
+// rejects a superseded generation; the returned receipt is not serving permission.
+func (p *PreparedPolicyRuntime) Acknowledge(ctx context.Context, writer *configsnapshot.RuntimeACKWriter, worker, incarnation string) (configsnapshot.RuntimeACKReceipt, error) {
+	if p == nil || p.confirmedIdentity == nil || writer == nil {
+		return configsnapshot.RuntimeACKReceipt{}, errors.New("missing confirmed preparation or ACK authority")
+	}
+	target := *p.confirmedIdentity
+	target.WorkerID, target.Incarnation = worker, incarnation
+	return writer.Record(ctx, target)
 }

@@ -28,6 +28,7 @@ type CredentialResolver func(context.Context, CredentialReference) (CredentialMa
 // an activation receipt, readiness ACK, active-generation check or listener.
 type PreparedPolicyRuntime struct {
 	config PolicyConfig
+	confirmedIdentity *configsnapshot.RuntimeACKTarget
 }
 
 // PreparePolicyRuntime derives all runtime settings from the exact verified

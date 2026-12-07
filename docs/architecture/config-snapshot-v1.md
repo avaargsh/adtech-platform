@@ -251,3 +251,19 @@ no billing and zero drift. The test intentionally invokes staged handlers
 in-process; it is not a real deployment or traffic cutover. Historical
 binding lookup and direct preparation remain trusted recovery primitives,
 not authorization to serve new auctions under a stale configuration.
+
+## Durable worker preparation ACK (control migration 0006, candidate)
+
+The worker ACK writer records an exact registered and confirmed generation,
+worker identity and process incarnation in the control database. The same
+publication_head row lock serializes ACK with publication; stale writes,
+including exact retries, fail closed. Exact current retries return the first
+server timestamp. The reader resolves immutable historical receipts only.
+Both roles are separate from publisher, reconciler and runtime registry
+roles; no source or financial schema is changed.
+
+Only the confirmed preparation path attaches the exact identity used by
+PreparedPolicyRuntime.Acknowledge. The lower-level writer remains a trusted
+assertion capability. ACK is not attestation, worker authentication, liveness,
+source health, effective configuration, or authorization to serve. No active
+pointer, rollout, traffic cutover or secret values are introduced.
