@@ -18,7 +18,12 @@ import (
 
 // Exercise real handler construction and durable request replay in a
 // disposable source database. No traffic cutover, ACK or production spend.
-func TestPostgresPreparedPolicyRuntime(t *testing.T) {
+func TestPostgresPreparedPolicyRuntime(t *testing.T) { exercisePreparedPolicyRuntime(t,false) }
+
+func TestPostgresRegisteredPreparedPolicyRuntime(t *testing.T) { exercisePreparedPolicyRuntime(t,true) }
+
+func exercisePreparedPolicyRuntime(t *testing.T, registered bool) {
+	t.Helper()
 	if os.Getenv("ADTECH_PREPARED_RUNTIME_TEST") != "1" { t.Skip("explicit disposable runtime integration required") }
 	ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second);defer cancel()
 	open:=func(name string)*sql.DB{
@@ -33,7 +38,8 @@ func TestPostgresPreparedPolicyRuntime(t *testing.T) {
 	installer,err:=configsnapshot.NewPolicyInstaller(open("ADTECH_POLICY_INSTALLER_DSN"));if err!=nil{t.Fatal(err)}
 	verifier,err:=configsnapshot.NewPolicyVerifier(open("ADTECH_POLICY_VERIFIER_DSN"));if err!=nil{t.Fatal(err)}
 	trader,delivery,billing:=open("ADTECH_POLICY_GATEWAY_TRADER_DSN"),open("ADTECH_POLICY_DELIVERY_DSN"),open("ADTECH_POLICY_BILLING_DSN")
-	const tenant="prepared-runtime-go"
+	tenant:="prepared-runtime-go"
+	if registered { tenant="registered-prepared-runtime-go" }
 	if _,err:=admin.ExecContext(ctx,"INSERT INTO adtech_budget.account(tenant_id,campaign_id,currency,limit_nano) VALUES ($1,'campaign','USD',1000)",tenant);err!=nil{t.Fatal(err)}
 	mock,err:=MockDSP("USD","0.000101");if err!=nil{t.Fatal(err)}
 	var calls atomic.Int32
@@ -45,14 +51,30 @@ func TestPostgresPreparedPolicyRuntime(t *testing.T) {
 	first,err:=configsnapshot.CompileRuntime(s,d);if err!=nil{t.Fatal(err)}
 	d.CredentialRevision="rev2"
 	second,err:=configsnapshot.CompileRuntime(s,d);if err!=nil{t.Fatal(err)}
-	for _,m:=range []*configsnapshot.RuntimeManifest{first,second}{
-		if n,err:=installer.InstallVerified(ctx,m,s);err!=nil||n!=1{t.Fatalf("install %d %v",n,err)}
-		if n,err:=verifier.Verify(ctx,m.Version(),s);err!=nil||n!=1{t.Fatalf("readback %d %v",n,err)}
+	if registered {
+		writer,err:=configsnapshot.NewRegistryWriter(open("ADTECH_PROJECTION_WRITER_DSN"));if err!=nil{t.Fatal(err)}
+		reader,err:=configsnapshot.NewRegistryReader(open("ADTECH_PROJECTION_READER_DSN"));if err!=nil{t.Fatal(err)}
+		publisher,err:=configsnapshot.NewPublisher(open("ADTECH_PROJECTION_PUBLISHER_DSN"));if err!=nil{t.Fatal(err)}
+		rw,err:=configsnapshot.NewRuntimeRegistryWriter(open("ADTECH_RUNTIME_WRITER_DSN"));if err!=nil{t.Fatal(err)}
+		rr,err:=configsnapshot.NewRuntimeRegistryReader(open("ADTECH_RUNTIME_READER_DSN"));if err!=nil{t.Fatal(err)}
+		controller,err:=configsnapshot.NewProjectionReconciler(open("ADTECH_PROJECTION_CONTROLLER_DSN"),reader,installer,verifier);if err!=nil{t.Fatal(err)}
+		if err:=writer.Put(ctx,s);err!=nil{t.Fatal(err)}
+		for i,m:=range []*configsnapshot.RuntimeManifest{first,second}{
+			if err:=rw.Put(ctx,m,s);err!=nil{t.Fatal(err)}
+			op:="first";if i==1{op="second"}
+			g,err:=publisher.Request(ctx,op,int64(i),s);if err!=nil||g!=int64(i+1){t.Fatalf("publish %d %v",g,err)}
+			if err:=controller.ReconcileRegistered(ctx,tenant,g,s.Version(),m.Version(),rr);err!=nil{t.Fatal(err)}
+		}
+	} else {
+		for _,m:=range []*configsnapshot.RuntimeManifest{first,second}{
+			if n,err:=installer.InstallVerified(ctx,m,s);err!=nil||n!=1{t.Fatalf("install %d %v",n,err)}
+			if n,err:=verifier.Verify(ctx,m.Version(),s);err!=nil||n!=1{t.Fatalf("readback %d %v",n,err)}
+		}
 	}
-	build:=func(m *configsnapshot.RuntimeManifest,revision string)http.Handler{
+	build:=func(m *configsnapshot.RuntimeManifest,projection *configsnapshot.Snapshot,revision string)http.Handler{
 		t.Helper()
 		ref:=CredentialReference{Tenant:tenant,KeyID:"producer-A_1",Revision:revision}
-		p,err:=PreparePolicyRuntime(ctx,tenant,m.Version(),m,s,func(_ context.Context,got CredentialReference)(CredentialMaterial,error){
+		p,err:=PreparePolicyRuntime(ctx,tenant,m.Version(),m,projection,func(_ context.Context,got CredentialReference)(CredentialMaterial,error){
 			if got!=ref{t.Fatal("unexpected credential revision")}
 			secret:=[]byte(strings.Repeat("a",32));if revision=="rev2"{secret=[]byte(strings.Repeat("b",32))}
 			return CredentialMaterial{Reference:got,Secret:secret},nil
@@ -77,17 +99,30 @@ func TestPostgresPreparedPolicyRuntime(t *testing.T) {
 		if wantStatus==http.StatusOK{if err:=json.Unmarshal(w.Body.Bytes(),&result);err!=nil{t.Fatal(err)}}
 		return result
 	}
-	h:=build(first,"rev1")
+	h:=build(first,s,"rev1")
 	grant:=auction(h,http.StatusOK)
 	if grant.Status!="DELIVERY_AUTHORIZED"||!grant.Authorized||grant.Authorization==""||grant.Price!=101||calls.Load()!=1{t.Fatalf("unexpected synthetic authorization %+v calls=%d",grant,calls.Load())}
 	// A valid, independently installed newer manifest cannot replay an
 	// existing immutable decision under a different runtime digest.
-	auction(build(second,"rev2"),http.StatusServiceUnavailable)
+	auction(build(second,s,"rev2"),http.StatusServiceUnavailable)
 	if calls.Load()!=1{t.Fatal("conflicting runtime re-auctioned")}
 	// Reconstruct from exact original canonical bytes, not current tuning
 	// settings, and recover the previously committed authorization.
-	old,err:=configsnapshot.RestoreRuntime(s,tenant,first.Version(),first.Canonical());if err!=nil{t.Fatal(err)}
-	if replay:=auction(build(old,"rev1"),http.StatusOK);replay!=grant||calls.Load()!=1{t.Fatalf("historical replay mismatch %+v calls=%d",replay,calls.Load())}
+	var old *configsnapshot.RuntimeManifest
+	projection:=s
+	if registered {
+		// New restricted connection: no canonical input or runtime digest passed
+		// to the recovery lookup. Historical identity is not activation authority.
+		var decisionVersion string
+		if err:=admin.QueryRowContext(ctx,"SELECT config_version FROM adtech_budget.auction_decision WHERE tenant_id=$1",tenant).Scan(&decisionVersion);err!=nil{t.Fatal(err)}
+		fresh,err:=configsnapshot.NewRuntimeRegistryReader(open("ADTECH_RUNTIME_READER_DSN"));if err!=nil{t.Fatal(err)}
+		var found bool
+		old,projection,found,err=fresh.BoundRuntime(ctx,tenant,1)
+		if err!=nil||!found||old==nil||projection==nil||old.Version()!=decisionVersion||decisionVersion!=first.Version(){t.Fatalf("historical bound restore %v %v",found,err)}
+	} else {
+		old,err=configsnapshot.RestoreRuntime(s,tenant,first.Version(),first.Canonical());if err!=nil{t.Fatal(err)}
+	}
+	if replay:=auction(build(old,projection,"rev1"),http.StatusOK);replay!=grant||calls.Load()!=1{t.Fatalf("historical replay mismatch %+v calls=%d",replay,calls.Load())}
 	var version,bidder,campaign,contract string
 	if err:=admin.QueryRowContext(ctx,"SELECT config_version,bidder_id,campaign_id,contract_version FROM adtech_budget.auction_decision WHERE tenant_id=$1",tenant).Scan(&version,&bidder,&campaign,&contract);err!=nil||version!=first.Version()||bidder!="mock"||campaign!="campaign"||contract!="contract-v2"{t.Fatalf("decision identity mismatch: %v",err)}
 	var reserved,consumed,decisions,grants,journal int64

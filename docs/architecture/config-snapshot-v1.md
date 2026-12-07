@@ -206,3 +206,14 @@ bytes recovers the original delivery grant with one total DSP call, one
 reservation (101 synthetic nano), no billing and zero reconciliation drift.
 This is in-process reconstruction, not evidence of registry persistence,
 server restart, rollout/activation, remote secret service, or live spend.
+
+## Registered runtime materialization integration (candidate)
+
+The combined PG15/16 gate retains the source-only replay test and adds a
+registered variant using separate restricted control and source connections.
+It publishes and reconciles two generations, constructs the runtime, then
+restores generation one from a fresh registry connection without supplying
+canonical bytes or runtime digest. The restored version must match the
+immutable decision's recorded version; replay must return the original
+grant with one total DSP call, one reservation and no billing. This remains
+a synthetic historical reconstruction test, not activation or process restart.
