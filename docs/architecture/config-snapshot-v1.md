@@ -149,3 +149,39 @@ transaction is implemented here. Before rollout, retain historical
 configuration and recover decisions using their original exact version;
 a retry with a conflicting configuration must fail closed rather than
 re-auction. The manifest is not proof that a running process adopted it.
+
+## Synthetic runtime materialization (candidate)
+
+The v1 manifest producer key ID now shares the actual signed impression
+ingress contract: 1–64 ASCII letters, digits, hyphen or underscore. The
+earlier draft compiler accepted some IDs that the runtime could not load;
+this candidate rejects those before installation. Canonical bytes and hashes
+for already supported IDs are unchanged. No released runtime format is
+altered.
+
+`PreparePolicyRuntime` restores the exact trusted tenant/runtime digest and
+partial snapshot before resolving the named credential revision. A trusted
+resolver returns matching tenant, key ID and revision plus the secret;
+mismatches or invalid secret size fail closed. Secret bytes are copied
+into process memory and are not in the manifest, and resolver errors are
+sanitized. This is not proof that the provider supplied the genuine secret
+for that revision; the resolver and its revision provenance remain trusted.
+The prepared object derives all supported `PolicyConfig` fields from the
+verified artifacts without caller overrides. Publisher, fee and TTL remain
+authoritative source policy fields, not additional runtime tuning inputs.
+
+`BuildHandler` constructs the existing local synthetic runtime (including
+the decision version equal to the runtime digest). It does not start a
+listener, enable traffic, consult an effective version, or send a runtime
+ACK. A trusted lifecycle owner still has to gate serving against the current
+generation and independently verified source evidence. The existing direct
+trusted PolicyTrading path and V0.2 CLI/Compose remain unchanged.
+
+The PG15/16 disposable source integration constructs a handler with real
+restricted pools and a loopback mock DSP, issues one synthetic auction,
+then verifies an independently installed different runtime digest cannot
+re-auction that decision. Reconstructing the old manifest from its exact
+bytes recovers the original delivery grant with one total DSP call, one
+reservation (101 synthetic nano), no billing and zero reconciliation drift.
+This is in-process reconstruction, not evidence of registry persistence,
+server restart, rollout/activation, remote secret service, or live spend.
