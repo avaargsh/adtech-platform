@@ -81,6 +81,53 @@ existence is not checked during draft registration: the existing source
 `install_policy_projection` transaction checks every account/currency pair
 before staging delivery-policy rows.
 
+## Observe account compatibility before requesting publication
+
+Use a dedicated config reader and the existing independent source
+`adtech_budget_auditor` login (not a trader, owner, or mixed budget role).
+Point the reader at the configuration database and the auditor at the
+corresponding source database. Supply the exact trusted tenant and version
+from the registration acknowledgement; the command does not accept a local
+draft in place of registered bytes.
+
+```sh
+go build -o /tmp/adtech-campaign-preflight ./cmd/adtech-campaign-preflight
+ADTECH_CONFIG_READER_DSN="$CONFIG_READER_DSN" \
+ADTECH_CAMPAIGN_AUDITOR_DSN="$SOURCE_AUDITOR_DSN" \
+  /tmp/adtech-campaign-preflight -tenant preview -version "$SNAPSHOT_VERSION"
+```
+
+The report contains the tenant, exact snapshot version, source transaction
+observation time, `all_matched`, and at most 32 checks sorted by campaign ID
+(one check per distinct campaign, regardless of bidder count). Each check
+contains only the campaign, expected currency and one of:
+
+- `MATCHED`: account exists for that tenant and its currency matches.
+- `MISSING_ACCOUNT`: no account for that exact tenant and campaign.
+- `CURRENCY_MISMATCH`: account exists but currency does not match.
+
+The observed source currency, balances and credentials are not returned.
+All checks share a single repeatable-read, read-only source transaction;
+lookup errors (including absent/unrestorable registered bytes), identity
+failure and query/commit failure return no report. The overall operation is
+bounded by 15 seconds. The binary exits 0 for all matched, 3 for a completed
+report with at least one mismatch/missing account, 1 for an operational
+failure, and 2 for invalid arguments. Use the compiled binary rather than
+`go run` if the caller needs the precise process exit status.
+
+The existing auditor role has broader cross-tenant read access; this
+command is **not a tenant-facing API**. Its independent-login check rejects
+privileged/mixed built-in budget roles, not all possible deployment ACL
+drift. Operators must provision the two trusted read capabilities and ensure
+the intended source/control database pairing. No new role privileges are
+granted.
+
+A matching report is an observation, not permission to publish, install,
+activate, trade or bill, and says nothing about available budget (including
+zero-limit accounts). There is no cross-database atomic proof; accounts may
+change after observation. The source-side installation transaction must
+still check exact account and currency under its own locks.
+
 ## Boundaries
 
 - No new table, migration, registry, active pointer or schema authority.
@@ -91,7 +138,7 @@ before staging delivery-policy rows.
 - A registered manifest alone is not permission to serve. The existing
   explicit publication, source projection, worker ACK and activation chain
   remains authoritative.
-- Neither authoring command is part of the serving image. Existing product
+- None of the three campaign commands is part of the serving image. Existing product
   binaries, source schema 17, control schema 7 and consumer schema 1 are
   unchanged.
 - Tenant ownership, user authentication and business-object authorization
