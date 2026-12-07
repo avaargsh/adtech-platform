@@ -1,0 +1,175 @@
+name: PostgreSQL budget integration
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        version: ['15', '16']
+    services:
+      postgres:
+        image: postgres:${{ matrix.version }}
+        env:
+          POSTGRES_USER: adtech
+          POSTGRES_PASSWORD: test-only
+          POSTGRES_DB: adtech_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U adtech -d adtech_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: adtech
+      PGPASSWORD: test-only
+      PGDATABASE: adtech_test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PostgreSQL client
+        run: |
+          if ! command -v psql >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+      - name: Migrate and validate sequential transactions
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'SELECT version();'
+          psql -X -v ON_ERROR_STOP=1 -f migrations/0001_budget_reservation.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/postgres/budget_reservation.sql
+      - name: Independent connections contend for last budget
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT adtech_budget.reserve('race','c','a1','i','USD',70,'v1')" > "$tmp/a" &
+          a=$!
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT adtech_budget.reserve('race','c','a2','i','USD',70,'v1')" > "$tmp/b" &
+          b=$!
+          wait "$a"
+          wait "$b"
+          printf 'insufficient\nreserved\n' > "$tmp/expected"
+          sort "$tmp/a" "$tmp/b" | diff -u "$tmp/expected" -
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT reserved_nano FROM adtech_budget.account WHERE tenant_id='race' AND campaign_id='c'" | grep -x 70
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reservation WHERE tenant_id='race' AND state='reserved'" | grep -x 1
+      - name: Migrate and validate atomic billing
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f migrations/0002_atomic_billing.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/postgres/atomic_billing.sql
+      - name: Concurrent identical billing events post once
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          sql="SELECT adtech_budget.accept_billable('billing','c','race','i','race-event','pub','v1',1000)"
+          psql -X -At -v ON_ERROR_STOP=1 -c "$sql" > "$tmp/a" &
+          a=$!
+          psql -X -At -v ON_ERROR_STOP=1 -c "$sql" > "$tmp/b" &
+          b=$!
+          wait "$a"
+          wait "$b"
+          grep -x posted "$tmp/a"
+          grep -x posted "$tmp/b"
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.journal WHERE tenant_id='billing' AND event_id='race-event'" | grep -x 1
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.billing_outbox WHERE tenant_id='billing' AND event_id='race-event'" | grep -x 1
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT consumed_nano FROM adtech_budget.account WHERE tenant_id='billing' AND campaign_id='c'" | grep -x 201
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT reserved_nano FROM adtech_budget.account WHERE tenant_id='billing' AND campaign_id='c'" | grep -x 0
+      - name: Verify financial service privilege boundaries
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f migrations/0003_financial_roles.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/postgres/financial_roles.sql
+      - name: Verify independent financial reconciliation and injected drift
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f migrations/0004_reconciliation.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/postgres/reconciliation.sql
+      - name: Replay committed billing after database restart
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -c "SELECT adtech_budget.reserve('roles','c','restart','i','USD',30,'v1')"
+          psql -X -v ON_ERROR_STOP=1 -c "SELECT adtech_budget.accept_billable('roles','c','restart','i','restart-event','pub','v1',1000)" > /dev/null
+          docker restart "${{ job.services.postgres.id }}"
+          for attempt in $(seq 1 30); do
+            if psql -X -At -v ON_ERROR_STOP=1 -c 'SELECT 1' >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          psql -X -At -v ON_ERROR_STOP=1 -c "SET ROLE adtech_budget_biller; SELECT adtech_budget.accept_billable('roles','c','restart','i','restart-event','pub','v1',1000)" | grep -x posted
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.journal WHERE tenant_id='roles' AND event_id='restart-event'" | grep -x 1
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.billing_outbox WHERE tenant_id='roles' AND event_id='restart-event'" | grep -x 1
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT consumed_nano FROM adtech_budget.account WHERE tenant_id='roles' AND campaign_id='c'" | grep -x 130
+          psql -X -At -v ON_ERROR_STOP=1 -c "SET ROLE adtech_budget_auditor; SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
+      - name: Bind trusted auction candidate to reservation
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f migrations/0005_candidate_binding.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/postgres/candidate_binding.sql
+      - name: Concurrent candidate identity conflict
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          psql -X -v ON_ERROR_STOP=1 -c "INSERT INTO adtech_budget.account(tenant_id,campaign_id,currency,limit_nano) VALUES ('candidate-race','c','USD',1000)"
+          for bidder in dsp-a dsp-b; do
+            (
+              if psql -X -At -v ON_ERROR_STOP=1 -c "SET ROLE adtech_budget_trader; SELECT adtech_budget.reserve_candidate('candidate-race','c','a','i','USD',100,'v1','$bidder','bid')" > "$tmp/$bidder.out" 2> "$tmp/$bidder.err"; then
+                grep -x reserved "$tmp/$bidder.out"
+                echo reserved > "$tmp/$bidder.result"
+              else
+                grep -F 'candidate identity conflict' "$tmp/$bidder.err"
+                echo conflict > "$tmp/$bidder.result"
+              fi
+            ) &
+          done
+          wait
+          printf 'conflict\nreserved\n' > "$tmp/expected"
+          sort "$tmp"/*.result | diff -u "$tmp/expected" -
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT reserved_nano FROM adtech_budget.account WHERE tenant_id='candidate-race'" | grep -x 100
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.candidate_binding WHERE tenant_id='candidate-race'" | grep -x 1
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Verify Go reservation adapter using restricted PostgreSQL login
+        env:
+          ADTECH_PG_TRADER_DSN: postgres://adtech_go_trader:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_PG_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_test?sslmode=disable
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_go_trader LOGIN PASSWORD 'test-only' IN ROLE adtech_budget_trader"
+          go mod verify
+          go test -count=1 -v ./internal/reservation ./internal/gateway
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
+      - name: Verify actual lock overlap for consume and release
+        run: bash tests/postgres/terminal_race.sh
+      - name: Verify backend termination before and after commit
+        run: bash tests/postgres/session_failure.sh
+      - name: Verify durable canonical auction decision
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f migrations/0006_auction_decision.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/postgres/auction_decision.sql
+      - name: Concurrent different candidates converge on one decision
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          psql -X -At -v ON_ERROR_STOP=1 -c "SET ROLE adtech_budget_trader; SELECT bidder_id,bid_id,price_micro_cpm FROM adtech_budget.record_auction_decision('decision-race','a','i','USD',100,'cfg1','dsp-a','bid-a','c','v1',1000)" > "$tmp/a" &
+          a=$!
+          psql -X -At -v ON_ERROR_STOP=1 -c "SET ROLE adtech_budget_trader; SELECT bidder_id,bid_id,price_micro_cpm FROM adtech_budget.record_auction_decision('decision-race','a','i','USD',100,'cfg1','dsp-b','bid-b','c','v1',2000)" > "$tmp/b" &
+          b=$!
+          wait "$a"
+          wait "$b"
+          diff -u "$tmp/a" "$tmp/b"
+          grep -Ex 'dsp-a\|bid-a\|1000|dsp-b\|bid-b\|2000' "$tmp/a"
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.auction_decision WHERE tenant_id='decision-race'" | grep -x 1
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reservation WHERE tenant_id='decision-race'" | grep -x 0
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
