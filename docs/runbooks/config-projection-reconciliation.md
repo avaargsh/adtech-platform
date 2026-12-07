@@ -452,3 +452,116 @@ ACLs and the existing source claim/epoch/decision functions enforce the
 source transaction boundary. Provision pool credentials independently; do
 not allow untrusted session role changes or arbitrary SQL. No schema change,
 new role in production bootstrap, real traffic or live funds is introduced.
+
+### Read-only admission reconciliation (schema18 candidate)
+
+Use a separate login inheriting only `adtech_budget_admission_observer`
+with `decision.NewAdmissionObserver(ctx, pool, trustedTenant)`.
+The role has schema USAGE and EXECUTE on exactly two STABLE
+SECURITY DEFINER functions. It cannot read raw tables (including token
+digests), claim, commit, advance source epoch, reserve, authorize or bill.
+A shared capability check verifies the exact effective function and schema
+grants, no other role membership, no direct relation/sequence/column
+access, safe login attributes and no session role switch. Trader and resolver
+use the same catalog policy with separate function allowlists. The observer
+checks at construction and on the actual session of EVERY read-only
+observation transaction, including after pool reconnection. This is not
+continuous revocation; PostgreSQL ACLs remain authoritative. Do not mix
+with trader, auditor, resolver or projector credentials. Tenant is
+a trusted deployment argument, not authenticated by PostgreSQL.
+
+`Lookup(ctx, auctionID, impressionID, auction.Request)` binds the
+normalized currency and integer CPM floor. Mismatch is a conflict
+(SQLSTATE 23505), not missing evidence. No current runtime input is
+required: committed history returns its actual runtime version. Each
+observation uses one source statement snapshot, not an activation lock.
+
+| Observation | Meaning | Operator handling |
+|---|---|---|
+| ABSENT | Neither claim nor decision visible at this snapshot | Not proof a remote DSP was never called; do not bypass admission |
+| UNRESOLVED_CURRENT | Claim present, no decision, current source generation | May be in flight, failed or commit-uncertain; investigate, no retry |
+| UNRESOLVED_STALE | Claim present, no decision, older source generation | Original commit is fenced; retain the claim, no retry |
+| COMMITTED_NO_FILL | Canonical immutable no-fill without a seal receipt | Historical result, no demand |
+| SEALED_NO_DELIVERY | Schema18 canonical no-winner with an exact immutable stale-resolution receipt | Administrative termination, not DSP outcome; no demand |
+| COMMITTED_WINNER | Canonical immutable winner | Use existing exact history-first completion; not a billing receipt |
+
+Generation zero denotes absent epoch/claim or no closure. For a valid seal `ClaimGeneration < ClosedGeneration <= SourceGeneration`; the immutable closing generation remains pinned after later cutovers. A pre-epoch historical decision
+can be committed without a claim. A database error, cancellation or a
+missing/inconsistent function result yields no observation, never ABSENT.
+Schema18 adds an immutable source-DB insertion time for new claims, distinct
+from commit time or external DSP completion time. Canonical schema17 never
+recorded insertion time: those historical claims retain SQL NULL and appear
+as a zero Go ClaimedAt with a positive ClaimGeneration. Never substitute
+migration time or the observation clock. Exact Lookup still returns their
+state; a missing timestamp is not absence. Clock age alone cannot prove
+abandonment, and no TTL grants permission to reclaim.
+
+`OldestUnresolved(ctx, cutoff, limit)` samples at most 100 unresolved
+claims for that tenant from one source statement snapshot, inclusive
+cutoff, ordered by insertion timestamp and C-collated IDs. Claims of
+unknown age are excluded, as are committed decisions including sealed
+non-delivery. An empty age sample is not evidence that no unresolved
+historical claims exist. Use the separately privileged generation-based
+first-attempt audit or exact request-bound Lookup to investigate them. Operations have a two-second maximum context deadline. Use source-DB time for
+cutoffs. The index assists oldest-first retrieval; output bound does not
+bound rows examined; a full result may be truncated and is not a full
+backlog count. This is an off-path observational API, not an automatic
+sweeper or metrics endpoint. It neither holds a source epoch lock nor
+changes existing rows. Avoid inferring wall-clock ordering across source
+hosts.
+
+The extended PG15/16 source gate checks in-flight/committed/stale states,
+legacy no-fill history, tenant-key isolation, currency/floor conflict,
+uncommitted cutover visibility without blocking, age/size bounded sample,
+independent reader failure, actual denied SQL writes/raw access and injected privilege drift (extra write function, digest-column SELECT, delivery membership).
+Existing assertions remain six claims, five decisions, two grants,
+three mock demand calls, 202 reserved synthetic nano, no consumption,
+journal or drift. Schema16 fingerprints and the existing role contract
+remain unchanged. Canonical schema17 verifies projector and trader role
+contracts. Schema18 is additive: verify independently restricted observer
+and resolver capabilities. A separate real schema17 seed persists one
+current claim, one stale claim, one committed no-fill and a canonical
+winner with one grant. The quiescent schema18 upgrade fingerprints all
+original columns of all 14 preexisting source tables (only the new
+claimed_at column is excluded); every preexisting time stays NULL. The
+post-upgrade phase verifies exact old claim lookup, age-sample exclusion,
+new DB timestamps, an explicit historical seal and replay after a later
+generation, preserved winner/no-fill and zero new demand or financial
+drift. The full source admission/observer fixture then runs on schema18.
+A receipt inconsistent with the claim, epoch or canonical decision is an
+error in the narrow observer. Cross-check tentative, committed and replayed
+seals in the independent resolution fixture, including a rolled-back inconsistent receipt on a winner, pinned claim insertion time and closure generation. Inject extra column access,
+function grant option and a missing required function after observer
+construction; both read APIs fail closed until the exact ACL is restored.
+No production role provisioning,
+automatic timeout recovery, retry, real funds or listener changes. Runtime
+results require exact-head CI.
+
+### Explicit stale first-attempt resolution (synthetic candidate)
+
+Use only for a known normalized claim that must terminate without delivery.
+Do not infer abandonment solely from age, a canceled HTTP response, or an
+unavailable worker. Independently review the original immutable claim and
+current source epoch using authorized audit evidence. Keep the original
+tenant/auction/impression/currency/floor/runtime and claim generation,
+expected current source generation, and unique operation ID. Require the
+source generation to have advanced; do not trigger a config cutover just to
+clear a claim. Use a dedicated resolver login and bounded context with
+`decision.ClaimResolver.Resolve`. No resolver login is provisioned by preview.
+No automation, public listener or CLI runs this write.
+
+- SEALED_NO_DELIVERY: the canonical no-winner and STALE_UNRESOLVED receipt
+  committed atomically. The original token and all new DSP attempts remain
+  barred. Existing history serves terminal NO_FILL; the receipt establishes
+  administrative termination, not DSP outcome.
+- ALREADY_COMMITTED: preserve the existing canonical result. Recover through
+  historical replay; do not attempt a new claim.
+- Unknown/failed response: do not retry demand or change the operation ID.
+  Reconcile exact operation identity using the same resolution call. Conflicts,
+  missing/active claim, stale source expectation, unsafe role or unavailable
+  authority are hard failures. Preserve evidence and escalate rather than
+  bypassing through SQL/manual row edits.
+
+Never use a legacy trader to reserve against a sealed claim; no legacy
+financial cleanup, external settlement or downstream DSP reconciliation is
+provided. Scope remains disposable synthetic fixtures only.

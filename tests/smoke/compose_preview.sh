@@ -118,7 +118,13 @@ echo 'PASS: control/source projection gap denied valid HTTP request with zero DS
 [[ "$(sql "SELECT count(*) FROM adtech_budget.auction_admission_epoch WHERE tenant_id='preview'")" == 1 ]]
 [[ "$(sql "SELECT count(*) FROM adtech_budget.auction_admission_epoch WHERE tenant_id='preview' AND generation=1 AND worker_ids=ARRAY['preview-worker']")" == 1 ]]
 [[ "$(sql "SELECT pg_has_role('preview_trader','adtech_budget_fenced_trader','USAGE') AND NOT pg_has_role('preview_trader','adtech_budget_trader','MEMBER')")" == t ]]
-[[ "$(sql "SELECT schema_version FROM public.preview_bootstrap WHERE ready")" == 17 ]]
+[[ "$(sql "SELECT schema_version FROM public.preview_bootstrap WHERE ready")" == 18 ]]
+[[ "$(config_sql "SELECT schema_version FROM public.preview_config_bootstrap WHERE ready")" == 8 ]]
+[[ "$(config_sql "SELECT count(*) FROM adtech_config.worker_incarnation_lease")" == 0 ]]
+# Installing the optional lease schema is not a license to serve or renew.
+# The current fixed-generation preview provisions no worker-lease login.
+[[ "$(config_sql "SELECT count(*) FROM pg_roles WHERE rolcanlogin AND rolname LIKE 'preview_%' AND (pg_has_role(oid,'adtech_config_worker_lease_controller','MEMBER') OR pg_has_role(oid,'adtech_config_worker_lease_reader','MEMBER'))")" == 0 ]]
+
 docker compose --profile monitoring up -d --no-build prometheus
 client prometheus
 grant=$(client authorize-race paid)
@@ -184,10 +190,10 @@ client prometheus
 # DB volume restart must retain the committed ledger, not reinitialize.
 docker compose restart db config
 for _ in $(seq 1 30); do
-  if [[ "$(sql "SELECT ready AND schema_version=17 FROM public.preview_bootstrap" 2>/dev/null || true)" == t && "$(config_sql "SELECT ready AND schema_version=7 FROM public.preview_config_bootstrap" 2>/dev/null || true)" == t ]]; then break; fi
+  if [[ "$(sql "SELECT ready AND schema_version=18 FROM public.preview_bootstrap" 2>/dev/null || true)" == t && "$(config_sql "SELECT ready AND schema_version=8 FROM public.preview_config_bootstrap" 2>/dev/null || true)" == t ]]; then break; fi
   sleep 1
 done
-[[ "$(config_sql "SELECT ready AND schema_version=7 FROM public.preview_config_bootstrap")" == t ]]
+[[ "$(config_sql "SELECT ready AND schema_version=8 FROM public.preview_config_bootstrap")" == t ]]
 docker compose restart policy
 client ready
 [[ "$(sql "SELECT reserved_nano||':'||consumed_nano FROM adtech_budget.account WHERE tenant_id='preview'")" == 0:101 ]]
@@ -203,7 +209,7 @@ if diagnostic=$(docker run --rm --network none --read-only --entrypoint bash \
   postgres:16-bookworm /bootstrap.sh 2>&1); then
   echo 'consumer bootstrap accepted source migrations' >&2; exit 1
 fi
-[[ "$diagnostic" == 'Preview consumer migration count mismatch: expected 1, found 17' ]]
+[[ "$diagnostic" == 'Preview consumer migration count mismatch: expected 1, found 18' ]]
 docker compose --profile delivery up -d --wait --wait-timeout 120 --no-build consumer
 # An already initialized volume must still reject incomplete credentials
 # before attempting a migration or emitting a password value.
