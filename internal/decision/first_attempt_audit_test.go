@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/avaargsh/adtech-platform/internal/auction"
 	"github.com/lib/pq"
 )
 
@@ -38,7 +39,7 @@ func TestFirstAttemptAuditValidation(t *testing.T) {
 }
 
 func TestPostgresFirstAttemptAudit(t *testing.T){
-	if os.Getenv("ADTECH_FIRST_ATTEMPT_AUDIT_TEST")!="1"{t.Skip("explicit disposable schema17 source audit required")}
+	if os.Getenv("ADTECH_FIRST_ATTEMPT_AUDIT_TEST")!="1"{t.Skip("explicit disposable schema18 source audit required")}
 	// The gate runs after the actual source and converged router fixtures.
 	ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second)
 	defer cancel()
@@ -53,6 +54,17 @@ func TestPostgresFirstAttemptAudit(t *testing.T){
 	admin,db,trader:=open("ADTECH_POLICY_INSTALL_ADMIN_DSN"),open("ADTECH_FIRST_ATTEMPT_AUDIT_DSN"),open("ADTECH_SOURCE_FENCED_TRADER_DSN")
 	audit,err:=NewFirstAttemptAuditReader(db);if err!=nil{t.Fatal(err)}
 	const tenant="source-auction-admission-go"
+	observerDB:=open("ADTECH_ADMISSION_OBSERVER_DSN")
+	observer,err:=NewAdmissionObserver(ctx,observerDB,tenant)
+	if err!=nil{t.Fatal(err)}
+	narrowAudit,err:=NewFirstAttemptAuditReader(observerDB);if err!=nil{t.Fatal(err)}
+	if p,err:=narrowAudit.List(ctx,FirstAttemptAuditQuery{TenantID:tenant,Limit:1});err==nil||!p.ObservedAt.IsZero()||len(p.Entries)!=0{t.Fatal("observer granted broad audit")}
+	if _,err:=NewAdmissionObserver(ctx,db,tenant);err==nil{t.Fatal("auditor accepted as narrow observer")}
+	observe:=func(id,impression string,want AdmissionState){
+		t.Helper()
+		r,err:=observer.Lookup(ctx,id,impression,auction.Request{Currency:"USD",Floor:1})
+		if err!=nil||r.State!=want{t.Fatalf("exact observation %+v %v want %s",r,err,want)}
+	}
 	q:=FirstAttemptAuditQuery{TenantID:tenant,Limit:2}
 	want:=[]struct{id string;state FirstAttemptAuditState;generation int64}{
 		{"claim-race",FirstAttemptCommittedNoFill,1},
@@ -110,6 +122,13 @@ func TestPostgresFirstAttemptAudit(t *testing.T){
 	stateOf(FirstAttemptAuditKey{"audit-identity","i"},FirstAttemptIdentityConflict)
 	stateOf(FirstAttemptAuditKey{"audit-runtime","i"},FirstAttemptIdentityConflict)
 	stateOf(FirstAttemptAuditKey{"audit-unsupported","i"},FirstAttemptUnsupportedRuntime)
+	for _,x:=range []struct{id,code string}{
+		{"audit-identity","23505"},{"audit-runtime","23514"},{"audit-unsupported","23514"},
+	}{
+		got,err:=observer.Lookup(ctx,x.id,"i",auction.Request{Currency:"USD",Floor:1})
+		var e *pq.Error
+		if got.State!=""||!errors.As(err,&e)||string(e.Code)!=x.code{t.Fatalf("inconsistent evidence classified: %+v %v",got,err)}
+	}
 	// Hold the normal restricted commit transaction open while the
 	// independent read-only auditor observes a consistent prior snapshot.
 	tx,err:=trader.BeginTx(ctx,&sql.TxOptions{Isolation:sql.LevelReadCommitted});if err!=nil{t.Fatal(err)}
@@ -117,9 +136,17 @@ func TestPostgresFirstAttemptAudit(t *testing.T){
 	var n int
 	if err:=tx.QueryRowContext(ctx,"SELECT count(*) FROM adtech_budget.record_claimed_auction($1,'audit-key','1','USD',1,$2,3,'worker-b',$3,NULL,NULL,NULL,NULL,NULL)",tenant,version,token).Scan(&n);err!=nil||n!=1{t.Fatalf("tentative canonical row %d %v",n,err)}
 	stateOf(FirstAttemptAuditKey{"audit-key","1"},FirstAttemptUnresolved)
+	observe("audit-key","1",AdmissionUnresolvedCurrent)
 	if err:=tx.Commit();err!=nil{t.Fatal(err)}
 	stateOf(FirstAttemptAuditKey{"audit-key","1"},FirstAttemptCommittedNoFill)
 	stateOf(FirstAttemptAuditKey{"audit-key","2"},FirstAttemptUnresolved)
+	observe("audit-key","1",AdmissionCommittedNoFill)
+	observe("audit-key","2",AdmissionUnresolvedCurrent)
+	observe("stale","i",AdmissionUnresolvedStale)
+	var cutoff time.Time
+	if err:=admin.QueryRowContext(ctx,"SELECT clock_timestamp()").Scan(&cutoff);err!=nil{t.Fatal(err)}
+	unresolved,err:=observer.OldestUnresolved(ctx,cutoff,100)
+	if err!=nil||len(unresolved)!=3{t.Fatalf("narrow backlog %+v %v",unresolved,err)}
 	// Stable compound key cursor must not skip another impression of the
 	// same auction or include the cursor row itself.
 	cursor:=FirstAttemptAuditKey{"audit-identity","i"}
@@ -153,5 +180,5 @@ func TestPostgresFirstAttemptAudit(t *testing.T){
 	 reserved_nano,consumed_nano,(SELECT count(*) FROM adtech_budget.journal WHERE tenant_id=$1),
 	 (SELECT count(*) FROM adtech_budget.reconciliation_violations)
 	 FROM adtech_budget.account WHERE tenant_id=$1 AND campaign_id='campaign'`,tenant).Scan(&claims,&decisions,&grants,&reserved,&consumed,&journal,&drift);err!=nil||claims!=11||decisions!=9||grants!=2||reserved!=202||consumed!=0||journal!=0||drift!=0{t.Fatalf("audit changed authorities %d %d %d %d %d %d %d %v",claims,decisions,grants,reserved,consumed,journal,drift,err)}
-	t.Log("PASS: actual schema17 source/worker fixtures, five states, stale unresolved generations, compound pagination, committed MVCC transition, role denial and unchanged financial outcome")
+	t.Log("PASS: actual source and worker fixtures across schema17 -> 18, five states, stale unresolved generations, compound pagination, committed MVCC transition, role denial and unchanged financial outcome")
 }
