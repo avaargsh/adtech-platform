@@ -55,16 +55,46 @@ invalid identifiers/currencies/fees/TTLs, and out-of-contract budget fields
 fail without a compiled artifact. Campaign and route ordering has no effect
 on a valid snapshot's identity. Currency is only syntax-checked.
 
-## Boundaries and next increment
+## Register a compiled draft
 
-- No mutation of the control registry, source account, journal, or running
-  policy. No database connections, environment credentials or network calls.
-- A campaign draft cannot allocate money, pause an effective campaign,
-  activate a configuration, or authenticate tenant ownership.
-- This offline command is not in the serving image. Existing product
+The second command stores the exact compiler envelope in the **existing
+immutable configuration snapshot registry**:
+
+```sh
+go run ./cmd/adtech-campaign-compile < campaign.json > compiled-campaign.json
+ADTECH_CONFIG_WRITER_DSN="$CONFIG_WRITER_DSN" go run ./cmd/adtech-campaign-register < compiled-campaign.json
+```
+
+The command uses the existing `configsnapshot.RegistryWriter.Put` path.
+The artifact is bounded, duplicate/alias/unknown-key checked, and its embedded
+snapshot is restored against the supplied tenant and SHA-256 version before
+the write. Exact retries converge on the same immutable (tenant, version,
+bytes) identity; the CLI prints its acknowledgement only after the write
+returns successfully. If a commit outcome is uncertain, retry the exact same
+artifact.
+
+This is an **operator-only trusted capability**, not a tenant-facing API or
+tenant authentication/authorization boundary. The envelope's tenant and
+version are self-consistency inputs, not authenticated metadata. No source
+database DSN or capability is opened by this command. Account/currency
+existence is not checked during draft registration: the existing source
+`install_policy_projection` transaction checks every account/currency pair
+before staging delivery-policy rows.
+
+## Boundaries
+
+- No new table, migration, registry, active pointer or schema authority.
+- Registration stores only the immutable partial route-policy snapshot. It
+  does not request publication intent, install source policies, project an
+  epoch, wait for worker ACK, activate a generation, serve traffic or mutate
+  a budget/ledger.
+- A registered manifest alone is not permission to serve. The existing
+  explicit publication, source projection, worker ACK and activation chain
+  remains authoritative.
+- Neither authoring command is part of the serving image. Existing product
   binaries, source schema 17, control schema 7 and consumer schema 1 are
   unchanged.
-- A later reviewed increment may register and validate account existence using
-  existing trusted capabilities. Publication, source projection, worker ACK,
-  activation and epoch installation must still follow the existing explicit
-  authority chain; no direct draft-to-serving shortcut.
+- Tenant ownership, user authentication and business-object authorization
+  remain outside this operator CLI and require a separately reviewed
+  authenticated control-plane boundary before exposing Campaign authoring
+  to tenants.
