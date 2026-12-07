@@ -257,3 +257,18 @@ jobs:
         run: bash tests/postgres/policy_billing_lock_race.sh
       - name: Verify policy evidence negative cases and replay after expiry
         run: psql -X -v ON_ERROR_STOP=1 -f tests/postgres/policy_evidence_negative.sql
+      - name: Verify independent policy evidence reconciliation and rollback-only faults
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          psql -X -qAt -v ON_ERROR_STOP=1 -c "SET ROLE adtech_budget_auditor" -f ops/sql/policy_evidence_reconciliation.sql > "$tmp/before"
+          test ! -s "$tmp/before"
+          psql -X -qAt -v ON_ERROR_STOP=1 -f tests/postgres/policy_evidence_audit_faults.sql > "$tmp/faults"
+          printf '%s\n' 'EVIDENCE_JOURNAL_MISMATCH|policy-billing|good|i|event' 'EVIDENCE_POLICY_MISMATCH|policy-billing|good|i|event' 'POLICY_BOUND_JOURNAL_WITHOUT_EVIDENCE|policy-billing|good|i|event' | sort > "$tmp/expected"
+          sort "$tmp/faults" | diff -u "$tmp/expected" -
+          psql -X -qAt -v ON_ERROR_STOP=1 -c "SET ROLE adtech_budget_auditor" -f ops/sql/policy_evidence_reconciliation.sql > "$tmp/after"
+          test ! -s "$tmp/after"
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
+          echo "PASS: policy/evidence drift and missing evidence detected; rollback clean"
