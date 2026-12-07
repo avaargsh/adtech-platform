@@ -95,21 +95,7 @@ func RunBidExperiment(cfg Config, evaluationSeed uint64) (BidExperiment, error) 
 	if cfg.Seed == evaluationSeed {
 		return BidExperiment{}, fmt.Errorf("evaluation seed must differ from training seed")
 	}
-	trainCfg := cfg
-	trainCfg.FixedBidMicroCPM = observationalBid
-	trainCfg.BudgetNano = int64(observationalBid) * int64(trainCfg.Requests)
-	ds, err := BuildDataset(trainCfg, Fixed)
-	if err != nil {
-		return BidExperiment{}, err
-	}
-	// The training behavior must cover every request. A changed generator
-	// must not silently turn this benchmark into censored training.
-	for _, row := range ds.Rows {
-		if row.Click == nil {
-			return BidExperiment{}, fmt.Errorf("training behavior did not cover %s", row.RequestID)
-		}
-	}
-	model, err := fitBidModel(ds.Rows)
+	trainCfg, ds, model, err := prepareBidTraining(cfg)
 	if err != nil {
 		return BidExperiment{}, err
 	}
@@ -138,4 +124,27 @@ func RunBidExperiment(cfg Config, evaluationSeed uint64) (BidExperiment, error) 
 		r.Results = append(r.Results, result)
 	}
 	return r, nil
+}
+
+// prepareBidTraining is the shared observed-label model fitting path.
+func prepareBidTraining(cfg Config) (Config, Dataset, BidModel, error) {
+	trainCfg := cfg
+	trainCfg.FixedBidMicroCPM = observationalBid
+	trainCfg.BudgetNano = int64(observationalBid) * int64(trainCfg.Requests)
+	ds, err := BuildDataset(trainCfg, Fixed)
+	if err != nil {
+		return Config{}, Dataset{}, BidModel{}, err
+	}
+	// The training behavior must cover every request. A changed generator
+	// must not silently turn this benchmark into censored training.
+	for _, row := range ds.Rows {
+		if row.Click == nil {
+			return Config{}, Dataset{}, BidModel{}, fmt.Errorf("training behavior did not cover %s", row.RequestID)
+		}
+	}
+	model, err := fitBidModel(ds.Rows)
+	if err != nil {
+		return Config{}, Dataset{}, BidModel{}, err
+	}
+	return trainCfg, ds, model, nil
 }
