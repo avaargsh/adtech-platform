@@ -1,6 +1,13 @@
 #!/bin/bash
 # Run in a disposable Compose project with freshly generated .env.
 set -euo pipefail
+# Refuse to destroy or reuse any existing Compose project.
+: "${COMPOSE_PROJECT_NAME:?set a fresh disposable COMPOSE_PROJECT_NAME}"
+[[ "$COMPOSE_PROJECT_NAME" == adtech-ci-* || "$COMPOSE_PROJECT_NAME" == adtech-preview-test-* ]]
+if [[ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")" || -n "$(docker volume ls -q --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")" ]]; then
+  echo "Refusing existing Compose project" >&2
+  exit 1
+fi
 sql(){ docker compose exec -T db psql -X -U postgres -d adtech -v ON_ERROR_STOP=1 -qAt -c "$1"; }
 client(){ docker compose run --rm -T --no-deps client "$@"; }
 trap 'docker compose logs --no-color dsp policy reclaimer || true; docker compose down -v --remove-orphans' EXIT
