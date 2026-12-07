@@ -11,6 +11,7 @@ services:
       ADTECH_TRADER_PASSWORD: ${ADTECH_TRADER_PASSWORD:?missing trader password}
       ADTECH_DELIVERY_PASSWORD: ${ADTECH_DELIVERY_PASSWORD:?missing delivery password}
       ADTECH_BILLING_PASSWORD: ${ADTECH_BILLING_PASSWORD:?missing billing password}
+      ADTECH_OUTBOX_PASSWORD: ${ADTECH_OUTBOX_PASSWORD:?missing outbox password}
       ADTECH_RECLAIMER_PASSWORD: ${ADTECH_RECLAIMER_PASSWORD:?missing reclaimer password}
     volumes:
       - data:/var/lib/postgresql/data
@@ -18,7 +19,7 @@ services:
       - ./ops/preview/bootstrap.sh:/docker-entrypoint-initdb.d/10-bootstrap.sh:ro
     healthcheck:
       # TCP only: avoid reporting ready during the temporary init server.
-      test: ["CMD-SHELL", "PGPASSWORD=$POSTGRES_PASSWORD psql -X -h 127.0.0.1 -U postgres -d adtech -Atqc 'SELECT ready AND schema_version=14 FROM public.preview_bootstrap' | grep -qx t"]
+      test: ["CMD-SHELL", "PGPASSWORD=$POSTGRES_PASSWORD psql -X -h 127.0.0.1 -U postgres -d adtech -Atqc 'SELECT ready AND schema_version=14 AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname=$q$preview_outbox$q$) FROM public.preview_bootstrap' | grep -qx t"]
       interval: 2s
       timeout: 3s
       retries: 60
@@ -61,6 +62,37 @@ services:
     environment:
       ADTECH_RECLAIMER_DSN: postgres://preview_reclaimer:${ADTECH_RECLAIMER_PASSWORD}@db:5432/adtech?sslmode=disable
     restart: "no"
+  consumer:
+    profiles: ["delivery"]
+    image: postgres:16-bookworm
+    environment:
+      POSTGRES_DB: adtech_consumer
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${ADTECH_INBOX_ADMIN_PASSWORD:?missing inbox admin password}
+      ADTECH_INBOX_PASSWORD: ${ADTECH_INBOX_PASSWORD:?missing inbox password}
+    volumes:
+      - consumer_data:/var/lib/postgresql/data
+      - ./migrations/consumer:/consumer:ro
+      - ./ops/preview/consumer-bootstrap.sh:/docker-entrypoint-initdb.d/10-bootstrap.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "PGPASSWORD=$POSTGRES_PASSWORD psql -X -h 127.0.0.1 -U postgres -d adtech_consumer -Atqc 'SELECT ready AND schema_version=1 FROM public.preview_consumer_bootstrap' | grep -qx t"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+  publisher:
+    profiles: ["delivery"]
+    image: adtech-preview:local
+    depends_on:
+      db:
+        condition: service_healthy
+      consumer:
+        condition: service_healthy
+    entrypoint: ["/usr/local/bin/adtech-publisher"]
+    command: ["-tenant", "preview", "-batch", "8", "-lease", "15", "-retry-delay", "2", "-timeout", "2s", "-interval", "2s"]
+    environment:
+      ADTECH_OUTBOX_DSN: postgres://preview_outbox:${ADTECH_OUTBOX_PASSWORD}@db:5432/adtech?sslmode=disable
+      ADTECH_INBOX_DSN: postgres://preview_inbox:${ADTECH_INBOX_PASSWORD}@consumer:5432/adtech_consumer?sslmode=disable
+    restart: "no"
   prometheus:
     profiles: ["monitoring"]
     image: prom/prometheus:v3.5.0
@@ -90,3 +122,4 @@ services:
     entrypoint: ["python", "/client.py"]
 volumes:
   data:
+  consumer_data:

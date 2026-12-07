@@ -8,18 +8,19 @@ actual=(/migrations/*.sql)
 for migration in "${expected[@]}"; do
   psql -X -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" -f "/migrations/$migration"
 done
-for name in ADTECH_TRADER_PASSWORD ADTECH_DELIVERY_PASSWORD ADTECH_BILLING_PASSWORD ADTECH_RECLAIMER_PASSWORD; do
+for name in ADTECH_TRADER_PASSWORD ADTECH_DELIVERY_PASSWORD ADTECH_BILLING_PASSWORD ADTECH_RECLAIMER_PASSWORD ADTECH_OUTBOX_PASSWORD; do
   [[ "${!name}" =~ ^[a-f0-9]{64}$ ]]
 done
 # Generated hex values only. psql variables safely quote password literals.
 psql -X -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" \
   -v trader="$ADTECH_TRADER_PASSWORD" -v delivery="$ADTECH_DELIVERY_PASSWORD" \
-  -v billing="$ADTECH_BILLING_PASSWORD" -v reclaimer="$ADTECH_RECLAIMER_PASSWORD" <<'SQL'
+  -v billing="$ADTECH_BILLING_PASSWORD" -v reclaimer="$ADTECH_RECLAIMER_PASSWORD" -v outbox="$ADTECH_OUTBOX_PASSWORD" <<'SQL'
 BEGIN;
 CREATE ROLE preview_trader LOGIN PASSWORD :'trader' IN ROLE adtech_budget_trader;
 CREATE ROLE preview_delivery LOGIN PASSWORD :'delivery' IN ROLE adtech_budget_delivery;
 CREATE ROLE preview_billing LOGIN PASSWORD :'billing' IN ROLE adtech_budget_evidence_biller;
 CREATE ROLE preview_reclaimer LOGIN PASSWORD :'reclaimer' IN ROLE adtech_budget_reclaimer;
+CREATE ROLE preview_outbox LOGIN PASSWORD :'outbox' IN ROLE adtech_budget_outbox;
 INSERT INTO adtech_budget.account(tenant_id,campaign_id,currency,limit_nano) VALUES ('preview','c','USD',100000);
 INSERT INTO adtech_budget.delivery_policy(tenant_id,config_version,bidder_id,campaign_id,contract_version,publisher_id,creative_id,fee_bps,ttl_seconds)
 VALUES ('preview','cfg','mock','c','v1','pub','creative',1500,60);
