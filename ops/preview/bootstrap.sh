@@ -23,5 +23,8 @@ CREATE ROLE preview_reclaimer LOGIN PASSWORD :'reclaimer' IN ROLE adtech_budget_
 INSERT INTO adtech_budget.account(tenant_id,campaign_id,currency,limit_nano) VALUES ('preview','c','USD',100000);
 INSERT INTO adtech_budget.delivery_policy(tenant_id,config_version,bidder_id,campaign_id,contract_version,publisher_id,creative_id,fee_bps,ttl_seconds)
 VALUES ('preview','cfg','mock','c','v1','pub','creative',1500,60);
+CREATE TABLE public.preview_bootstrap(ready boolean PRIMARY KEY CHECK (ready));
+REVOKE ALL ON public.preview_bootstrap FROM PUBLIC;
+INSERT INTO public.preview_bootstrap VALUES (true);
 COMMIT;
 SQL
