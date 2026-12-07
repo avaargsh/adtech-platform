@@ -2,7 +2,7 @@
 
 Reliable, agent-ready programmatic advertising infrastructure.
 
-## Synthetic reference implementation — V0.3 development / V0.2 Preview baseline
+## Synthetic reference implementation — V0.3 accepted product baseline
 
 This preview demonstrates a bounded deterministic first-price auction, durable budget reservation and policy authorization, signed synthetic impression billing, and recoverable event delivery. PostgreSQL is the financial authority. All money is simulated; this is not a live ad exchange or a production-ready deployment.
 
@@ -56,7 +56,7 @@ with the reclaimer and optional publisher/consumer. The candidate-only
 financial authorities. PostgreSQL source migrations, not a Go in-memory
 balance model, define committed financial transitions.
 
-The schema17 candidate assembles those building blocks in the private
+The schema17 product assembles those building blocks in the private
 Compose process: publish and confirm the registered manifest, stage and ACK
 the actual worker, activate and project the exact source epoch, and serve
 through the history-first claimed-auction path. The fixed single generation
@@ -82,8 +82,10 @@ financial integration, the independent configuration registry matrix and
 the disposable Compose lifecycle. Accepted V0.3 increments:
 [#85](https://github.com/avaargsh/adtech-platform/pull/85) (schema 15),
 [#98](https://github.com/avaargsh/adtech-platform/pull/98) (runtime registry
-and preparation ACK), and [#106](https://github.com/avaargsh/adtech-platform/pull/106)
-(schema 16 and historical replay). Each was merged with its tested tree
+and preparation ACK), [#106](https://github.com/avaargsh/adtech-platform/pull/106)
+(schema 16 and historical replay), and
+[#121](https://github.com/avaargsh/adtech-platform/pull/121) (canonical
+schema 17 synthetic product). Each was merged with its tested tree
 unchanged. V0.2 stays pinned to its original accepted SHA. Consult CI for
 the exact revision being used; newer code is not automatically accepted.
 See [configuration architecture](docs/architecture/config-snapshot-v1.md)
@@ -92,5 +94,11 @@ and [projection reconciliation](docs/runbooks/config-projection-reconciliation.m
 ### Limits
 
 At-least-once reference delivery to a durable PostgreSQL receipt, not external exactly-once messaging or settlement. Trusted service capability roles are not tenant-level authorization. No real SSP/DSP integration, OpenRTB interoperability, external broker, production TLS, HA, online upgrade runner, certified performance SLO, or real advertising traffic is claimed. Historical unleased reservations and publication of historical outbox events require explicit operational review. Governed agent integration remains a project direction rather than a delivered agent control plane.
+
+### Campaign authoring (P1)
+
+The offline [Campaign draft compiler](docs/architecture/campaign-draft-v1.md)
+produces an existing immutable route-policy snapshot without publishing,
+activating, changing budget balances or accessing any database.
 
 Development proceeds through small, tested pull requests.
