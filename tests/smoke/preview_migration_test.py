@@ -22,7 +22,20 @@ class PreviewMigrationTest(unittest.TestCase):
         self.marker = self.root / "sql-invoked"
         psql = self.root / "psql"
         # No real credentials or SQL execution: any invocation leaves evidence.
-        psql.write_text('#!/bin/sh\nprintf "called\\n" >> "$SQL_MARKER"\ncat >/dev/null\nexit "${SQL_EXIT:-0}"\n')
+        psql.write_text('''#!/bin/sh
+migration=seed
+while [ "$#" -gt 0 ]; do
+    if [ "$1" = "-f" ]; then
+        shift
+        migration=${1##*/}
+        break
+    fi
+    shift
+done
+printf '%s\\n' "$migration" >> "$SQL_MARKER"
+cat >/dev/null
+exit "${SQL_EXIT:-0}"
+''')
         psql.chmod(0o700)
         self.env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}",
                         SQL_MARKER=str(self.marker), POSTGRES_USER="preview-fixture",
@@ -53,7 +66,10 @@ class PreviewMigrationTest(unittest.TestCase):
     def test_bootstrap_canonical_reaches_sql(self):
         result = self.bootstrap()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(self.marker.read_text().splitlines()), 18)
+        self.assertEqual(self.marker.read_text().splitlines(),
+                         sorted(p.name for p in self.migrations.glob("*.sql")) + ["seed"])
+        self.assertEqual(self.marker.read_text().splitlines()[-2],
+                         "0018_auction_admission_resolution.sql")
 
     def test_bootstrap_modified_fails_before_sql(self):
         self.modify_migration()
