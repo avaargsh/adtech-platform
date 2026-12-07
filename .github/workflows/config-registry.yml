@@ -63,3 +63,5 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f tests/postgres/config_publication.sql
           bash tests/postgres/config_publication_race.sh
           go test -count=1 -v ./internal/configsnapshot -run '^TestPostgresPublication$'
+      - name: Verify observed publication lock overlap and rollback
+        run: bash tests/postgres/config_publication_lock_evidence.sh
