@@ -19,6 +19,9 @@ COMMIT;
 SQL
 }
 [[ "$(sql -c "SELECT to_regclass('adtech_budget.auction_admission_resolution') IS NULL")" == t ]]
+# Require the populated source17 fixture, not only an empty admission table.
+[[ "$(sql -c "SELECT count(*) FROM adtech_budget.auction_admission_claim WHERE tenant_id='source-auction-admission-go'")" == 6 ]]
+[[ "$(sql -c "SELECT count(*) FROM adtech_budget.auction_decision WHERE tenant_id='source-auction-admission-go'")" == 5 ]]
 snapshot > "$tmp/before"
 [[ "$(wc -l < "$tmp/before")" == 14 ]]
 sql -f migrations/0018_auction_admission_resolution.sql

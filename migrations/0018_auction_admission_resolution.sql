@@ -109,7 +109,7 @@ GRANT EXECUTE ON FUNCTION adtech_budget.resolve_stale_auction_claim(text,text,te
 -- be misclassified as an ordinary no-fill. No new observer capability.
 CREATE OR REPLACE FUNCTION adtech_budget.observe_auction_admission(
  p_tenant text,p_auction text,p_impression text,p_currency text,p_floor bigint
-) RETURNS TABLE(state text,source_generation bigint,claim_generation bigint,claimed_at timestamptz,claim_runtime text,decision_runtime text)
+) RETURNS TABLE(state text,source_generation bigint,claim_generation bigint,claimed_at timestamptz,claim_runtime text,decision_runtime text,closed_generation bigint)
  LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog,pg_temp AS $$
 DECLARE
  head bigint;
@@ -150,7 +150,7 @@ BEGIN
        WHEN c.auction_id IS NULL THEN 'ABSENT'
        WHEN c.generation=head THEN 'UNRESOLVED_CURRENT'
        ELSE 'UNRESOLVED_STALE' END,
-  head,COALESCE(c.generation,0),c.claimed_at,COALESCE(runtime,''),COALESCE(d.config_version,'');
+  head,COALESCE(c.generation,0),c.claimed_at,COALESCE(runtime,''),COALESCE(d.config_version,''),COALESCE(r.closed_generation,0);
 END $$;
 
 COMMIT;

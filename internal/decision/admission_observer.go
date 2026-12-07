@@ -34,6 +34,7 @@ type AdmissionObservation struct {
 	ClaimedAt        time.Time
 	ClaimRuntime     string
 	DecisionRuntime  string
+	ClosedGeneration int64 // nonzero only for a valid immutable stale-claim seal
 }
 
 type UnresolvedAdmission struct {
@@ -82,7 +83,8 @@ func (o *AdmissionObserver) begin(ctx context.Context) (*sql.Tx, error) {
 }
 
 func (o AdmissionObservation) valid() bool {
-	if o.SourceGeneration < 0 || o.ClaimGeneration < 0 || o.ClaimGeneration > o.SourceGeneration {
+	if o.SourceGeneration < 0 || o.ClaimGeneration < 0 || o.ClaimGeneration > o.SourceGeneration ||
+		(o.State != AdmissionSealedNoDelivery && o.ClosedGeneration != 0) {
 		return false
 	}
 	hasClaim := o.ClaimGeneration > 0
@@ -101,7 +103,7 @@ func (o AdmissionObservation) valid() bool {
 	case AdmissionUnresolvedStale:
 		return hasClaim && o.ClaimGeneration < o.SourceGeneration && o.DecisionRuntime == ""
 	case AdmissionSealedNoDelivery:
-		return hasClaim && o.ClaimGeneration < o.SourceGeneration && o.DecisionRuntime == o.ClaimRuntime
+		return hasClaim && o.ClaimGeneration < o.ClosedGeneration && o.ClosedGeneration <= o.SourceGeneration && o.DecisionRuntime == o.ClaimRuntime
 	case AdmissionCommittedNoFill, AdmissionCommittedWinner:
 		return validID(o.DecisionRuntime) && (!hasClaim || o.DecisionRuntime == o.ClaimRuntime)
 	default:
@@ -110,7 +112,7 @@ func (o AdmissionObservation) valid() bool {
 }
 
 func (o *AdmissionObservation) scanArgs(at *sql.NullTime) []any {
-	return []any{&o.State, &o.SourceGeneration, &o.ClaimGeneration, at, &o.ClaimRuntime, &o.DecisionRuntime}
+	return []any{&o.State, &o.SourceGeneration, &o.ClaimGeneration, at, &o.ClaimRuntime, &o.DecisionRuntime, &o.ClosedGeneration}
 }
 
 func (o *AdmissionObservation) finish(at sql.NullTime) error {
@@ -128,7 +130,7 @@ func validObservationRequest(auctionID, impressionID string, req auction.Request
 	return validID(auctionID) && validID(impressionID) && err == nil
 }
 
-const observationColumns = "state,source_generation,claim_generation,claimed_at,claim_runtime,decision_runtime"
+const observationColumns = "state,source_generation,claim_generation,claimed_at,claim_runtime,decision_runtime,closed_generation"
 
 // Lookup returns the actual historical decision runtime, if committed. An
 // explicit ABSENT is only a snapshot fact, not a safe-retry signal. Currency

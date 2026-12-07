@@ -230,7 +230,7 @@ GRANT EXECUTE ON FUNCTION adtech_budget.read_auction_decision(text,text,text,tex
 -- Historical decision versions are returned, not rebound to today's runtime.
 CREATE FUNCTION adtech_budget.observe_auction_admission(
  p_tenant text,p_auction text,p_impression text,p_currency text,p_floor bigint
-) RETURNS TABLE(state text,source_generation bigint,claim_generation bigint,claimed_at timestamptz,claim_runtime text,decision_runtime text)
+) RETURNS TABLE(state text,source_generation bigint,claim_generation bigint,claimed_at timestamptz,claim_runtime text,decision_runtime text,closed_generation bigint)
  LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog,pg_temp AS $$
 DECLARE
  head bigint;
@@ -263,7 +263,7 @@ BEGIN
        WHEN c.auction_id IS NULL THEN 'ABSENT'
        WHEN c.generation=head THEN 'UNRESOLVED_CURRENT'
        ELSE 'UNRESOLVED_STALE' END,
-  head,COALESCE(c.generation,0),c.claimed_at,COALESCE(runtime,''),COALESCE(d.config_version,'');
+  head,COALESCE(c.generation,0),c.claimed_at,COALESCE(runtime,''),COALESCE(d.config_version,''),0::bigint;
 END $$;
 ALTER FUNCTION adtech_budget.observe_auction_admission(text,text,text,text,bigint) OWNER TO adtech_budget_owner;
 REVOKE ALL ON FUNCTION adtech_budget.observe_auction_admission(text,text,text,text,bigint) FROM PUBLIC;
@@ -274,7 +274,7 @@ REVOKE ALL ON FUNCTION adtech_budget.observe_auction_admission(text,text,text,te
 CREATE FUNCTION adtech_budget.list_unresolved_auction_admissions(
  p_tenant text,p_before timestamptz,p_limit integer
 ) RETURNS TABLE(auction_id text,impression_id text,currency text,floor_micro_cpm bigint,
- state text,source_generation bigint,claim_generation bigint,claimed_at timestamptz,claim_runtime text,decision_runtime text)
+ state text,source_generation bigint,claim_generation bigint,claimed_at timestamptz,claim_runtime text,decision_runtime text,closed_generation bigint)
  LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog,pg_temp AS $$
 DECLARE head bigint;
 BEGIN
@@ -285,7 +285,7 @@ BEGIN
  SELECT COALESCE(max(e.generation),0) INTO head FROM adtech_budget.auction_admission_epoch e WHERE e.tenant_id=p_tenant;
  RETURN QUERY SELECT c.auction_id,c.impression_id,c.currency,c.floor_micro_cpm,
   CASE WHEN c.generation=head THEN 'UNRESOLVED_CURRENT' ELSE 'UNRESOLVED_STALE' END,
-  head,c.generation,c.claimed_at,e.runtime_version,''::text
+  head,c.generation,c.claimed_at,e.runtime_version,''::text,0::bigint
  FROM adtech_budget.auction_admission_claim c
  JOIN adtech_budget.auction_admission_epoch e ON e.tenant_id=c.tenant_id AND e.generation=c.generation
  WHERE c.tenant_id=p_tenant AND c.claimed_at<=p_before

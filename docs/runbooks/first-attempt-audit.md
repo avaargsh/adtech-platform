@@ -44,7 +44,7 @@ of which network calls ran. Canonical decision rows do not record generation
 or claim token; matching runtime identity does not certify the source
 generation of a decision.
 
-**The report does not expose claim timestamps.** Its observed_at is the transaction clock, not claim creation; no timeout detector, SLA, or reclaim eligibility can be inferred. The converged schema17 now records immutable claim insertion time for the separate function-only `AdmissionObserver` (exact normalized request lookup and age-bounded unresolved sample). For routine operations use that narrower role rather than the broad auditor; see [admission reconciliation](config-projection-reconciliation.md#read-only-admission-reconciliation-schema17-candidate).
+**The report does not expose claim timestamps.** Its observed_at is the transaction clock, not claim creation; no timeout detector, SLA, or reclaim eligibility can be inferred. The converged schema17 now records immutable claim insertion time for the separate function-only `AdmissionObserver` (exact normalized request lookup including the pinned closing generation for a valid seal, and age-bounded unresolved sample). For routine operations use that narrower role rather than the broad auditor; see [admission reconciliation](config-projection-reconciliation.md#read-only-admission-reconciliation-schema17-candidate).
 
 ## Safety and observation
 

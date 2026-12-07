@@ -402,7 +402,7 @@ the original runtime and an immutable STALE_UNRESOLVED resolution receipt
 with both generations. SEALED_NO_DELIVERY is a terminal non-delivery
 decision, not evidence of a DSP response or an observed auction no-bid.
 Historical replay may return the existing public NO_FILL status; the
-auditor receipt distinguishes operator seal from actual no-fill. No money
+auditor receipt distinguishes operator seal from canonical no-fill without a seal. No money
 is reserved, consumed, released, authorized or billed by the seal.
 A preexisting reservation blocks new seal; no legacy financial repair.
 
@@ -421,7 +421,7 @@ login or run recovery.
 
 The PG15/16 gate requires the converged source schema 17 only (the earlier
 alternative schema18 first-attempt migration is excluded). It fingerprints
-all 14 existing source tables during the 17->18 upgrade, verifies the new
+all 14 existing source tables during the 17->18 upgrade and explicitly requires the populated source17 fixture (six claims/five decisions), verifies the new
 empty immutable receipt table and role ACL, then uses actual separate
 control/source pools, a winner, an ordinary no-fill, a stranded claim,
 same-digest source cutovers, an actual blocked second resolution backend
@@ -434,3 +434,5 @@ A receipt/decision/claim-generation mismatch is IDENTITY_CONFLICT, not a
 successful seal. The read-only report requires source schema18 and never
 grants mutation or retry permission. A report is an observation; use
 independent original request/epoch evidence for any explicit resolution.
+
+The narrow observer returns the immutable closing generation for a valid seal. The unreleased schema17 function already includes a zero-valued `closed_generation` column, and schema18 preserves the signature and grants. Every observation verifies exact role capabilities on the same read-only transaction session and uses one source statement snapshot. After a later cutover, the closing generation remains pinned; an inconsistent receipt on a winner is rejected. The observer remains separate from the forensic auditor and resolver.

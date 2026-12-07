@@ -68,8 +68,10 @@ func TestPostgresSourceAuctionAdmission(t *testing.T) {
 	}{
 		if _,err:=admin.ExecContext(ctx,change[0]);err!=nil{t.Fatal(err)}
 		_,badErr:=decision.NewAdmissionObserver(ctx,observerDB,tenant)
+		unsafeLookup,lookupErr:=observer.Lookup(ctx,"absent","i",auction.Request{Currency:"USD",Floor:1})
+		unsafeList,listErr:=observer.OldestUnresolved(ctx,time.Now(),1)
 		if _,err:=admin.ExecContext(ctx,change[1]);err!=nil{t.Fatal(err)}
-		if badErr==nil{t.Fatal("observer privilege drift accepted")}
+		if badErr==nil||lookupErr==nil||unsafeLookup.State!=""||listErr==nil||unsafeList!=nil{t.Fatal("observer privilege drift accepted")}
 	}
 	if _,err:=decision.NewAdmissionObserver(ctx,observerDB,tenant);err!=nil{t.Fatal(err)}
 	if _,err:=admin.ExecContext(ctx,"INSERT INTO adtech_budget.account(tenant_id,campaign_id,currency,limit_nano) VALUES($1,'campaign','USD',1000)",tenant);err!=nil{t.Fatal(err)}
@@ -88,7 +90,7 @@ func TestPostgresSourceAuctionAdmission(t *testing.T) {
 		t.Helper()
 		r:=request(id)
 		got,err:=observer.Lookup(ctx,r.AuctionID,r.ImpressionID,r.Auction)
-		if err!=nil||got.State!=state||got.SourceGeneration!=current||got.ClaimGeneration!=claimed{
+		if err!=nil||got.State!=state||got.SourceGeneration!=current||got.ClaimGeneration!=claimed||got.ClosedGeneration!=0{
 			t.Fatalf("admission observation %s: %+v %v, want %s %d %d",id,got,err,state,current,claimed)
 		}
 		if (claimed>0)!=(!got.ClaimedAt.IsZero())||(claimed>0&&got.ClaimRuntime!=m.Version()){
@@ -151,7 +153,7 @@ func TestPostgresSourceAuctionAdmission(t *testing.T) {
 	_,err=aDB.ExecContext(ctx,"SELECT * FROM adtech_budget.record_auction_decision($1,'bypass','i','USD',1,$2,NULL,NULL,NULL,NULL,NULL)",tenant,m.Version());code(err,"42501")
 	_,err=aDB.ExecContext(ctx,"SELECT adtech_budget.reserve_candidate($1,'campaign','missing','i','USD',101,'contract-v2','mock','bid')",tenant);code(err,"42501")
 	_,err=aDB.ExecContext(ctx,"SELECT adtech_budget.reserve_canonical_candidate($1,'campaign','missing','i','USD',101,'contract-v2','mock','bid')",tenant);code(err,"23514")
-	if c,err:=fenced(legacyDB,1,"worker-a").Claim(ctx,request("legacy-claim"));err==nil||c!=nil{t.Fatal("legacy role claimed")}else{code(err,"42501")
+	if c,err:=fenced(legacyDB,1,"worker-a").Claim(ctx,request("legacy-claim"));err==nil||c!=nil{t.Fatal("legacy role claimed")}else{code(err,"42501")}
 	for _,db:=range []*sql.DB{aDB,projectDB}{
 		_,err:=db.ExecContext(ctx,"SELECT * FROM adtech_budget.auction_admission_claim")
 		code(err,"42501")
