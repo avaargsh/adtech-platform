@@ -73,6 +73,28 @@ func(r *ProjectionReconciler) ReconcileRegistered(ctx context.Context,tenant str
  return r.reconcileVerified(ctx,tenant,generation,m,true)
 }
 
+// ReconcileBound recovers the already recorded generation target without a
+// caller-retained manifest or digest. It never chooses an unbound target or
+// replaces the historical identity with the latest desired configuration.
+// A legacy binding is recoverable only if its exact manifest is registered.
+// ReconcileRegistered revalidates the documents and fences current generation.
+func(r *ProjectionReconciler) ReconcileBound(ctx context.Context,tenant string,generation int64,registry *RuntimeRegistryReader)error{
+ if r==nil||registry==nil||registry.db==nil||!validID(tenant)||generation<=0{
+  return errors.New("invalid bound reconciliation identity")
+ }
+ tx,err:=registry.db.BeginTx(ctx,&sql.TxOptions{Isolation:sql.LevelRepeatableRead,ReadOnly:true})
+ if err!=nil{return err};defer tx.Rollback()
+ var snapshotVersion,runtimeVersion string
+ err=tx.QueryRowContext(ctx,"SELECT snapshot_version,runtime_version FROM adtech_config.read_registered_binding($1,$2)",tenant,generation).Scan(&snapshotVersion,&runtimeVersion)
+ if err==sql.ErrNoRows{return errors.New("no registered runtime bound to generation")}
+ if err!=nil{return err}
+ if err:=tx.Commit();err!=nil{return err}
+ if err:=ctx.Err();err!=nil{return err}
+ // Binding and registry rows are immutable; the separate source operation
+ // still performs canonical restore and checks the publication fence.
+ return r.ReconcileRegistered(ctx,tenant,generation,snapshotVersion,runtimeVersion,registry)
+}
+
 // ReconcileVerified validates the manifest against the current canonical
 // desired snapshot before any control binding or source mutation. SQL
 // still fences bind and confirm separately; a superseded attempt may

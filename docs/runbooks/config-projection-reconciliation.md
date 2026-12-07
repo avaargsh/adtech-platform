@@ -121,6 +121,23 @@ The existing `Reconcile` and `ReconcileVerified` remain trusted low-level
 projection-only and caller-retained-manifest entry points respectively; they
 are not the durable registered path or production activation authority.
 
+## Recover an already bound generation
+
+ReconcileBound accepts tenant, generation and the restricted runtime registry
+reader. It reads the exact recorded target joined to its immutable registered
+manifest, closes the read transaction, then uses ReconcileRegistered to
+restore both documents and re-enter the current-generation fence. It does
+not require a caller-retained runtime digest or bytes. An unbound generation,
+a hash-only binding without matching registry content, malformed content or
+a superseded generation fails closed. A legacy binding that already has
+matching registered bytes may be recovered only after full Go validation;
+this is not proof it was originally bound through the registered API.
+The lookup is historical, not permission to activate. Registry and binding
+authority connections must address the same trusted control database.
+The PG15/16 acceptance adds reconnect recovery after source rollback and
+checks restricted lookup, stale and unbound rejection. No new migration
+number, duplicate manifest table, active pointer or runtime ACK.
+
 ## Standalone runtime registry acceptance
 
 The independent configuration workflow applies the same single migration
