@@ -7,12 +7,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 
 	"github.com/avaargsh/adtech-platform/algorithms/simulator"
 	"github.com/avaargsh/adtech-platform/internal/auction"
 )
 
-func run(args []string, stdout, stderr io.Writer) int {
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	cfg := simulator.DefaultConfig()
 	flags := flag.NewFlagSet("rtb-sim", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -21,6 +22,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 	flags.Int64Var(&cfg.BudgetNano, "budget-nano", cfg.BudgetNano, "synthetic budget in nano currency units per strategy")
 	fixed := flags.Int64("fixed-bid-micro-cpm", int64(cfg.FixedBidMicroCPM), "fixed bid in micro currency units per thousand impressions")
 	flags.Int64Var(&cfg.ConversionValueNano, "conversion-value-nano", cfg.ConversionValueNano, "synthetic conversion value in nano currency units")
+	flags.StringVar(&cfg.ScenarioVersion, "scenario-version", "", "scenario version (default rtb-sim/v1; opt-in rtb-sim/v2)")
+	marketValidationSeed := flags.String("market-validation-seed", "", "select market quantile on a distinct validation seed")
+	marketEvalSeed := flags.String("market-eval-seed", "", "evaluate the frozen market policy on a distinct holdout seed (v2 only)")
+	bidEvalSeed := flags.String("bid-eval-seed", "", "run learned bidding and prefix pacing on an independent seed (v2 only)")
+	holdoutSeed := flags.String("holdout-seed", "", "fit context baseline and evaluate on independent seed (v2 only)")
+	reportStdin := flags.Bool("report-stdin", false, "verify an existing paired report from stdin and export one dataset strategy")
+	datasetStrategy := flags.String("dataset-strategy", "", "export one strategy dataset (fixed-v1 or expected-value-v1); empty emits paired report")
 	if err := flags.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return 0
@@ -32,7 +40,67 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	cfg.FixedBidMicroCPM = auction.Price(*fixed)
-	report, err := simulator.Run(cfg)
+	var report any
+	var err error
+	if *reportStdin {
+		if *datasetStrategy != string(simulator.Fixed) && *datasetStrategy != string(simulator.ExpectedValue) {
+			fmt.Fprintln(stderr, "report-stdin requires one supported dataset-strategy")
+			return 2
+		}
+		conflict := false
+		flags.Visit(func(f *flag.Flag) {
+			if f.Name != "report-stdin" && f.Name != "dataset-strategy" {
+				conflict = true
+			}
+		})
+		if conflict {
+			fmt.Fprintln(stderr, "report-stdin cannot be combined with generator or holdout flags")
+			return 2
+		}
+		var source simulator.Report
+		source, err = simulator.DecodeReport(stdin)
+		if err == nil {
+			report, err = simulator.BuildDatasetFromReport(source, simulator.Strategy(*datasetStrategy))
+		}
+	} else if *marketValidationSeed != "" || *marketEvalSeed != "" {
+		if *marketValidationSeed == "" || *marketEvalSeed == "" || *bidEvalSeed != "" || *holdoutSeed != "" || *datasetStrategy != "" {
+			fmt.Fprintln(stderr, "market experiment requires both seeds and excludes other experiment/export modes")
+			return 2
+		}
+		validation, validationErr := strconv.ParseUint(*marketValidationSeed, 10, 64)
+		evaluation, evaluationErr := strconv.ParseUint(*marketEvalSeed, 10, 64)
+		if validationErr != nil || evaluationErr != nil {
+			fmt.Fprintln(stderr, "invalid market validation or evaluation seed")
+			return 2
+		}
+		report, err = simulator.RunMarketExperiment(cfg, validation, evaluation)
+	} else if *bidEvalSeed != "" {
+		if *holdoutSeed != "" || *datasetStrategy != "" {
+			fmt.Fprintln(stderr, "bid-eval-seed, holdout-seed and dataset-strategy are mutually exclusive")
+			return 2
+		}
+		seed, parseErr := strconv.ParseUint(*bidEvalSeed, 10, 64)
+		if parseErr != nil {
+			fmt.Fprintln(stderr, "invalid bid evaluation seed")
+			return 2
+		}
+		report, err = simulator.RunBidExperiment(cfg, seed)
+	} else if *holdoutSeed != "" {
+		if *datasetStrategy != "" {
+			fmt.Fprintln(stderr, "holdout-seed and dataset-strategy are mutually exclusive")
+			return 2
+		}
+		seed, parseErr := strconv.ParseUint(*holdoutSeed, 10, 64)
+		if parseErr != nil {
+			fmt.Fprintln(stderr, "invalid holdout seed")
+			return 2
+		}
+		report, err = simulator.RunContextExperiment(cfg, seed)
+	} else if *datasetStrategy == "" {
+		report, err = simulator.Run(cfg)
+	} else {
+		report, err = simulator.BuildDataset(cfg, simulator.Strategy(*datasetStrategy))
+	}
 	if err == nil {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
@@ -46,5 +114,5 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }

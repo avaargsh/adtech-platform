@@ -14,6 +14,7 @@ import (
 
 const (
 	Version                      = "rtb-sim/v1"
+	ContextVersion               = "rtb-sim/v2"
 	CampaignID                   = "campaign"
 	MaxRequests                  = 10_000
 	MaxConversionValueNano int64 = 1_000_000_000_000
@@ -28,6 +29,7 @@ const (
 )
 
 type Config struct {
+	ScenarioVersion     string        `json:"scenario_version,omitempty"`
 	Seed                uint64        `json:"seed"`
 	Requests            int           `json:"requests"`
 	BudgetNano          int64         `json:"budget_nano"`
@@ -40,6 +42,9 @@ func DefaultConfig() Config {
 }
 
 func (c Config) validate() error {
+	if c.ScenarioVersion != "" && c.ScenarioVersion != Version && c.ScenarioVersion != ContextVersion {
+		return fmt.Errorf("unknown scenario version %q", c.ScenarioVersion)
+	}
 	if c.Requests < 1 || c.Requests > MaxRequests {
 		return fmt.Errorf("requests must be in [1,%d]", MaxRequests)
 	}
@@ -56,11 +61,12 @@ type MarketBid struct {
 }
 
 type Traffic struct {
-	RequestID     string        `json:"request_id"`
-	FloorMicroCPM auction.Price `json:"floor_micro_cpm"`
-	PCTRBPS       int64         `json:"pctr_bps"`
-	PCVRBPS       int64         `json:"pcvr_bps"`
-	Market        []MarketBid   `json:"market"`
+	Context       *ObservableContext `json:"context,omitempty"`
+	RequestID     string             `json:"request_id"`
+	FloorMicroCPM auction.Price      `json:"floor_micro_cpm"`
+	PCTRBPS       int64              `json:"pctr_bps"`
+	PCVRBPS       int64              `json:"pcvr_bps"`
+	Market        []MarketBid        `json:"market"`
 }
 
 // fixture holds potential outcomes generated before either strategy runs.
@@ -75,6 +81,7 @@ type Decision struct {
 	Traffic               Traffic       `json:"traffic"`
 	CandidateMicroCPM     auction.Price `json:"candidate_micro_cpm"`
 	AdmittedMicroCPM      auction.Price `json:"admitted_micro_cpm"`
+	PacingBlocked         bool          `json:"pacing_blocked,omitempty"`
 	BudgetBlocked         bool          `json:"budget_blocked"`
 	WinnerID              string        `json:"winner_id"`
 	ClearingPriceMicroCPM auction.Price `json:"clearing_price_micro_cpm"`
@@ -89,6 +96,7 @@ type Summary struct {
 	Requests      int   `json:"requests"`
 	Wins          int   `json:"wins"`
 	NoFills       int   `json:"no_fills"`
+	PacingBlocked int   `json:"pacing_blocked,omitempty"`
 	BudgetBlocked int   `json:"budget_blocked"`
 	Clicks        int   `json:"clicks"`
 	Conversions   int   `json:"conversions"`
@@ -118,13 +126,11 @@ func Run(cfg Config) (Report, error) {
 	if err := cfg.validate(); err != nil {
 		return Report{}, err
 	}
-	scenario := generate(cfg.Seed, cfg.Requests)
-	encoded, err := json.Marshal(scenario)
+	scenario, version, digest, err := scenarioForConfig(cfg)
 	if err != nil {
 		return Report{}, err
 	}
-	digest := sha256.Sum256(encoded)
-	r := Report{Version: Version, Currency: "CNY", CampaignID: CampaignID, Config: cfg, ScenarioSHA256: hex.EncodeToString(digest[:])}
+	r := Report{Version: version, Currency: "CNY", CampaignID: CampaignID, Config: cfg, ScenarioSHA256: digest}
 	for _, strategy := range []Strategy{Fixed, ExpectedValue} {
 		result, err := evaluate(cfg, strategy, scenario)
 		if err != nil {
@@ -133,6 +139,21 @@ func Run(cfg Config) (Report, error) {
 		r.Results = append(r.Results, result)
 	}
 	return r, nil
+}
+
+func scenarioForConfig(cfg Config) ([]fixture, string, string, error) {
+	scenario := generate(cfg.Seed, cfg.Requests)
+	version := Version
+	if cfg.ScenarioVersion == ContextVersion {
+		version = ContextVersion
+		addContext(cfg.Seed, scenario)
+	}
+	encoded, err := json.Marshal(scenario)
+	if err != nil {
+		return nil, "", "", err
+	}
+	digest := sha256.Sum256(encoded)
+	return scenario, version, hex.EncodeToString(digest[:]), nil
 }
 
 func generate(seed uint64, count int) []fixture {
@@ -164,27 +185,42 @@ func propose(cfg Config, strategy Strategy, input Traffic) auction.Price {
 	}
 	// micro-CPM = nano currency per impression; conditional CVR.
 	// Split the product before multiplying to avoid int64 overflow.
-	product := input.PCTRBPS * input.PCVRBPS
+	return expectedValueBid(cfg.ConversionValueNano, input.PCTRBPS, input.PCVRBPS)
+}
+
+func expectedValueBid(v, pctr, pcvr int64) auction.Price {
+	product := pctr * pcvr
 	scale := probabilityScale * probabilityScale
-	v := cfg.ConversionValueNano
 	return auction.Price((v/scale)*product + (v%scale)*product/scale)
 }
 
 func evaluate(cfg Config, strategy Strategy, scenario []fixture) (Result, error) {
+	return evaluatePolicy(cfg, strategy, scenario, func(input Traffic) (auction.Price, error) { return propose(cfg, strategy, input), nil }, false)
+}
+
+func evaluatePolicy(cfg Config, strategy Strategy, scenario []fixture, proposal func(Traffic) (auction.Price, error), paced bool) (Result, error) {
 	// This counter is synthetic experiment state, not a reservation or ledger.
 	var spent int64
 	r := Result{Strategy: strategy, Decisions: make([]Decision, 0, len(scenario))}
-	for _, f := range scenario {
+	for i, f := range scenario {
 		// The policy receives only features; market prices and labels do not
 		// enter the baseline proposal. Competing prices are for offline audit.
-		features := Traffic{PCTRBPS: f.Traffic.PCTRBPS, PCVRBPS: f.Traffic.PCVRBPS}
+		features := Traffic{PCTRBPS: f.Traffic.PCTRBPS, PCVRBPS: f.Traffic.PCVRBPS, Context: f.Traffic.Context}
 		// Each returned policy owns its market evidence; copying the struct
 		// alone would alias the slice across otherwise independent reports.
 		traffic := f.Traffic
+		if traffic.Context != nil {
+			context := *traffic.Context
+			traffic.Context = &context
+		}
 		if traffic.Market != nil {
 			traffic.Market = append(make([]MarketBid, 0, len(traffic.Market)), traffic.Market...)
 		}
-		d := Decision{Traffic: traffic, CandidateMicroCPM: propose(cfg, strategy, features)}
+		candidate, err := proposal(features)
+		if err != nil {
+			return Result{}, fmt.Errorf("propose %s: %w", f.Traffic.RequestID, err)
+		}
+		d := Decision{Traffic: traffic, CandidateMicroCPM: candidate}
 		bids := make([]auction.Bid, 0, len(f.Traffic.Market)+1)
 		for _, m := range f.Traffic.Market {
 			bids = append(bids, auction.Bid{BidderID: m.BidderID, BidID: f.Traffic.RequestID, Currency: "CNY", Price: m.MicroCPM})
@@ -192,6 +228,9 @@ func evaluate(cfg Config, strategy Strategy, scenario []fixture) (Result, error)
 		if int64(d.CandidateMicroCPM) > cfg.BudgetNano-spent {
 			d.BudgetBlocked = true
 			r.Summary.BudgetBlocked++
+		} else if paced && int64(d.CandidateMicroCPM) > prefixBudget(cfg.BudgetNano, i+1, len(scenario))-spent {
+			d.PacingBlocked = true
+			r.Summary.PacingBlocked++
 		} else if d.CandidateMicroCPM > 0 {
 			d.AdmittedMicroCPM = d.CandidateMicroCPM
 			bids = append(bids, auction.Bid{BidderID: CampaignID, BidID: f.Traffic.RequestID, Currency: "CNY", Price: d.AdmittedMicroCPM})
