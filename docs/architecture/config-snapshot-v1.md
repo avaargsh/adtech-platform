@@ -334,3 +334,37 @@ No full dispatcher, live serving, global request admission/cache, tenant
 authentication, ACK/activation, source identity attestation, real
 credentials, or V0.2 changes. Existing control 0006 ACK and source 0016
 history lookup remain distinct migrations.
+
+## History-first synthetic auction dispatch (candidate)
+
+`NewHistoricalFirst` accepts the same strict bounded private auction JSON
+as the existing gateway and forwards the identical bytes to the selected
+handler. Admission covers parsing, key wait, selection and execution.
+Within one router instance, requests for the same auction/impression key
+serialize regardless of currency/floor; waiters are cancellable, distinct
+keys can progress, and the active-key map is bounded by admission.
+After acquiring the key it always checks history first. Only a clean
+absence calls the injected first-auction selector. Unavailable or
+conflicting history, missing runtime, malformed selector result or
+cancellation fails closed; no implicit current or fallback handler.
+
+`NewSyntheticPolicyAuctionRouter` binds the trusted tenant to the restricted
+source decision lookup and control-registry replay-only builder. It accepts
+an explicit trusted new-auction selector instead of interpreting desired,
+effective or ACK evidence as permission to serve. No impression endpoint,
+listener, worker authentication, activation selection or production
+deployment is provided. The existing canonical decision and reservation
+authorities remain authoritative. Instance-local arbitration is not
+distributed deduplication, a source-side first-decision fence, or a guarantee
+after an uncertain/failed first attempt or process crash.
+
+PG15/16 synthetic integration uses separate control/source databases,
+actual restricted readers and prepared handlers for two generations:
+concurrent same-instance first/retry requests resolve one decision/grant
+after a successful first attempt; a changed revision leaves historical
+grant unchanged, new key selects the newly prepared fixture runtime,
+changed request and failed authoritative reads cannot select first.
+Assert two unique DSP calls/decisions/reservations/grants for two keys,
+current ACK unchanged, no billing or drift. Unit gates cover normalized
+forwarding, fail-closed selection, bounded admission, key cleanup,
+cancellation and unrelated-key progress. No new migrations.
