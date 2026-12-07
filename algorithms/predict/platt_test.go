@@ -28,7 +28,7 @@ func TestCalibrationHoldoutIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.CTR.Parameters != b.CTR.Parameters || a.CVR.Parameters != b.CVR.Parameters {
+	if a.ModelSHA256 == "" || a.ModelSHA256 != b.ModelSHA256 {\n\t\tt.Fatal("training model fingerprint changed with holdout seed")\n\t}\n\tif a.CTR.Parameters != b.CTR.Parameters || a.CVR.Parameters != b.CVR.Parameters {
 		t.Fatal("test seed affected calibration fit")
 	}
 	if a.CTR.Raw.N != cfg.TestRows || a.CVR.Raw.N != ds.Splits[2].Clicks || a.CVR.Calibrated.N != a.CVR.Raw.N {
