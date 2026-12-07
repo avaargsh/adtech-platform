@@ -54,8 +54,22 @@ BEGIN
  IF (SELECT count(*) FROM pg_roles WHERE rolname IN ('adtech_budget_admission_resolver','adtech_admission_resolver_test'))<>2 THEN RAISE EXCEPTION 'missing resolution roles'; END IF;
  -- Existing service roles including new source fences must not resolve.
  FOR g IN SELECT oid,rolname FROM pg_roles WHERE rolname IN
- ('adtech_budget_admission_projector','adtech_budget_fenced_trader','adtech_budget_trader','adtech_budget_auditor','adtech_budget_decision_runtime_reader','adtech_budget_policy_installer','adtech_budget_policy_verifier') LOOP
+ ('adtech_budget_admission_projector','adtech_budget_fenced_trader','adtech_budget_admission_observer','adtech_admission_observer_test','adtech_budget_trader','adtech_budget_auditor','adtech_budget_decision_runtime_reader','adtech_budget_policy_installer','adtech_budget_policy_verifier') LOOP
   IF has_function_privilege(g.oid,allowed,'EXECUTE') THEN RAISE EXCEPTION 'cross capability resolution %',g.rolname; END IF;
+ END LOOP;
+ -- Replacing the observer function preserves its exact role and denies raw receipts.
+ FOR r IN SELECT oid,rolname FROM pg_roles WHERE rolname IN ('adtech_budget_admission_observer','adtech_admission_observer_test') LOOP
+  IF has_table_privilege(r.oid,'adtech_budget.auction_admission_resolution','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+   OR has_any_column_privilege(r.oid,'adtech_budget.auction_admission_resolution','SELECT,INSERT,UPDATE,REFERENCES') THEN
+   RAISE EXCEPTION 'observer raw resolution access %',r.rolname;
+  END IF;
+  FOR f IN SELECT oid,proname FROM pg_proc WHERE pronamespace='adtech_budget'::regnamespace LOOP
+   IF has_function_privilege(r.oid,f.oid,'EXECUTE WITH GRANT OPTION') OR has_function_privilege(r.oid,f.oid,'EXECUTE') IS DISTINCT FROM
+    (f.oid IN ('adtech_budget.observe_auction_admission(text,text,text,text,bigint)'::regprocedure,
+               'adtech_budget.list_unresolved_auction_admissions(text,timestamptz,integer)'::regprocedure)) THEN
+     RAISE EXCEPTION 'observer EXECUTE after upgrade % %',r.rolname,f.proname;
+   END IF;
+  END LOOP;
  END LOOP;
 END $$;
 SQL

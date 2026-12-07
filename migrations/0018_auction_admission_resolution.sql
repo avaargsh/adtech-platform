@@ -104,4 +104,53 @@ ALTER FUNCTION adtech_budget.resolve_stale_auction_claim(text,text,text,text,big
 REVOKE ALL ON FUNCTION adtech_budget.resolve_stale_auction_claim(text,text,text,text,bigint,text,bigint,bigint,text) FROM PUBLIC;
 GRANT USAGE ON SCHEMA adtech_budget TO adtech_budget_admission_resolver;
 GRANT EXECUTE ON FUNCTION adtech_budget.resolve_stale_auction_claim(text,text,text,text,bigint,text,bigint,bigint,text) TO adtech_budget_admission_resolver;
+
+-- Preserve schema17 observer signature and ACL. The new receipt must not
+-- be misclassified as an ordinary no-fill. No new observer capability.
+CREATE OR REPLACE FUNCTION adtech_budget.observe_auction_admission(
+ p_tenant text,p_auction text,p_impression text,p_currency text,p_floor bigint
+) RETURNS TABLE(state text,source_generation bigint,claim_generation bigint,claimed_at timestamptz,claim_runtime text,decision_runtime text)
+ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog,pg_temp AS $$
+DECLARE
+ head bigint;
+ c adtech_budget.auction_admission_claim%ROWTYPE;
+ d adtech_budget.auction_decision%ROWTYPE;
+ r adtech_budget.auction_admission_resolution%ROWTYPE;
+ runtime text;
+BEGIN
+ IF p_tenant IS NULL OR octet_length(p_tenant) NOT BETWEEN 1 AND 128 OR btrim(p_tenant)<>p_tenant
+ OR p_auction IS NULL OR octet_length(p_auction) NOT BETWEEN 1 AND 128 OR btrim(p_auction)<>p_auction
+ OR p_impression IS NULL OR octet_length(p_impression) NOT BETWEEN 1 AND 128 OR btrim(p_impression)<>p_impression
+ OR p_currency IS NULL OR p_currency COLLATE "C" !~ '^[A-Z]{3}$' OR p_floor IS NULL OR p_floor<0 THEN
+  RAISE EXCEPTION 'invalid admission observation identity' USING ERRCODE='23514';
+ END IF;
+ SELECT COALESCE(max(e.generation),0) INTO head FROM adtech_budget.auction_admission_epoch e WHERE e.tenant_id=p_tenant;
+ SELECT * INTO c FROM adtech_budget.auction_admission_claim WHERE tenant_id=p_tenant AND auction_id=p_auction AND impression_id=p_impression;
+ SELECT * INTO d FROM adtech_budget.auction_decision WHERE tenant_id=p_tenant AND auction_id=p_auction AND impression_id=p_impression;
+ SELECT * INTO r FROM adtech_budget.auction_admission_resolution WHERE tenant_id=p_tenant AND auction_id=p_auction AND impression_id=p_impression;
+ IF (c.auction_id IS NOT NULL AND (c.currency IS DISTINCT FROM p_currency OR c.floor_micro_cpm IS DISTINCT FROM p_floor))
+ OR (d.auction_id IS NOT NULL AND (d.currency IS DISTINCT FROM p_currency OR d.floor_micro_cpm IS DISTINCT FROM p_floor)) THEN
+  RAISE EXCEPTION 'admission observation request conflict' USING ERRCODE='23505';
+ END IF;
+ IF c.auction_id IS NOT NULL THEN
+  SELECT e.runtime_version INTO runtime FROM adtech_budget.auction_admission_epoch e WHERE e.tenant_id=p_tenant AND e.generation=c.generation;
+  IF runtime IS NULL OR c.generation>head OR (d.auction_id IS NOT NULL AND d.config_version IS DISTINCT FROM runtime) THEN
+   RAISE EXCEPTION 'inconsistent admission evidence' USING ERRCODE='23514';
+  END IF;
+ END IF;
+ IF r.auction_id IS NOT NULL AND (c.auction_id IS NULL OR d.auction_id IS NULL OR d.bidder_id IS NOT NULL
+  OR r.claim_generation IS DISTINCT FROM c.generation OR r.closed_generation<=c.generation
+  OR r.closed_generation>head OR r.reason IS DISTINCT FROM 'STALE_UNRESOLVED') THEN
+  RAISE EXCEPTION 'inconsistent admission resolution evidence' USING ERRCODE='23514';
+ END IF;
+ RETURN QUERY SELECT
+  CASE WHEN r.auction_id IS NOT NULL THEN 'SEALED_NO_DELIVERY'
+       WHEN d.auction_id IS NOT NULL AND d.bidder_id IS NULL THEN 'COMMITTED_NO_FILL'
+       WHEN d.auction_id IS NOT NULL THEN 'COMMITTED_WINNER'
+       WHEN c.auction_id IS NULL THEN 'ABSENT'
+       WHEN c.generation=head THEN 'UNRESOLVED_CURRENT'
+       ELSE 'UNRESOLVED_STALE' END,
+  head,COALESCE(c.generation,0),c.claimed_at,COALESCE(runtime,''),COALESCE(d.config_version,'');
+END $$;
+
 COMMIT;

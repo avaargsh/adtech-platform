@@ -140,6 +140,15 @@ func TestPostgresStaleClaimResolution(t *testing.T) {
 	resolverDB,peerResolverDB:=open("ADTECH_CLAIM_RESOLVER_DSN"),open("ADTECH_CLAIM_RESOLVER_DSN")
 	peerResolverDB.SetMaxOpenConns(1)
 	auditor,err:=decision.NewFirstAttemptAuditReader(open("ADTECH_FIRST_ATTEMPT_AUDIT_DSN"));if err!=nil{t.Fatal(err)}
+	observerDB := open("ADTECH_ADMISSION_OBSERVER_DSN")
+	observer, err := decision.NewAdmissionObserver(ctx, observerDB, tenant)
+	if err != nil { t.Fatal(err) }
+	observe := func(id string, want decision.AdmissionState, gen int64) decision.AdmissionObservation {
+		t.Helper()
+		got, err := observer.Lookup(ctx, id, "i", auction.Request{Currency:"USD", Floor:1})
+		if err != nil || got.State != want || got.SourceGeneration != gen || got.ClaimedAt.IsZero() { t.Fatalf("narrow observation %s = %+v %v, want %s at %d", id, got, err, want, gen) }
+		return got
+	}
 	auditState:=func(id string,want decision.FirstAttemptAuditState){
 		t.Helper()
 		page,err:=auditor.List(ctx,decision.FirstAttemptAuditQuery{TenantID:tenant,Limit:10,State:want})
@@ -182,6 +191,9 @@ func TestPostgresStaleClaimResolution(t *testing.T) {
 	deny(send(peerRouter,"stranded"))
 	auditState("stranded",decision.FirstAttemptUnresolved)
 	auditState("natural-no-fill",decision.FirstAttemptCommittedNoFill)
+	original := observe("stranded", decision.AdmissionUnresolvedCurrent, 1)
+	observe("natural-no-fill", decision.AdmissionCommittedNoFill, 1)
+	observe("first", decision.AdmissionCommittedWinner, 1)
 	if calls.Load()!=1{t.Fatal("unresolved retry reached demand")}
 	in:=intent("stranded","seal-stranded")
 	if got,err:=resolver.Resolve(ctx,in);err==nil||got!=""{t.Fatal("current claim resolved before source cutover")}
@@ -244,6 +256,7 @@ func TestPostgresStaleClaimResolution(t *testing.T) {
 	hreq:=decision.HistoricalRequest{TenantID:tenant,AuctionID:"stranded",ImpressionID:"i",Auction:auction.Request{Currency:"USD",Floor:1}}
 	if _,found,err:=history.Lookup(ctx,hreq);err!=nil||found{t.Fatalf("tentative decision visible %v %v",found,err)}
 	auditState("stranded",decision.FirstAttemptUnresolved)
+	if got := observe("stranded", decision.AdmissionUnresolvedStale, 2); !got.ClaimedAt.Equal(original.ClaimedAt) { t.Fatal("claim insertion time changed") }
 	type result struct{out decision.Resolution;err error}
 	waiter:=make(chan result,1)
 	go func(){out,err:=peerResolver.Resolve(ctx,in);waiter<-result{out,err}}()
@@ -269,6 +282,14 @@ func TestPostgresStaleClaimResolution(t *testing.T) {
 	auditState("stranded",decision.FirstAttemptSealedNoDelivery)
 	auditState("natural-no-fill",decision.FirstAttemptCommittedNoFill)
 	auditState("first",decision.FirstAttemptCommittedWinner)
+	if got := observe("stranded", decision.AdmissionSealedNoDelivery, 2); !got.ClaimedAt.Equal(original.ClaimedAt) || got.ClaimGeneration != 1 { t.Fatal("sealed claim identity changed") }
+	observe("natural-no-fill", decision.AdmissionCommittedNoFill, 2)
+	observe("first", decision.AdmissionCommittedWinner, 2)
+	var cutoff time.Time
+	if err := source.QueryRowContext(ctx,"SELECT clock_timestamp()").Scan(&cutoff); err != nil { t.Fatal(err) }
+	if rows, err := observer.OldestUnresolved(ctx, cutoff, 100); err != nil || len(rows) != 0 { t.Fatalf("sealed claim remained in backlog: %+v %v", rows, err) }
+	_, err = observerDB.ExecContext(ctx, "SELECT * FROM adtech_budget.auction_admission_resolution"); sqlState(err,"42501")
+	_, err = observerDB.ExecContext(ctx, "SELECT adtech_budget.resolve_stale_auction_claim($1,$2,$3,$4,$5,$6,$7,$8,$9)",a...); sqlState(err,"42501")
 	bad=in;bad.OperationID="changed-operation"
 	_,err=resolver.Resolve(ctx,bad);sqlState(err,"23505")
 	bad=in;bad.ExpectedSourceGeneration=3
@@ -291,6 +312,8 @@ func TestPostgresStaleClaimResolution(t *testing.T) {
 	if err:=gate.Adopt(ctx,three);err!=nil{t.Fatal(err)}
 	if err:=peerGate.Adopt(ctx,threePeer);err!=nil{t.Fatal(err)}
 	expect(peerResolver,in,decision.SealedNoDelivery)
+	observe("stranded", decision.AdmissionSealedNoDelivery, 3)
+	observe("fresh-unresolved", decision.AdmissionUnresolvedStale, 3)
 	noFill(send(peerRouter,"stranded"))
 	if got:=grant(send(router,"first"));got!=first{t.Fatal("original grant changed")}
 	// Same trusted request key, changed request parameters fail closed.
@@ -311,5 +334,5 @@ func TestPostgresStaleClaimResolution(t *testing.T) {
 	if err!=nil||epochs!=3||claims!=4||decisions!=3||grants!=1||reservations!=1||reserved!=101||consumed!=0||journal!=0||drift!=0||receipts!=1||calls.Load()!=1{t.Fatalf("epochs=%d claims=%d decisions=%d grants=%d reservations=%d reserved=%d consumed=%d journal=%d drift=%d receipts=%d calls=%d %v",epochs,claims,decisions,grants,reservations,reserved,consumed,journal,drift,receipts,calls.Load(),err)}
 	if err:=source.QueryRowContext(ctx,"SELECT count(*) FROM adtech_budget.auction_admission_resolution WHERE tenant_id=$1",tenant).Scan(&count);err!=nil||count!=1{t.Fatalf("unexpected resolution count %d %v",count,err)}
 	_,err=source.ExecContext(ctx,"UPDATE adtech_budget.auction_admission_resolution SET operation_id='changed' WHERE tenant_id=$1",tenant);sqlState(err,"23514")
-	t.Log("PASS: explicit stale claim seal, real blocked resolver/rollback, exact lost-ACK replay, old worker rejection, canonical history and no new financial effects")
+	t.Log("PASS: explicit stale claim seal, real blocked resolver/rollback, exact lost-ACK replay, narrow/broad audit agreement, old worker rejection, canonical history and no new financial effects")
 }

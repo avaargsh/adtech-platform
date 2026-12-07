@@ -371,15 +371,14 @@ cancellation and unrelated-key progress. No new migrations.
 
 ## Read-only first-attempt reconciliation (candidate)
 
-On the converged source schema17, join immutable admission claims to their
+On the converged source schema18, join immutable admission claims to their
 epoch runtime and the exact canonical decision in a bounded, read-only
 repeatable-read report. The source current generation is observed from
 epoch receipts. Missing decision remains unresolved regardless of generation.
 Expose no tokens or financial details, and never infer claim age from the
-observation clock (schema17 does not store claim timestamps).
+observation clock. Separately, the same unreleased migration stores an immutable source insertion timestamp for a function-only admission observer; age is not proof of failure.
 Separate capability/tenant scope and error handling are documented in the
-[operator runbook](../runbooks/first-attempt-audit.md). No migration, claim
-mutation, reclaim, or retry authority is introduced.
+[operator runbook](../runbooks/first-attempt-audit.md). The observer is read-only; no claim mutation, reclaim, or retry authority is introduced by it.
 
 ### Terminal stale claim resolution (candidate source schema 18)
 
@@ -429,7 +428,7 @@ same-digest source cutovers, an actual blocked second resolution backend
 and rollback, exact retry, historical replay and zero additional
 DSP/financial effects.
 
-The read-only first-attempt audit now separately reports SEALED_NO_DELIVERY
+Both the read-only first-attempt audit and the narrow admission observer separately report SEALED_NO_DELIVERY
 when the exact canonical no-winner has an immutable resolution receipt.
 A receipt/decision/claim-generation mismatch is IDENTITY_CONFLICT, not a
 successful seal. The read-only report requires source schema18 and never

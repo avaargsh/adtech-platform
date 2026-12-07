@@ -750,6 +750,7 @@ jobs:
           ADTECH_POLICY_DELIVERY_DSN: postgres://adtech_policy_delivery_test:test-only@localhost:5432/adtech_test?sslmode=disable
           ADTECH_ADMISSION_PROJECTOR_DSN: postgres://adtech_admission_projector_test:test-only@localhost:5432/adtech_test?sslmode=disable
           ADTECH_SOURCE_FENCED_TRADER_DSN: postgres://adtech_fenced_trader_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_ADMISSION_OBSERVER_DSN: postgres://adtech_admission_observer_test:test-only@localhost:5432/adtech_test?sslmode=disable
         run: |
           export PGDATABASE=adtech_test
           bash tests/postgres/schema17_upgrade_preservation.sh
@@ -808,6 +809,7 @@ jobs:
       - name: Verify read-only first-attempt audit and bounded operator report
         env:
           ADTECH_FIRST_ATTEMPT_AUDIT_TEST: '1'
+          ADTECH_ADMISSION_OBSERVER_DSN: postgres://adtech_admission_observer_test:test-only@localhost:5432/adtech_test?sslmode=disable
           ADTECH_FIRST_ATTEMPT_AUDIT_DSN: postgres://adtech_first_attempt_audit_test:test-only@localhost:5432/adtech_test?sslmode=disable
           ADTECH_FIRST_ATTEMPT_MIXED_AUDIT_DSN: postgres://adtech_first_attempt_mixed_audit_test:test-only@localhost:5432/adtech_test?sslmode=disable
           ADTECH_SOURCE_FENCED_TRADER_DSN: postgres://adtech_fenced_trader_test:test-only@localhost:5432/adtech_test?sslmode=disable
@@ -865,6 +867,7 @@ jobs:
           ADTECH_HISTORICAL_READER_DSN: postgres://adtech_decision_runtime_reader_test:test-only@localhost:5432/adtech_test?sslmode=disable
           ADTECH_FIRST_ATTEMPT_AUDIT_DSN: postgres://adtech_first_attempt_audit_test:test-only@localhost:5432/adtech_test?sslmode=disable
           ADTECH_CLAIM_RESOLVER_DSN: postgres://adtech_admission_resolver_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_ADMISSION_OBSERVER_DSN: postgres://adtech_admission_observer_test:test-only@localhost:5432/adtech_test?sslmode=disable
           ADTECH_ADMISSION_PROJECTOR_DSN: postgres://adtech_admission_projector_test:test-only@localhost:5432/adtech_test?sslmode=disable
           ADTECH_SOURCE_FENCED_TRADER_DSN: postgres://adtech_fenced_trader_test:test-only@localhost:5432/adtech_test?sslmode=disable
         run: |
