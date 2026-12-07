@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Validate smoke evidence checks
-        run: python3 -m unittest discover -s tests/smoke -p preview_client_test.py -v
+        run: python3 -m unittest discover -s tests/smoke -p "preview_*_test.py" -v
       - name: Generate disposable credentials
         run: sh ops/preview/init-env.sh
       - name: Validate deployment configuration without printing secrets
