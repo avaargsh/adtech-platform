@@ -1,0 +1,73 @@
+# First-attempt reconciliation audit (V0.3 unified schema17 candidate)
+
+Requires only the selected source migration
+`0017_source_auction_admission.sql` from the #121 convergence candidate.
+No additional migration, role grant, claim lifecycle or transaction path.
+The alternate schema18 claim implementation is not used.
+
+## Run a bounded read-only page
+
+Use a separately provisioned LOGIN inheriting only the existing
+`adtech_budget_auditor` capability. Supply its DSN via the approved secret
+mechanism in `ADTECH_FIRST_ATTEMPT_AUDIT_DSN`, not the command line.
+This auditor has broad SELECT across source tenants; a tenant filter is
+not authentication or RLS. Do not use owner/admin, trading, projector,
+delivery, billing or mixed-capability logins.
+
+```sh
+go run ./cmd/adtech-first-attempt-audit \
+  -tenant example-synthetic-tenant -state UNRESOLVED -limit 100
+```
+
+Report: tenant, database-clock observation time, optional state filter,
+at most 200 entries, and optional `next` key. Each entry contains only the
+auction/impression key, state, immutable claim generation, and latest source
+generation visible in the snapshot. No token/digest, worker identity,
+winner/price, authorization or financial rows. Retain tenant and state
+filter and pass `next.auction_id` / `next.impression_id` with
+`-after-auction` / `-after-impression` to continue. No next means no further
+matching rows in that snapshot. Omit state to see all categories.
+
+| State | Meaning |
+| --- | --- |
+| `UNRESOLVED` | No canonical decision visible for this claim. |
+| `COMMITTED_NO_FILL` | Exact normalized request and epoch runtime match a committed no-fill. |
+| `COMMITTED_WINNER` | Exact matching committed winner; not delivery, impression, billing or settlement proof. |
+| `IDENTITY_CONFLICT` | Existing decision differs in currency/floor or supported runtime identity from the claim epoch. |
+| `UNSUPPORTED_RUNTIME_IDENTITY` | Request matches but decision runtime digest grammar is unsupported. |
+
+A generation-1 unresolved claim with observed source generation 3 remains
+unresolved. The epoch comparison is not permission to re-auction or evidence
+of which network calls ran. Canonical decision rows do not record generation
+or claim token; matching runtime identity does not certify the source
+generation of a decision.
+
+**Selected schema17 has no claim timestamp.** The report's observed_at is
+the transaction clock, not claim creation; no age filter, timeout detector,
+SLA, or reclaim eligibility can be inferred.
+
+## Safety and observation
+
+One explicit read-only repeatable-read transaction, two-second context
+deadline, bytewise keyset ordering. Each page is a NEW snapshot; restart
+sweeps to include earlier keys and later resolutions. Output size and
+context are bounded, not a production-scale scan capacity claim. Errors,
+cancellation, wrong role or unavailable database return no successful
+partial/empty report (nonzero CLI exit, no driver error/DSN output).
+No automatic reset, retry, reclaim, takeover or financial write.
+Investigate using authoritative evidence; an absent decision can mean
+in-flight, late commit, abandoned request or uncertain external effect.
+
+## Candidate acceptance
+
+PG15/16 new audit gate follows the actual source-local admission and
+converged dual-worker HTTP-router gates. It observes six existing claims,
+five decisions including unclaimed legacy decision, two grants and stale
+unresolved generation-1/2 claims at generation 3. Actual restricted trader
+creates five additional disposable keys; restricted tentative commit is
+invisible until commit. Three admin-only inconsistent decision fixtures
+exercise identity/runtime conflict and unsupported grammar; no actual funds
+are moved. Test compound pagination and tenant scope, independent auditor
+and wrong/mixed roles, denied mutation, JSON CLI continuation, unchanged two
+grants/202 synthetic reserved nano/zero consumption/journal/drift. Runtime
+acceptance requires the exact hosted CI result.
