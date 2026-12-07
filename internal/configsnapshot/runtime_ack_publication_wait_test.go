@@ -122,5 +122,36 @@ func TestPostgresRuntimeACKPublicationWait(t *testing.T) {
 	g,p,found,err:=fresh.Desired(ctx,tenant)
 	if err!=nil || !found || g!=3 || p.Version()!=s.Version() { t.Fatalf("successor read %d %v %v",g,found,err) }
 	count(1,1);count(2,0);count(3,0)
+	// worker_id is an opaque per-incarnation identity, not a stable node name.
+	// A new process must not inherit the old process's current receipt.
+	for _,q:=range []string{
+		"SELECT adtech_config.bind_registered_projection($1,$2,$3,$4)",
+		"SELECT adtech_config.confirm_projection($1,$2,$3,$4,1)",
+	}{
+		if _,err:=controller.ExecContext(ctx,q,tenant,3,s.Version(),m.Version());err!=nil{t.Fatal(err)}
+	}
+	const oldWorker="worker-a.boot-1"
+	const newWorker="worker-a.boot-2"
+	if err:=acker.Record(ctx,tenant,3,oldWorker,s.Version(),m.Version());err!=nil{t.Fatal(err)}
+	absent(newWorker)
+	receiptTime:=func(worker string)time.Time{
+		t.Helper()
+		var at time.Time
+		if err:=admin.QueryRowContext(ctx,"SELECT acknowledged_at FROM adtech_config.runtime_preparation_ack WHERE tenant_id=$1 AND generation=3 AND worker_id=$2",tenant,worker).Scan(&at);err!=nil||at.IsZero(){t.Fatalf("receipt timestamp %v %v",at,err)}
+		return at
+	}
+	firstTime:=receiptTime(oldWorker)
+	if err:=acker.Record(ctx,tenant,3,oldWorker,s.Version(),m.Version());err!=nil{t.Fatal(err)}
+	if !receiptTime(oldWorker).Equal(firstTime){t.Fatal("exact retry changed original receipt timestamp")}
+	count(3,1)
+	if err:=acker.Record(ctx,tenant,3,newWorker,s.Version(),m.Version());err!=nil{t.Fatal(err)}
+	for _,worker:=range []string{oldWorker,newWorker}{
+		a,found,err:=rr.CurrentPreparationACK(ctx,tenant,worker)
+		if err!=nil||!found||a.Generation!=3||a.WorkerID!=worker||a.SnapshotVersion!=s.Version()||a.RuntimeVersion!=m.Version(){t.Fatalf("instance receipt %+v %v %v",a,found,err)}
+	}
+	count(3,2)
+	if g,err:=pub.Request(ctx,"fourth",3,s);err!=nil||g!=4{t.Fatalf("successor %d %v",g,err)}
+	absent(oldWorker);absent(newWorker)
+	count(3,2);count(4,0)
 	t.Log("PASS: actual publisher waits for ACK commit/rollback, uncommitted ACK invisible, stale retry refused, independent tenant progresses, same-digest successor observed")
 }
