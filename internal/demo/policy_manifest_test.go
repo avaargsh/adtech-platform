@@ -70,3 +70,25 @@ func TestPreparePolicyRuntime(t *testing.T) {
 	if got,err:=PreparePolicyRuntime(cancelled,"tenant",m.Version(),m,s,resolver);err==nil||got!=nil||calls!=1{t.Fatal("cancelled preparation resolved credential")}
 	if h,err:=p.BuildHandler(ctx,nil,nil,nil);err==nil||h!=nil{t.Fatal("missing pools accepted")}
 }
+
+func TestPreparePolicyRuntimeCancellationDuringCredentialResolution(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s, d := policyManifestFixture(t, "tenant", "http://127.0.0.1:8080/bid")
+	m, err := configsnapshot.CompileRuntime(s, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	p, err := PreparePolicyRuntime(ctx, "tenant", m.Version(), m, s, func(_ context.Context, ref CredentialReference) (CredentialMaterial, error) {
+		calls++
+		cancel()
+		return CredentialMaterial{Reference: ref, Secret: make([]byte, 32)}, nil
+	})
+	if p != nil || !errors.Is(err, context.Canceled) || calls != 1 {
+		t.Fatalf("cancelled resolver returned usable runtime: prepared=%t calls=%d err=%v", p != nil, calls, err)
+	}
+	if p, err := PreparePolicyRuntime(context.Background(), "tenant", m.Version(), m, s, nil); p != nil || err == nil {
+		t.Fatal("missing credential resolver accepted")
+	}
+}
