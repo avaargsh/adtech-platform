@@ -43,6 +43,7 @@ type result struct{
  Price auction.Price `json:"price_micro_cpm,omitempty"`
  TimedOut bool `json:"timed_out"`
  DeliveryAuthorized bool `json:"delivery_authorized"`
+ AuthorizationID string `json:"authorization_id,omitempty"`
 }
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter,r *http.Request){
