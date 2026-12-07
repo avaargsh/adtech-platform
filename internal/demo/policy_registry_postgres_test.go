@@ -41,24 +41,33 @@ func TestPostgresRegisteredPolicyRuntime(t *testing.T) {
 	if os.Getenv("ADTECH_REGISTERED_RUNTIME_TEST") != "1" {
 		t.Skip("explicit disposable two-database runtime integration required")
 	}
-	testPostgresRegisteredPolicyRuntime(t, false, false)
+	testPostgresRegisteredPolicyRuntime(t, false, false, false)
 }
 
 func TestPostgresHistoricalDecisionRuntime(t *testing.T) {
 	if os.Getenv("ADTECH_HISTORICAL_RUNTIME_TEST") != "1" {
 		t.Skip("explicit disposable decision recovery integration required")
 	}
-	testPostgresRegisteredPolicyRuntime(t, true, false)
+	testPostgresRegisteredPolicyRuntime(t, true, false, false)
+}
+
+// Combine both independent authority chains without treating ACK as serving
+// permission. The test invokes the synthetic handler in-process only.
+func TestPostgresACKHistoricalDecisionRuntime(t *testing.T) {
+	if os.Getenv("ADTECH_ACK_HISTORICAL_RUNTIME_TEST") != "1" {
+		t.Skip("explicit disposable ACK and historical decision integration required")
+	}
+	testPostgresRegisteredPolicyRuntime(t, true, true, false)
 }
 
 func TestPostgresHistoricalReplayOnly(t *testing.T) {
 	if os.Getenv("ADTECH_HISTORICAL_REPLAY_TEST") != "1" {
 		t.Skip("explicit disposable replay-only integration required")
 	}
-	testPostgresRegisteredPolicyRuntime(t, true, true)
+	testPostgresRegisteredPolicyRuntime(t, true, true, true)
 }
 
-func testPostgresRegisteredPolicyRuntime(t *testing.T, decisionLookup, replayOnly bool) {
+func testPostgresRegisteredPolicyRuntime(t *testing.T, decisionLookup, ackMode, replayOnly bool) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -99,6 +108,7 @@ func testPostgresRegisteredPolicyRuntime(t *testing.T, decisionLookup, replayOnl
 	trader, delivery, billing := open("ADTECH_POLICY_GATEWAY_TRADER_DSN"), open("ADTECH_POLICY_DELIVERY_DSN"), open("ADTECH_POLICY_BILLING_DSN")
 	tenant := "registered-prepared-runtime-go"
 	if decisionLookup { tenant = "decision-history-runtime-go" }
+	if ackMode { tenant = "ack-history-runtime-go" }
 	if replayOnly { tenant = "decision-replay-only-go" }
 	if _, err := admin.ExecContext(ctx, "INSERT INTO adtech_budget.account(tenant_id,campaign_id,currency,limit_nano) VALUES ($1,'campaign','USD',1000)", tenant); err != nil { t.Fatal(err) }
 
@@ -138,8 +148,31 @@ func testPostgresRegisteredPolicyRuntime(t *testing.T, decisionLookup, replayOnl
 			return CredentialMaterial{Reference: got, Secret: secret}, nil
 		}
 	}
+	const worker = "historical-replay-worker-1"
+	var acker *configsnapshot.RuntimePreparationAcker
+	if ackMode {
+		acker, err = configsnapshot.NewRuntimePreparationAcker(open("ADTECH_RUNTIME_ACK_DSN"))
+		if err != nil { t.Fatal(err) }
+	}
+	checkACK := func(registry *configsnapshot.RuntimeRegistryReader, generation int64, digest string) {
+		t.Helper()
+		a, found, err := registry.CurrentPreparationACK(ctx, tenant, worker)
+		want := configsnapshot.RuntimePreparationACK{Generation:generation, WorkerID:worker, SnapshotVersion:s.Version(), RuntimeVersion:digest}
+		if err != nil || !found || a != want { t.Fatalf("current ACK mismatch: %+v %v %v", a, found, err) }
+	}
 	build := func(registry *configsnapshot.RuntimeRegistryReader, digest, revision string) http.Handler {
 		t.Helper()
+		if ackMode {
+			generation := int64(1)
+			if revision == "rev2" { generation = 2 }
+			p, err := PrepareConfirmedPolicyRuntime(ctx, tenant, generation, registry, reader, verifier, resolve(revision))
+			if err != nil { t.Fatal(err) }
+			if p.config.Version != digest { t.Fatal("confirmed preparation chose the wrong runtime") }
+			h, err := p.BuildAndAcknowledge(ctx, worker, acker, trader, delivery, billing)
+			if err != nil || h == nil { t.Fatalf("build and ACK: %v",err) }
+			checkACK(registry,generation,digest)
+			return h
+		}
 		p, err := PrepareRegisteredPolicyRuntime(ctx, tenant, digest, registry, resolve(revision))
 		if err != nil { t.Fatal(err) }
 		h, err := p.BuildHandler(ctx, trader, delivery, billing)
@@ -173,6 +206,11 @@ func testPostgresRegisteredPolicyRuntime(t *testing.T, decisionLookup, replayOnl
 	d.CredentialRevision = "rev2"
 	secondVersion := stage("registered-second", 1, d)
 	if firstVersion == secondVersion { t.Fatal("changed revision did not change runtime digest") }
+	if ackMode {
+		if a,found,err := rr.CurrentPreparationACK(ctx,tenant,worker); err!=nil || found || a!=(configsnapshot.RuntimePreparationACK{}) {
+			t.Fatalf("superseded first ACK presented as current: %+v %v %v",a,found,err)
+		}
+	}
 	confirmation, found, err := reader.CurrentProjectionConfirmation(ctx, tenant)
 	if err != nil || !found || confirmation.Generation != 2 || confirmation.RuntimeVersion != secondVersion {
 		t.Fatalf("unexpected current projection confirmation %+v %v %v", confirmation, found, err)
@@ -205,7 +243,7 @@ func testPostgresRegisteredPolicyRuntime(t *testing.T, decisionLookup, replayOnl
 		if p,found,err:=PrepareHistoricalDecisionRuntime(ctx,bad,history,fresh,resolve("rev1"));p!=nil||found||err==nil||resolutions!=2{t.Fatal("changed currency reached credentials")}
 		bad=request;bad.AuctionID="absent"
 		if p,found,err:=PrepareHistoricalDecisionRuntime(ctx,bad,history,fresh,resolve("rev1"));p!=nil||found||err!=nil||resolutions!=2{t.Fatal("missing decision was not clean absence")}
-		bad=request;bad.TenantID="another-tenant"
+		bad=request;bad.TenantID=tenant+"-other"
 		if p,found,err:=PrepareHistoricalDecisionRuntime(ctx,bad,history,fresh,resolve("rev1"));p!=nil||found||err!=nil||resolutions!=2{t.Fatal("other tenant lookup crossed key boundary")}
 		// A committed decision with no matching registry record is an error,
 		// not permission to choose a currently available manifest.
@@ -216,6 +254,12 @@ func testPostgresRegisteredPolicyRuntime(t *testing.T, decisionLookup, replayOnl
 		if p,found,err:=PrepareHistoricalDecisionRuntime(ctx,request,history,rr,resolve("rev1"));p!=nil||found||err==nil||resolutions!=2{t.Fatal("unavailable control registry was treated as absence")}
 		p,found,err:=PrepareHistoricalDecisionRuntime(ctx,request,history,fresh,resolve("rev1"))
 		if err!=nil||!found||p==nil||p.config.Version!=firstVersion{t.Fatalf("historical decision preparation failed: %v %v",found,err)}
+		if ackMode {
+			if h,err:=p.BuildAndAcknowledge(ctx,"historical-only-worker",acker,trader,delivery,billing);err==nil||h!=nil {
+				t.Fatal("historical decision preparation could acknowledge a current runtime")
+			}
+			checkACK(fresh,2,secondVersion)
+		}
 		historicalHandler,err=p.BuildHandler(ctx,trader,delivery,billing)
 		if err!=nil{t.Fatal(err)}
 		if replayOnly {
@@ -241,7 +285,7 @@ func testPostgresRegisteredPolicyRuntime(t *testing.T, decisionLookup, replayOnl
 			if h,found,err:=PrepareHistoricalReplayHandler(ctx,bad,history,fresh,trader,delivery);err!=nil||found||h!=nil{t.Fatal("absence was not distinct")}
 			bad=request;bad.Auction.Floor++
 			if h,found,err:=PrepareHistoricalReplayHandler(ctx,bad,history,fresh,trader,delivery);err==nil||found||h!=nil{t.Fatal("mismatched request prepared")}
-			bad=request;bad.TenantID="another-tenant"
+			bad=request;bad.TenantID=tenant+"-other"
 			if h,found,err:=PrepareHistoricalReplayHandler(ctx,bad,history,fresh,trader,delivery);err==nil||found||h!=nil{t.Fatal("missing registry record became absence")}
 			historicalHandler=h
 		}
@@ -257,6 +301,12 @@ func testPostgresRegisteredPolicyRuntime(t *testing.T, decisionLookup, replayOnl
 		t.Fatalf("historical replay mismatch %+v calls=%d", replay, calls.Load())
 	}
 	if resolutions != 3 { t.Fatalf("unexpected credential resolution count %d", resolutions) }
+	if ackMode {
+		checkACK(fresh,2,secondVersion)
+		a,found,err:=fresh.CurrentPreparationACK(ctx,tenant,"historical-only-worker")
+		if err!=nil||found||a!=(configsnapshot.RuntimePreparationACK{}){t.Fatalf("unexpected historical-only ACK: %+v %v %v",a,found,err)}
+		t.Log("PASS: current generation ACK unchanged by exact historical decision recovery; history cannot issue current ACK")
+	}
 
 	// Digest-valid and structurally correlated SQL bytes can still be
 	// noncanonical. Never resolve credentials on a bad or absent record.

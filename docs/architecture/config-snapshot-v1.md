@@ -285,6 +285,19 @@ digest, using the distinct source reader and registry reader; admin SQL
 only asserts persisted state. Existing source-only, registered and
 confirmed-generation tests still run. No V0.2 preview schema change.
 
+## Combined historical decision recovery and current preparation evidence
+
+The independent source 0016 decision-reader and control 0006 preparation
+ACK candidates are additive. The combined PG15/16 gate first prepares and
+acknowledges generation 1 for one worker incarnation, invokes its synthetic
+handler in-process, advances to generation 2 with a distinct runtime and
+acknowledges that preparation, then recovers the original committed
+decision through fresh restricted source/control readers. The old
+authorization replays without another DSP call or financial mutation;
+the current ACK remains bound to generation 2. History cannot record
+a runtime preparation ACK. Neither ACK nor historical lookup grants
+serving authority, implements a production router, or authorizes traffic.
+
 ## Request-bound historical replay-only entry (combined candidate)
 
 `PrepareHistoricalReplayHandler` uses the committed decision's normalized
@@ -313,6 +326,10 @@ constructs the request-bound handler, changed IDs/currency/floor and
 impression route fail, same grant is recovered with one DSP call, one
 decision/reservation/grant and no billing. Unit cases exercise a reader-only
 stub, absence/error/no-fill, terminal/unknown, bad route and grant.
+The replay-only test also acknowledges both current generations using the
+separate ACK capability, and verifies that replay does not alter current
+ACK evidence. The candidate Compose preview pins source schema 16, while
+V0.2 main remains at schema 14.
 No full dispatcher, live serving, global request admission/cache, tenant
 authentication, ACK/activation, source identity attestation, real
 credentials, or V0.2 changes. Existing control 0006 ACK and source 0016
