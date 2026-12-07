@@ -17,7 +17,7 @@ type SnapshotWriter interface {
 	Put(context.Context, *configsnapshot.Snapshot) error
 }
 
-type compiledArtifact struct {
+type compiledEnvelope struct {
 	TenantID string          `json:"tenant_id"`
 	Version  string          `json:"snapshot_version"`
 	Snapshot json.RawMessage `json:"snapshot"`
@@ -46,7 +46,7 @@ func RestoreArtifactJSON(r io.Reader) (*configsnapshot.Snapshot, error) {
 		return nil, errors.New("unexpected data after compiled campaign artifact")
 	}
 
-	var input compiledArtifact
+	var input compiledEnvelope
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&input); err != nil {
