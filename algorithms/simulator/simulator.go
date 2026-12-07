@@ -1,0 +1,232 @@
+// Package simulator is a disposable, offline, synthetic RTB experiment harness.
+// It has no database, external DSP, delivery or financial authority.
+package simulator
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"math/rand/v2"
+
+	"github.com/avaargsh/adtech-platform/internal/auction"
+	"github.com/avaargsh/adtech-platform/internal/budget"
+)
+
+const (
+	Version                      = "rtb-sim/v1"
+	CampaignID                   = "campaign"
+	MaxRequests                  = 10_000
+	MaxConversionValueNano int64 = 1_000_000_000_000
+	probabilityScale       int64 = 10_000
+)
+
+type Strategy string
+
+const (
+	Fixed         Strategy = "fixed-v1"
+	ExpectedValue Strategy = "expected-value-v1"
+)
+
+type Config struct {
+	Seed                uint64        `json:"seed"`
+	Requests            int           `json:"requests"`
+	BudgetNano          int64         `json:"budget_nano"`
+	FixedBidMicroCPM    auction.Price `json:"fixed_bid_micro_cpm"`
+	ConversionValueNano int64         `json:"conversion_value_nano"`
+}
+
+func DefaultConfig() Config {
+	return Config{Seed: 42, Requests: 1000, BudgetNano: 150_000_000, FixedBidMicroCPM: 400_000, ConversionValueNano: 1_000_000_000}
+}
+
+func (c Config) validate() error {
+	if c.Requests < 1 || c.Requests > MaxRequests {
+		return fmt.Errorf("requests must be in [1,%d]", MaxRequests)
+	}
+	if c.BudgetNano < 0 || c.FixedBidMicroCPM <= 0 || int64(c.FixedBidMicroCPM) > MaxConversionValueNano ||
+		c.ConversionValueNano <= 0 || c.ConversionValueNano > MaxConversionValueNano {
+		return fmt.Errorf("invalid synthetic budget, fixed bid or conversion value")
+	}
+	return nil
+}
+
+type MarketBid struct {
+	BidderID string        `json:"bidder_id"`
+	MicroCPM auction.Price `json:"micro_cpm"`
+}
+
+type Traffic struct {
+	RequestID     string        `json:"request_id"`
+	FloorMicroCPM auction.Price `json:"floor_micro_cpm"`
+	PCTRBPS       int64         `json:"pctr_bps"`
+	PCVRBPS       int64         `json:"pcvr_bps"`
+	Market        []MarketBid   `json:"market"`
+}
+
+// fixture holds potential outcomes generated before either strategy runs.
+// They are intentionally unavailable to propose and never emitted on a loss.
+type fixture struct {
+	Traffic    Traffic `json:"traffic"`
+	Click      bool    `json:"potential_click"`
+	Conversion bool    `json:"potential_conversion"`
+}
+
+type Decision struct {
+	Traffic               Traffic       `json:"traffic"`
+	CandidateMicroCPM     auction.Price `json:"candidate_micro_cpm"`
+	AdmittedMicroCPM      auction.Price `json:"admitted_micro_cpm"`
+	BudgetBlocked         bool          `json:"budget_blocked"`
+	WinnerID              string        `json:"winner_id"`
+	ClearingPriceMicroCPM auction.Price `json:"clearing_price_micro_cpm"`
+	ChargeNano            int64         `json:"charge_nano"`
+	RemainingNano         int64         `json:"remaining_nano"`
+	Impression            bool          `json:"impression"`
+	Click                 bool          `json:"click"`
+	Conversion            bool          `json:"conversion"`
+}
+
+type Summary struct {
+	Requests      int   `json:"requests"`
+	Wins          int   `json:"wins"`
+	NoFills       int   `json:"no_fills"`
+	BudgetBlocked int   `json:"budget_blocked"`
+	Clicks        int   `json:"clicks"`
+	Conversions   int   `json:"conversions"`
+	SpendNano     int64 `json:"spend_nano"`
+	RemainingNano int64 `json:"remaining_nano"`
+	ValueNano     int64 `json:"value_nano"`
+}
+
+type Result struct {
+	Strategy  Strategy   `json:"strategy"`
+	Summary   Summary    `json:"summary"`
+	Decisions []Decision `json:"decisions"`
+}
+
+type Report struct {
+	Version        string   `json:"version"`
+	Currency       string   `json:"currency"`
+	CampaignID     string   `json:"campaign_id"`
+	Config         Config   `json:"config"`
+	ScenarioSHA256 string   `json:"scenario_sha256"`
+	Results        []Result `json:"results"`
+}
+
+// Run evaluates two independent budget balances on identical exogenous
+// traffic, competitors and latent response draws. No wall clock or I/O.
+func Run(cfg Config) (Report, error) {
+	if err := cfg.validate(); err != nil {
+		return Report{}, err
+	}
+	scenario := generate(cfg.Seed, cfg.Requests)
+	encoded, err := json.Marshal(scenario)
+	if err != nil {
+		return Report{}, err
+	}
+	digest := sha256.Sum256(encoded)
+	r := Report{Version: Version, Currency: "CNY", CampaignID: CampaignID, Config: cfg, ScenarioSHA256: hex.EncodeToString(digest[:])}
+	for _, strategy := range []Strategy{Fixed, ExpectedValue} {
+		result, err := evaluate(cfg, strategy, scenario)
+		if err != nil {
+			return Report{}, err
+		}
+		r.Results = append(r.Results, result)
+	}
+	return r, nil
+}
+
+func generate(seed uint64, count int) []fixture {
+	rng := rand.New(rand.NewPCG(seed, 0x72627473696d7631))
+	out := make([]fixture, count)
+	for i := range out {
+		f := &out[i]
+		f.Traffic = Traffic{
+			RequestID:     fmt.Sprintf("request-%06d", i+1),
+			FloorMicroCPM: auction.Price(100_000 + rng.IntN(800_001)),
+			PCTRBPS:       int64(100 + rng.IntN(901)),
+			PCVRBPS:       int64(100 + rng.IntN(901)),
+			Market:        make([]MarketBid, 3),
+		}
+		for j, id := range []string{"competitor-a", "competitor-b", "competitor-c"} {
+			f.Traffic.Market[j] = MarketBid{BidderID: id, MicroCPM: auction.Price(100_000 + rng.IntN(700_001))}
+		}
+		f.Click = int64(rng.IntN(int(probabilityScale))) < f.Traffic.PCTRBPS
+		// Always consume both random draws, independently of either policy.
+		conversionDraw := int64(rng.IntN(int(probabilityScale)))
+		f.Conversion = f.Click && conversionDraw < f.Traffic.PCVRBPS
+	}
+	return out
+}
+
+func propose(cfg Config, strategy Strategy, input Traffic) auction.Price {
+	if strategy == Fixed {
+		return cfg.FixedBidMicroCPM
+	}
+	// micro-CPM = nano currency per impression; conditional CVR.
+	// Split the product before multiplying to avoid int64 overflow.
+	product := input.PCTRBPS * input.PCVRBPS
+	scale := probabilityScale * probabilityScale
+	v := cfg.ConversionValueNano
+	return auction.Price((v/scale)*product + (v%scale)*product/scale)
+}
+
+func evaluate(cfg Config, strategy Strategy, scenario []fixture) (Result, error) {
+	balance := budget.Balance{Limit: cfg.BudgetNano}
+	r := Result{Strategy: strategy, Decisions: make([]Decision, 0, len(scenario))}
+	for _, f := range scenario {
+		// The policy receives only features; market prices and labels do not
+		// enter the baseline proposal. Competing prices are for offline audit.
+		features := Traffic{PCTRBPS: f.Traffic.PCTRBPS, PCVRBPS: f.Traffic.PCVRBPS}
+		d := Decision{Traffic: f.Traffic, CandidateMicroCPM: propose(cfg, strategy, features)}
+		bids := make([]auction.Bid, 0, len(f.Traffic.Market)+1)
+		for _, m := range f.Traffic.Market {
+			bids = append(bids, auction.Bid{BidderID: m.BidderID, BidID: f.Traffic.RequestID, Currency: "CNY", Price: m.MicroCPM})
+		}
+		if int64(d.CandidateMicroCPM) > balance.Limit-balance.Consumed-balance.Reserved {
+			d.BudgetBlocked = true
+			r.Summary.BudgetBlocked++
+		} else if d.CandidateMicroCPM > 0 {
+			d.AdmittedMicroCPM = d.CandidateMicroCPM
+			bids = append(bids, auction.Bid{BidderID: CampaignID, BidID: f.Traffic.RequestID, Currency: "CNY", Price: d.AdmittedMicroCPM})
+		}
+		winner, filled, err := auction.Clear(auction.Request{Currency: "CNY", Floor: f.Traffic.FloorMicroCPM}, bids)
+		if err != nil {
+			return Result{}, fmt.Errorf("clear %s: %w", f.Traffic.RequestID, err)
+		}
+		if !filled {
+			r.Summary.NoFills++
+		} else {
+			d.WinnerID, d.ClearingPriceMicroCPM = winner.BidderID, winner.Price
+			if d.WinnerID == CampaignID {
+				// Synthetic delivery is immediate and certain after a focal
+				// win. Production authorization and billing are NOT simulated.
+				charge := int64(winner.Price)
+				balance, err = budget.Reserve(balance, charge)
+				if err != nil {
+					return Result{}, fmt.Errorf("reserve %s: %w", f.Traffic.RequestID, err)
+				}
+				balance, _, err = budget.Resolve(balance, budget.Reservation{Amount: charge, State: budget.Reserved}, budget.Consumed)
+				if err != nil {
+					return Result{}, fmt.Errorf("consume %s: %w", f.Traffic.RequestID, err)
+				}
+				d.ChargeNano = charge
+				d.Impression, d.Click, d.Conversion = true, f.Click, f.Conversion
+				r.Summary.Wins++
+				if d.Click {
+					r.Summary.Clicks++
+				}
+				if d.Conversion {
+					r.Summary.Conversions++
+				}
+			}
+		}
+		d.RemainingNano = balance.Limit - balance.Consumed
+		r.Decisions = append(r.Decisions, d)
+	}
+	r.Summary.Requests = len(scenario)
+	r.Summary.SpendNano = balance.Consumed
+	r.Summary.RemainingNano = balance.Limit - balance.Consumed
+	r.Summary.ValueNano = int64(r.Summary.Conversions) * cfg.ConversionValueNano
+	return r, nil
+}

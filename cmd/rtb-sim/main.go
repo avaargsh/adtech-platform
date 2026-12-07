@@ -1,0 +1,50 @@
+// rtb-sim emits a deterministic, synthetic paired-strategy report as JSON.
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/avaargsh/adtech-platform/algorithms/simulator"
+	"github.com/avaargsh/adtech-platform/internal/auction"
+)
+
+func run(args []string, stdout, stderr io.Writer) int {
+	cfg := simulator.DefaultConfig()
+	flags := flag.NewFlagSet("rtb-sim", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	flags.Uint64Var(&cfg.Seed, "seed", cfg.Seed, "deterministic traffic seed")
+	flags.IntVar(&cfg.Requests, "requests", cfg.Requests, "number of synthetic requests")
+	flags.Int64Var(&cfg.BudgetNano, "budget-nano", cfg.BudgetNano, "synthetic budget in nano currency units per strategy")
+	fixed := flags.Int64("fixed-bid-micro-cpm", int64(cfg.FixedBidMicroCPM), "fixed bid in micro currency units per thousand impressions")
+	flags.Int64Var(&cfg.ConversionValueNano, "conversion-value-nano", cfg.ConversionValueNano, "synthetic conversion value in nano currency units")
+	if err := flags.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
+	if flags.NArg() != 0 {
+		fmt.Fprintln(stderr, "unexpected positional arguments")
+		return 2
+	}
+	cfg.FixedBidMicroCPM = auction.Price(*fixed)
+	report, err := simulator.Run(cfg)
+	if err == nil {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		err = enc.Encode(report)
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	return 0
+}
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
