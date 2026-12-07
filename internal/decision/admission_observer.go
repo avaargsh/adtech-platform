@@ -60,47 +60,25 @@ func NewAdmissionObserver(ctx context.Context, db *sql.DB, tenant string) (*Admi
 	defer cancel()
 	// Fail closed for mixed budget capabilities, including owner and auditor.
 	// The SQL grants (verified in PG15/16 integration) are the authority.
-	var restricted bool
-	err := db.QueryRowContext(ctx, `SELECT
-		session_user=current_user
-		AND pg_has_role(current_user,'adtech_budget_admission_observer','USAGE')
-		AND NOT EXISTS (
-			SELECT 1 FROM pg_roles r WHERE r.rolname=current_user
-			AND (NOT r.rolcanlogin OR r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls)
-		)
-		AND NOT EXISTS (
-			SELECT 1 FROM pg_roles r WHERE r.rolname NOT IN (current_user,'adtech_budget_admission_observer')
-			AND pg_has_role(session_user,r.oid,'MEMBER')
-		)
-		AND has_schema_privilege(current_user,'adtech_budget','USAGE')
-		AND NOT has_schema_privilege(current_user,'adtech_budget','CREATE')
-		AND NOT has_schema_privilege(current_user,'adtech_budget','USAGE WITH GRANT OPTION')
-		AND NOT EXISTS (
-			SELECT 1 FROM pg_proc p WHERE p.pronamespace='adtech_budget'::regnamespace
-			AND (has_function_privilege(current_user,p.oid,'EXECUTE WITH GRANT OPTION') OR
-			has_function_privilege(current_user,p.oid,'EXECUTE') IS DISTINCT FROM
-			(p.oid IN (
-				'adtech_budget.observe_auction_admission(text,text,text,text,bigint)'::regprocedure,
-				'adtech_budget.list_unresolved_auction_admissions(text,timestamptz,integer)'::regprocedure
-			)))
-		)
-		AND NOT EXISTS (
-			SELECT 1 FROM pg_class t WHERE t.relnamespace='adtech_budget'::regnamespace
-			AND t.relkind IN ('r','p','v','m','f','S')
-			AND CASE WHEN t.relkind='S' THEN has_sequence_privilege(current_user,t.oid,'USAGE,SELECT,UPDATE')
-			ELSE has_table_privilege(current_user,t.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
-			OR has_any_column_privilege(current_user,t.oid,'SELECT,INSERT,UPDATE,REFERENCES') END
-		)`).Scan(&restricted)
-	if err != nil {
-		return nil, errors.New("restricted admission observer role verification failed")
-	}
-	if !restricted {
-		return nil, errors.New("restricted admission observer role required")
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if err := requireSourceRole(ctx, db, sourceAdmissionObserver); err != nil {
+		return nil, fmt.Errorf("restricted admission observer role required: %w", err)
 	}
 	return &AdmissionObserver{db: db, tenant: tenant}, nil
+}
+
+// Verify the actual checked-out session before each off-path observation.
+// The read-only transaction prevents accidental writes, not concurrent ACL
+// changes; the database grants still govern the subsequent function call.
+func (o *AdmissionObserver) begin(ctx context.Context) (*sql.Tx, error) {
+	tx, err := o.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted, ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	if err := requireSourceRole(ctx, tx, sourceAdmissionObserver); err != nil {
+		tx.Rollback()
+		return nil, fmt.Errorf("restricted admission observer role required: %w", err)
+	}
+	return tx, nil
 }
 
 func (o AdmissionObservation) valid() bool {
@@ -161,9 +139,14 @@ func (o *AdmissionObserver) Lookup(ctx context.Context, auctionID, impressionID 
 	}
 	ctx, cancel := context.WithTimeout(ctx, admissionObservationTimeout)
 	defer cancel()
+	tx, err := o.begin(ctx)
+	if err != nil {
+		return AdmissionObservation{}, err
+	}
+	defer tx.Rollback()
 	var got AdmissionObservation
 	var at sql.NullTime
-	err := o.db.QueryRowContext(ctx, "SELECT "+observationColumns+" FROM adtech_budget.observe_auction_admission($1,$2,$3,$4,$5)",
+	err = tx.QueryRowContext(ctx, "SELECT "+observationColumns+" FROM adtech_budget.observe_auction_admission($1,$2,$3,$4,$5)",
 		o.tenant, auctionID, impressionID, req.Currency, int64(req.Floor)).Scan(got.scanArgs(&at)...)
 	if ctx.Err() != nil {
 		return AdmissionObservation{}, ctx.Err()
@@ -172,6 +155,12 @@ func (o *AdmissionObserver) Lookup(ctx context.Context, auctionID, impressionID 
 		return AdmissionObservation{}, fmt.Errorf("observe auction admission: %w", err)
 	}
 	if err := got.finish(at); err != nil {
+		return AdmissionObservation{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return AdmissionObservation{}, err
+	}
+	if err := ctx.Err(); err != nil {
 		return AdmissionObservation{}, err
 	}
 	return got, nil
@@ -188,7 +177,12 @@ func (o *AdmissionObserver) OldestUnresolved(ctx context.Context, before time.Ti
 	ctx, cancel := context.WithTimeout(ctx, admissionObservationTimeout)
 	defer cancel()
 	before = before.UTC().Truncate(time.Microsecond)
-	rows, err := o.db.QueryContext(ctx, "SELECT auction_id,impression_id,currency,floor_micro_cpm,"+observationColumns+
+	tx, err := o.begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, "SELECT auction_id,impression_id,currency,floor_micro_cpm,"+observationColumns+
 		" FROM adtech_budget.list_unresolved_auction_admissions($1,$2,$3) ORDER BY claimed_at,auction_id COLLATE \"C\",impression_id COLLATE \"C\"", o.tenant, before, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list unresolved auction admissions: %w", err)
@@ -214,6 +208,15 @@ func (o *AdmissionObserver) OldestUnresolved(ctx context.Context, before time.Ti
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read admission backlog: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err

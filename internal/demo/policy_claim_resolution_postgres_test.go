@@ -239,6 +239,25 @@ func TestPostgresStaleClaimResolution(t *testing.T) {
 	if driftErr==nil||got!=""{t.Fatal("resolver with grant option accepted")}
 	const callSQL="SELECT adtech_budget.resolve_stale_auction_claim($1,$2,$3,$4,$5,$6,$7,$8,$9)"
 	a:=[]any{tenant,"stranded","i","USD",int64(1),m.Version(),int64(1),int64(2),"tentative-seal"}
+	// Existing observer must fail closed on privilege drift in its actual
+	// checked-out session, not merely the session used for construction.
+	for _, drift := range []struct{ grant, restore string }{
+		{"GRANT SELECT(token_digest) ON adtech_budget.auction_admission_claim TO adtech_admission_observer_test",
+		 "REVOKE SELECT(token_digest) ON adtech_budget.auction_admission_claim FROM adtech_admission_observer_test"},
+		{"GRANT EXECUTE ON FUNCTION adtech_budget.observe_auction_admission(text,text,text,text,bigint) TO adtech_admission_observer_test WITH GRANT OPTION",
+		 "REVOKE EXECUTE ON FUNCTION adtech_budget.observe_auction_admission(text,text,text,text,bigint) FROM adtech_admission_observer_test"},
+		{"REVOKE EXECUTE ON FUNCTION adtech_budget.list_unresolved_auction_admissions(text,timestamptz,integer) FROM adtech_budget_admission_observer",
+		 "GRANT EXECUTE ON FUNCTION adtech_budget.list_unresolved_auction_admissions(text,timestamptz,integer) TO adtech_budget_admission_observer"},
+	}{
+		if _,err:=source.ExecContext(ctx,drift.grant);err!=nil{t.Fatal(err)}
+		badObservation,observerErr:=observer.Lookup(ctx,"stranded","i",auction.Request{Currency:"USD",Floor:1})
+		badSample,sampleErr:=observer.OldestUnresolved(ctx,time.Now(),100)
+		if _,err:=source.ExecContext(ctx,drift.restore);err!=nil{t.Fatal(err)}
+		if observerErr==nil||badObservation.State!=""||sampleErr==nil||badSample!=nil{t.Fatal("observer accepted post-construction privilege drift")}
+		observe("stranded", decision.AdmissionUnresolvedStale, 2)
+	}
+	var prohibited string
+	err=resolverDB.QueryRowContext(ctx,"SELECT state FROM adtech_budget.observe_auction_admission($1,$2,$3,$4,$5)",tenant,"stranded","i","USD",int64(1)).Scan(&prohibited);sqlState(err,"42501")
 	// An aborted transaction must not leave a decision OR a receipt.
 	tx,err:=resolverDB.BeginTx(ctx,&sql.TxOptions{Isolation:sql.LevelRepeatableRead});if err!=nil{t.Fatal(err)}
 	var outcome string
@@ -313,7 +332,11 @@ func TestPostgresStaleClaimResolution(t *testing.T) {
 	if err:=peerGate.Adopt(ctx,threePeer);err!=nil{t.Fatal(err)}
 	expect(peerResolver,in,decision.SealedNoDelivery)
 	observe("stranded", decision.AdmissionSealedNoDelivery, 3)
-	observe("fresh-unresolved", decision.AdmissionUnresolvedStale, 3)
+	if got:=observe("fresh-unresolved", decision.AdmissionUnresolvedStale, 3);got.ClaimGeneration!=2{t.Fatal("wrong unresolved claim generation")}
+	if err:=source.QueryRowContext(ctx,"SELECT clock_timestamp()").Scan(&cutoff);err!=nil{t.Fatal(err)}
+	sample,err:=observer.OldestUnresolved(ctx,cutoff,100)
+	if err!=nil||len(sample)!=1||sample[0].AuctionID!="fresh-unresolved"||sample[0].Observation.State!=decision.AdmissionUnresolvedStale{t.Fatalf("incorrect post-cutover unresolved sample: %+v %v",sample,err)}
+	_,err=observer.Lookup(ctx,"stranded","i",auction.Request{Currency:"USD",Floor:2});sqlState(err,"23505")
 	noFill(send(peerRouter,"stranded"))
 	if got:=grant(send(router,"first"));got!=first{t.Fatal("original grant changed")}
 	// Same trusted request key, changed request parameters fail closed.
@@ -334,5 +357,5 @@ func TestPostgresStaleClaimResolution(t *testing.T) {
 	if err!=nil||epochs!=3||claims!=4||decisions!=3||grants!=1||reservations!=1||reserved!=101||consumed!=0||journal!=0||drift!=0||receipts!=1||calls.Load()!=1{t.Fatalf("epochs=%d claims=%d decisions=%d grants=%d reservations=%d reserved=%d consumed=%d journal=%d drift=%d receipts=%d calls=%d %v",epochs,claims,decisions,grants,reservations,reserved,consumed,journal,drift,receipts,calls.Load(),err)}
 	if err:=source.QueryRowContext(ctx,"SELECT count(*) FROM adtech_budget.auction_admission_resolution WHERE tenant_id=$1",tenant).Scan(&count);err!=nil||count!=1{t.Fatalf("unexpected resolution count %d %v",count,err)}
 	_,err=source.ExecContext(ctx,"UPDATE adtech_budget.auction_admission_resolution SET operation_id='changed' WHERE tenant_id=$1",tenant);sqlState(err,"23514")
-	t.Log("PASS: explicit stale claim seal, real blocked resolver/rollback, exact lost-ACK replay, narrow/broad audit agreement, old worker rejection, canonical history and no new financial effects")
+	t.Log("PASS: explicit stale claim seal, real blocked resolver/rollback, exact lost-ACK replay, narrow/broad audit agreement, post-construction observer ACL drift, old worker rejection, canonical history and no new financial effects")
 }

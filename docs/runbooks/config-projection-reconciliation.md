@@ -460,7 +460,14 @@ with `decision.NewAdmissionObserver(ctx, pool, trustedTenant)`.
 The role has schema USAGE and EXECUTE on exactly two STABLE
 SECURITY DEFINER functions. It cannot read raw tables (including token
 digests), claim, commit, advance source epoch, reserve, authorize or bill.
-As with the fenced trader, preparation verifies exact effective function and schema grants, no other role membership, no direct relation/sequence/column access, safe login attributes and no session role switch. Do not mix it with trading, auditor or projector credentials. Tenant is
+A shared capability check verifies the exact effective function and schema
+grants, no other role membership, no direct relation/sequence/column
+access, safe login attributes and no session role switch. Trader and resolver
+use the same catalog policy with separate function allowlists. The observer
+checks at construction and on the actual session of EVERY read-only
+observation transaction, including after pool reconnection. This is not
+continuous revocation; PostgreSQL ACLs remain authoritative. Do not mix
+with trader, auditor, resolver or projector credentials. Tenant is
 a trusted deployment argument, not authenticated by PostgreSQL.
 
 `Lookup(ctx, auctionID, impressionID, auction.Request)` binds the
@@ -509,7 +516,10 @@ Schema18 preserves these capabilities and replaces only the lookup function
 body to distinguish an exact resolution receipt from ordinary no-fill.
 A receipt inconsistent with the claim, epoch or canonical decision is an
 error in the narrow observer. Cross-check tentative, committed and replayed
-seals in the independent resolution fixture. No production role provisioning,
+seals in the independent resolution fixture. Inject extra column access,
+function grant option and a missing required function after observer
+construction; both read APIs fail closed until the exact ACL is restored.
+No production role provisioning,
 automatic timeout recovery, retry, real funds or listener changes. Runtime
 results require exact-head CI.
 
