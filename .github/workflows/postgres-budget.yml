@@ -514,6 +514,4 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_projection_reader_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_reader"
           psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_projection_publisher_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_publisher"
           psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_projection_controller_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_projection_reconciler"
-          go test -count=1 -v ./internal/configsnapshot -run '^TestPostgres(ProjectionReconciliation|StoredRuntimeManifest)
-
-
+          go test -count=1 -v ./internal/configsnapshot -run '^TestPostgres(ProjectionReconciliation|StoredRuntimeManifest)$'
