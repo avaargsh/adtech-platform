@@ -462,3 +462,5 @@ jobs:
           grep -F 'direct mutation adtech_budget_outbox account' "$tmp"
           psql -X -v ON_ERROR_STOP=1 -f tests/postgres/schema14_privilege_contract.sql
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
+      - name: Verify actual source and consumer login capability separation
+        run: bash tests/postgres/cross_database_capability_gate.sh
