@@ -2,7 +2,7 @@
 # Sourced by the official Postgres image during first volume initialization.
 set -euo pipefail
 # Fail if the expected exact migration set is absent or a competing migration appears.
-expected=(0001_budget_reservation.sql 0002_atomic_billing.sql 0003_financial_roles.sql 0004_reconciliation.sql 0005_candidate_binding.sql 0006_auction_decision.sql 0007_delivery_authorization.sql 0008_authorization_reclaim.sql 0009_delivery_policy_binding.sql 0010_authorized_billing.sql 0011_reservation_lease.sql 0012_reclaim_discovery.sql 0013_outbox_delivery.sql)
+expected=(0001_budget_reservation.sql 0002_atomic_billing.sql 0003_financial_roles.sql 0004_reconciliation.sql 0005_candidate_binding.sql 0006_auction_decision.sql 0007_delivery_authorization.sql 0008_authorization_reclaim.sql 0009_delivery_policy_binding.sql 0010_authorized_billing.sql 0011_reservation_lease.sql 0012_reclaim_discovery.sql 0013_outbox_delivery.sql 0014_reclaim_rotation.sql)
 actual=(/migrations/*.sql)
 [[ "${#actual[@]}" -eq "${#expected[@]}" ]]
 for migration in "${expected[@]}"; do
@@ -23,8 +23,8 @@ CREATE ROLE preview_reclaimer LOGIN PASSWORD :'reclaimer' IN ROLE adtech_budget_
 INSERT INTO adtech_budget.account(tenant_id,campaign_id,currency,limit_nano) VALUES ('preview','c','USD',100000);
 INSERT INTO adtech_budget.delivery_policy(tenant_id,config_version,bidder_id,campaign_id,contract_version,publisher_id,creative_id,fee_bps,ttl_seconds)
 VALUES ('preview','cfg','mock','c','v1','pub','creative',1500,60);
-CREATE TABLE public.preview_bootstrap(ready boolean PRIMARY KEY CHECK (ready), schema_version integer NOT NULL CHECK (schema_version=13));
+CREATE TABLE public.preview_bootstrap(ready boolean PRIMARY KEY CHECK (ready), schema_version integer NOT NULL CHECK (schema_version=14));
 REVOKE ALL ON public.preview_bootstrap FROM PUBLIC;
-INSERT INTO public.preview_bootstrap VALUES (true,13);
+INSERT INTO public.preview_bootstrap VALUES (true,14);
 COMMIT;
 SQL
