@@ -31,4 +31,8 @@ func TestRunProducesRestorableSnapshot(t *testing.T) {
 	if err := run(strings.NewReader("{}"), &out); err == nil || out.Len() != 0 {
 		t.Fatal("invalid input produced an artifact")
 	}
+	alias := strings.Replace(input, `"ttl_seconds":60`, `"ttl_ſeconds":1,"ttl_seconds":60`, 1)
+	if err := run(strings.NewReader(alias), &out); err == nil || out.Len() != 0 {
+		t.Fatal("ambiguous Unicode field produced an artifact")
+	}
 }
