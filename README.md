@@ -2,8 +2,64 @@
 
 Reliable, agent-ready programmatic advertising infrastructure.
 
-Initial scope: deterministic first-price auction, bounded demand fan-out, and auditable budget and billing. No live advertising traffic or production-readiness claim.
+## V0.2 Preview — synthetic reference implementation
 
-Architecture: Go trading engine; PostgreSQL financial authority; asynchronous event processing; governed agent integration.
+This preview demonstrates a bounded deterministic first-price auction, durable budget reservation and policy authorization, signed synthetic impression billing, and recoverable event delivery. PostgreSQL is the financial authority. All money is simulated; this is not a live ad exchange or a production-ready deployment.
+
+```text
+Mock DSP -> Go policy gateway -> Source PostgreSQL
+                                  decision / reservation / authorization
+                                  evidence / journal / transactional outbox
+                                    |                    |
+                               Reclaimer            Publisher
+                                                         |
+                                                Independent PostgreSQL
+                                                immutable consumer inbox
+```
+
+### Run a disposable preview
+
+Prerequisites: Docker Engine with Compose v2, OpenSSL and a shell. Use a new project and fresh volumes. Do not use production credentials or existing valuable data.
+
+```sh
+sh ops/preview/init-env.sh
+docker compose build dsp
+docker compose up -d --wait --no-build db dsp policy reclaimer
+docker compose run --rm -T --no-deps client ready
+docker compose run --rm -T --no-deps client authorize
+```
+
+The authorize command creates a synthetic grant, not proof of actual ad delivery. To exercise the full lifecycle including signed billing, replay, reclamation, independent consumer and container restarts, run the automated acceptance with a **new disposable project**:
+
+```sh
+COMPOSE_PROJECT_NAME=adtech-preview-test-$(date +%s) bash tests/smoke/compose_preview.sh
+```
+
+**Warning:** the acceptance script removes its own project's containers and volumes on exit. Never target a project with valuable data. For manual preview, use `docker compose down` to stop without removing volumes.
+
+Optional services:
+
+```sh
+docker compose --profile delivery up -d --wait consumer publisher
+docker compose --profile monitoring up -d prometheus
+docker compose run --rm -T --no-deps client prometheus
+```
+
+The source bootstrap requires schema 14 and restricted source logins. The consumer uses a separate database and its own schema 1. No automatic upgrade of existing volumes is provided. No host port is published; all processes in the shared loopback namespace must be trusted. Keep the generated .env private and with its volumes.
+
+### Engineering evidence and operations
+
+- [Compose preview runbook](docs/runbooks/compose-preview.md)
+- [Private runtime metrics](docs/runbooks/private-policy-metrics.md)
+- [Synthetic policy performance baseline](docs/runbooks/policy-performance-baseline.md)
+- [V0.2 preview acceptance and evidence boundary](docs/releases/v0.2-preview.md)
+- [Reservation exposure audit](ops/sql/reservation_backlog.sql)
+- [Outbox backlog audit](ops/sql/outbox_backlog.sql)
+
+CI covers Go validation, independent process smoke, PostgreSQL 15/16 integration, and the disposable Compose lifecycle. The latest accepted integrated baseline is [PR #74](https://github.com/avaargsh/adtech-platform/pull/74); consult the workflow results for the exact revision being used.
+
+### Limits
+
+At-least-once reference delivery to a durable PostgreSQL receipt, not external exactly-once messaging or settlement. Trusted service capability roles are not tenant-level authorization. No real SSP/DSP integration, OpenRTB interoperability, external broker, production TLS, HA, online upgrade runner, certified performance SLO, or real advertising traffic is claimed. Historical unleased reservations and publication of historical outbox events require explicit operational review. Governed agent integration remains a project direction rather than a delivered agent control plane.
 
 Development proceeds through small, tested pull requests.
