@@ -209,22 +209,8 @@ func evaluate(m Model, s contextdata.Split, cvr bool) (Evaluation, error) {
 // Run fits only train and reports fixed validation and test metrics. It accepts
 // only the synthetic context fixture, not auction-observed production data.
 func Run(ds contextdata.Dataset) (Report, error) {
-	if ds.Version != contextdata.Version || len(ds.Splits) != 3 {
-		return Report{}, fmt.Errorf("invalid dataset version or splits")
-	}
-	seeds := map[uint64]bool{}
-	ids := map[string]bool{}
-	for i, s := range ds.Splits {
-		if s.Name != []string{"train", "validation", "test"}[i] || seeds[s.Seed] {
-			return Report{}, fmt.Errorf("invalid split identity")
-		}
-		seeds[s.Seed] = true
-		for _, r := range s.Rows {
-			if r.ID == "" || ids[r.ID] {
-				return Report{}, fmt.Errorf("duplicate row identity")
-			}
-			ids[r.ID] = true
-		}
+	if err := contextdata.Validate(ds); err != nil {
+		return Report{}, fmt.Errorf("validate prediction dataset: %w", err)
 	}
 	out := Report{Version: Version, Config: ds.Config}
 	for i, t := range []*TaskReport{&out.CTR, &out.CVR} {
