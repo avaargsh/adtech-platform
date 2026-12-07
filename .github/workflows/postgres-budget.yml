@@ -253,6 +253,10 @@ jobs:
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.journal WHERE tenant_id='policy-billing'" | grep -x 1
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.billing_outbox WHERE tenant_id='policy-billing'" | grep -x 1
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
+      - name: Verify policy billing and expiry with observed account lock overlap
+        run: bash tests/postgres/policy_billing_lock_race.sh
+      - name: Verify policy evidence negative cases and replay after expiry
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/postgres/policy_evidence_negative.sql
       - name: Verify Go policy service repositories using distinct restricted logins
         env:
           ADTECH_POLICY_DELIVERY_DSN: postgres://adtech_policy_delivery_test:test-only@localhost:5432/adtech_test?sslmode=disable
