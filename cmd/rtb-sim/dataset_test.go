@@ -122,3 +122,32 @@ func TestReportStdinCLI(t *testing.T) {
 		t.Fatal("corrupt report accepted")
 	}
 }
+
+func TestMarketExperimentCLI(t *testing.T) {
+	var out, stderr bytes.Buffer
+	args := []string{"-scenario-version", simulator.ContextVersion, "-requests", "5000", "-budget-nano", "3000000000", "-market-validation-seed", "101", "-market-eval-seed", "202"}
+	if code := run(args, bytes.NewReader(nil), &out, &stderr); code != 0 {
+		t.Fatalf("market experiment failed: %d %s", code, stderr.String())
+	}
+	var r simulator.MarketExperiment
+	if err := json.Unmarshal(out.Bytes(), &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.Version != simulator.MarketExperimentVersion || r.Validation.Seed != 101 || r.Evaluation.Seed != 202 || len(r.Results) != 3 {
+		t.Fatal("unexpected market experiment")
+	}
+	for _, bad := range [][]string{
+		{"-market-validation-seed", "101"},
+		{"-market-eval-seed", "202"},
+		{"-market-validation-seed", "-1", "-market-eval-seed", "202"},
+		{"-market-validation-seed", "101", "-market-eval-seed", "202", "-bid-eval-seed", "43"},
+		{"-market-validation-seed", "101", "-market-eval-seed", "202", "-dataset-strategy", "fixed-v1"},
+		{"-scenario-version", simulator.ContextVersion, "-market-validation-seed", "101", "-market-eval-seed", "101"},
+	} {
+		out.Reset()
+		stderr.Reset()
+		if code := run(bad, bytes.NewReader(nil), &out, &stderr); code == 0 || out.Len() != 0 {
+			t.Fatal("invalid market experiment produced output", bad)
+		}
+	}
+}
