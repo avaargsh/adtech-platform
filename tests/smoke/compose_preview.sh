@@ -32,10 +32,50 @@ docker compose up -d --wait --wait-timeout 120 --no-build db config dsp policy r
 [[ "$(sql "SELECT count(*) FROM adtech_budget.auction_admission_epoch")" == 0 ]]
 [[ "$(sql "SELECT count(*) FROM adtech_budget.delivery_policy")" == 0 ]]
 # No implicit publish/activation during worker startup.
+[[ "$(config_sql "SELECT count(*) FROM adtech_config.runtime_activation")" == 0 ]]
+# Force the cross-DB gap in the disposable source: control activation can
+# commit while the separate projector's function is denied. No artificial
+# delay or new runtime flag is used. Restore only the original grant.
+project_fn='adtech_budget.project_auction_admission_epoch(text,bigint,bigint,text,text,text,bytea,text[])'
+sql "REVOKE EXECUTE ON FUNCTION $project_fn FROM adtech_budget_admission_projector"
+[[ "$(sql "SELECT has_function_privilege('preview_projector','$project_fn','EXECUTE')")" == f ]]
+if rejected=$(docker compose run --rm -T --no-deps configure 2>&1); then
+  echo 'configure unexpectedly succeeded without projector capability' >&2; exit 1
+fi
+[[ "$rejected" == *"preview source epoch projection failed"* ]]
+# Prove this is a committed control receipt, not a startup connection error.
+[[ "$(config_sql "SELECT count(*) FROM adtech_config.runtime_activation WHERE tenant_id='preview' AND generation=1 AND operation_id='preview-effective-v1' AND expected_effective_generation=0")" == 1 ]]
+[[ "$(config_sql "SELECT count(*) FROM adtech_config.runtime_activation_worker WHERE tenant_id='preview' AND generation=1 AND worker_id='preview-worker'")" == 1 ]]
+[[ "$(config_sql "SELECT generation FROM adtech_config.effective_runtime_head WHERE tenant_id='preview'")" == 1 ]]
+[[ "$(config_sql "SELECT count(*) FROM adtech_config.runtime_preparation_ack WHERE tenant_id='preview' AND generation=1 AND worker_id='preview-worker'")" == 1 ]]
+receipt_before=$(config_sql "SELECT snapshot_version||':'||runtime_version||':'||activated_at::text FROM adtech_config.runtime_activation WHERE tenant_id='preview' AND generation=1")
+ack_before=$(config_sql "SELECT snapshot_version||':'||runtime_version||':'||acknowledged_at::text FROM adtech_config.runtime_preparation_ack WHERE tenant_id='preview' AND generation=1 AND worker_id='preview-worker'")
+[[ -n "$receipt_before" && -n "$ack_before" ]]
+[[ "$(sql "SELECT count(*) FROM adtech_budget.policy_projection_installation WHERE tenant_id='preview'")" == 1 ]]
+[[ "$(sql "SELECT count(*) FROM adtech_budget.auction_admission_epoch")" == 0 ]]
+client ready
+client dsp-count 0
+# Live HTTP process rejects a valid request while source admission is absent.
+client unavailable paid
+client dsp-count 0
+for table in auction_admission_claim auction_decision reservation delivery_authorization impression_evidence journal billing_outbox; do
+  [[ "$(sql "SELECT count(*) FROM adtech_budget.$table WHERE tenant_id='preview'")" == 0 ]]
+done
+[[ "$(sql "SELECT reserved_nano||':'||consumed_nano FROM adtech_budget.account WHERE tenant_id='preview'")" == 0:0 ]]
+[[ "$(sql "SELECT count(*) FROM adtech_budget.reconciliation_violations")" == 0 ]]
+# Exact operator recovery, NOT an automatic retry or inference from HTTP.
+sql "GRANT EXECUTE ON FUNCTION $project_fn TO adtech_budget_admission_projector"
+[[ "$(sql "SELECT has_function_privilege('preview_projector','$project_fn','EXECUTE')")" == t ]]
 docker compose run --rm -T --no-deps configure
 client ready
-# Exact operator retry must not allocate another generation.
+# Exact operator retry must not allocate another generation or rewrite ACK.
 docker compose run --rm -T --no-deps configure
+[[ "$(config_sql "SELECT count(*) FROM adtech_config.runtime_activation WHERE tenant_id='preview'")" == 1 ]]
+[[ "$(config_sql "SELECT count(*) FROM adtech_config.runtime_preparation_ack WHERE tenant_id='preview'")" == 1 ]]
+[[ "$(config_sql "SELECT snapshot_version||':'||runtime_version||':'||activated_at::text FROM adtech_config.runtime_activation WHERE tenant_id='preview' AND generation=1")" == "$receipt_before" ]]
+[[ "$(config_sql "SELECT snapshot_version||':'||runtime_version||':'||acknowledged_at::text FROM adtech_config.runtime_preparation_ack WHERE tenant_id='preview' AND generation=1 AND worker_id='preview-worker'")" == "$ack_before" ]]
+[[ "$(sql "SELECT runtime_version||':'||snapshot_version FROM adtech_budget.auction_admission_epoch WHERE tenant_id='preview' AND generation=1")" == "$(config_sql "SELECT runtime_version||':'||snapshot_version FROM adtech_config.runtime_activation WHERE tenant_id='preview' AND generation=1")" ]]
+echo 'PASS: control/source projection gap denied valid HTTP request with zero DSP calls and financial effects; exact configure recovered'
 [[ "$(sql "SELECT count(*) FROM adtech_budget.auction_admission_epoch WHERE tenant_id='preview'")" == 1 ]]
 [[ "$(sql "SELECT count(*) FROM adtech_budget.auction_admission_epoch WHERE tenant_id='preview' AND generation=1 AND worker_ids=ARRAY['preview-worker']")" == 1 ]]
 [[ "$(sql "SELECT pg_has_role('preview_trader','adtech_budget_fenced_trader','USAGE') AND NOT pg_has_role('preview_trader','adtech_budget_trader','MEMBER')")" == t ]]
@@ -43,6 +83,7 @@ docker compose run --rm -T --no-deps configure
 docker compose --profile monitoring up -d --no-build prometheus
 client prometheus
 grant=$(client authorize)
+client dsp-count 1
 [[ "$(sql "SELECT count(*) FROM adtech_budget.auction_admission_claim WHERE tenant_id='preview' AND auction_id='paid' AND generation=1 AND worker_id='preview-worker'")" == 1 ]]
 [[ "$(sql "SELECT (d.config_version=e.runtime_version) FROM adtech_budget.auction_decision d JOIN adtech_budget.auction_admission_epoch e ON e.tenant_id=d.tenant_id AND e.generation=1 WHERE d.tenant_id='preview' AND d.auction_id='paid'")" == t ]]
 [[ "$grant" =~ ^[a-f0-9-]{36}$ ]]
@@ -54,6 +95,7 @@ occurred=$(python3 -c 'import sys; a,b=sys.argv[1].split("."); b=b.rstrip("0"); 
 docker compose restart policy
 client ready
 client bill "$grant" "$occurred"
+client dsp-count 1
 client metrics
 [[ "$(sql "SELECT reserved_nano||':'||consumed_nano FROM adtech_budget.account WHERE tenant_id='preview'")" == 0:101 ]]
 [[ "$(sql "SELECT publisher_id||':'||fee_nano||':'||publisher_nano FROM adtech_budget.journal WHERE tenant_id='preview'")" == pub:15:86 ]]
@@ -62,6 +104,7 @@ for table in impression_evidence journal billing_outbox; do
 done
 # Let the independent periodic worker reclaim an issued but unbilled grant.
 client expire
+client dsp-count 2
 # Simulate a failed delivery stage using the same restricted claim / record /
 # canonical reserve capabilities. No legacy trader exists in this preview.
 version=$(sql "SELECT runtime_version FROM adtech_budget.auction_admission_epoch WHERE tenant_id='preview' AND generation=1")
@@ -135,6 +178,7 @@ grant2=$(client authorize paid-after-restart)
 occurred2=$(sql "SELECT to_char(issued_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US') FROM adtech_budget.delivery_authorization WHERE tenant_id='preview' AND auction_id='paid-after-restart'")
 occurred2=$(python3 -c 'import sys; a,b=sys.argv[1].split("."); b=b.rstrip("0"); print(a+("." + b if b else "")+"Z")' "$occurred2")
 client bill "$grant2" "$occurred2" paid-after-restart
+client dsp-count 3
 for _ in $(seq 1 40); do
   if [[ "$(sql "SELECT count(*) FROM adtech_budget.billing_outbox WHERE tenant_id='preview' AND event_id='event-paid-after-restart' AND acked_at IS NOT NULL")" == 1 ]]; then break; fi
   sleep 1

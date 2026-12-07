@@ -21,7 +21,7 @@ For the complete automated acceptance, use a new disposable project with no exis
 COMPOSE_PROJECT_NAME=adtech-preview-test-$(date +%s) bash tests/smoke/compose_preview.sh
 ```
 
-**Warning:** the acceptance script removes that project's containers and volumes on exit. Do not run against a project containing valuable data. It tests container restart, signed billing and exact replay, periodic reclamation of both expired reservation classes, and database restart durability.
+**Warning:** the acceptance script removes that project's containers and volumes on exit. Do not run against a project containing valuable data. It tests a deliberately denied source projection after control activation, zero DSP/claim/decision/reservation/journal effects during that gap, exact operator recovery, container restart, signed billing and exact replay, periodic reclamation of both expired reservation classes, and database restart durability. The mock-only process-local `/metrics` counter measures all POST attempts reaching its `/bid` handler (including errors/no-bids); CI checks 0 during the denied gap, 1 for the first auction including replay, 2 after the expiring auction and 3 after the post-restart auction including replay. This is evidence for the disposable fixture, not a production DSP accounting or exactly-once guarantee.
 
 Stop without deleting data:
 

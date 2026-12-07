@@ -22,9 +22,33 @@ def post(path, raw, headers=None):
         return exc.code, None
 
 
+def auction_request(aid):
+    return json.dumps(dict(auction_id=aid, impression_id="i", currency="USD", floor=0)).encode()
+
+
+def unavailable_auction(aid):
+    status, _ = post("/v1/auction", auction_request(aid))
+    # A connection failure, NO_FILL, or malformed request is not evidence
+    # that the live policy process rejected a valid new auction.
+    if status != 503:
+        raise RuntimeError(f"expected unavailable auction, got HTTP {status}")
+
+
+def expect_dsp_count(expected):
+    # No gateway metrics or winner count proxy: read attempts directly in
+    # the still-running mock DSP process.
+    with OPENER.open("http://127.0.0.1:8081/metrics", timeout=3) as resp:
+        if resp.status != 200:
+            raise RuntimeError("mock DSP metrics unavailable")
+        lines = resp.read().decode().splitlines()
+    prefix = "adtech_mock_dsp_bid_requests_total "
+    samples = [line[len(prefix):] for line in lines if line.startswith(prefix)]
+    if samples != [str(expected)]:
+        raise RuntimeError(f"unexpected mock DSP bid counter, expected {expected}")
+
+
 def auction(aid):
-    raw = json.dumps(dict(auction_id=aid, impression_id="i", currency="USD", floor=0)).encode()
-    status, result = post("/v1/auction", raw)
+    status, result = post("/v1/auction", auction_request(aid))
     assert status == 200 and result["status"] == "DELIVERY_AUTHORIZED", (status, result)
     assert result["delivery_authorized"] is True and result["price_micro_cpm"] == 101
     return result["authorization_id"]
@@ -50,7 +74,11 @@ def main():
             except (OSError, AssertionError):
                 time.sleep(0.5)
         raise RuntimeError("private services not ready")
-    if phase == "authorize":
+    if phase == "unavailable":
+        unavailable_auction(sys.argv[2])
+    elif phase == "dsp-count":
+        expect_dsp_count(int(sys.argv[2]))
+    elif phase == "authorize":
         aid = sys.argv[2] if len(sys.argv) == 3 else "paid"
         print(auction(aid))
     elif phase == "bill":
