@@ -1,0 +1,203 @@
+package demo
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/avaargsh/adtech-platform/internal/configsnapshot"
+	_ "github.com/lib/pq"
+)
+
+func TestPrepareRegisteredPolicyRuntimeMissingAuthority(t *testing.T) {
+	calls := 0
+	resolve := func(_ context.Context, ref CredentialReference) (CredentialMaterial, error) {
+		calls++
+		return CredentialMaterial{Reference: ref, Secret: make([]byte, 32)}, nil
+	}
+	for _, registry := range []*configsnapshot.RuntimeRegistryReader{nil, &configsnapshot.RuntimeRegistryReader{}} {
+		p, err := PrepareRegisteredPolicyRuntime(context.Background(), "tenant", "runtime-sha256:"+strings.Repeat("0", 64), registry, resolve)
+		if p != nil || err == nil || calls != 0 {
+			t.Fatal("missing registry authority resolved credentials or prepared a runtime")
+		}
+	}
+}
+
+// Test the persisted control registry -> source installation -> synthetic
+// auction -> historical digest -> fresh registry reader -> replay path.
+// The admin decision query is a fixture, not a runtime decision reader.
+func TestPostgresRegisteredPolicyRuntime(t *testing.T) {
+	if os.Getenv("ADTECH_REGISTERED_RUNTIME_TEST") != "1" {
+		t.Skip("explicit disposable two-database runtime integration required")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	open := func(name string) *sql.DB {
+		t.Helper()
+		dsn := os.Getenv(name)
+		if dsn == "" { t.Fatalf("missing %s", name) }
+		db, err := sql.Open("postgres", dsn)
+		if err != nil { t.Fatal(err) }
+		t.Cleanup(func() { db.Close() })
+		if err := db.PingContext(ctx); err != nil { t.Fatal(err) }
+		return db
+	}
+	admin := open("ADTECH_POLICY_INSTALL_ADMIN_DSN")
+	registryDB := open("ADTECH_RUNTIME_READER_DSN")
+	runtimeWriterDB := open("ADTECH_RUNTIME_WRITER_DSN")
+	var controlDatabase, sourceDatabase string
+	if err := registryDB.QueryRowContext(ctx, "SELECT current_database()").Scan(&controlDatabase); err != nil { t.Fatal(err) }
+	if err := admin.QueryRowContext(ctx, "SELECT current_database()").Scan(&sourceDatabase); err != nil { t.Fatal(err) }
+	if controlDatabase == sourceDatabase { t.Fatal("control and source must be distinct databases") }
+
+	writer, err := configsnapshot.NewRegistryWriter(open("ADTECH_PROJECTION_WRITER_DSN"))
+	if err != nil { t.Fatal(err) }
+	reader, err := configsnapshot.NewRegistryReader(open("ADTECH_PROJECTION_READER_DSN"))
+	if err != nil { t.Fatal(err) }
+	publisher, err := configsnapshot.NewPublisher(open("ADTECH_PROJECTION_PUBLISHER_DSN"))
+	if err != nil { t.Fatal(err) }
+	rw, err := configsnapshot.NewRuntimeRegistryWriter(runtimeWriterDB)
+	if err != nil { t.Fatal(err) }
+	rr, err := configsnapshot.NewRuntimeRegistryReader(registryDB)
+	if err != nil { t.Fatal(err) }
+	installer, err := configsnapshot.NewPolicyInstaller(open("ADTECH_POLICY_INSTALLER_DSN"))
+	if err != nil { t.Fatal(err) }
+	verifier, err := configsnapshot.NewPolicyVerifier(open("ADTECH_POLICY_VERIFIER_DSN"))
+	if err != nil { t.Fatal(err) }
+	controller, err := configsnapshot.NewProjectionReconciler(open("ADTECH_PROJECTION_CONTROLLER_DSN"), reader, installer, verifier)
+	if err != nil { t.Fatal(err) }
+	trader, delivery, billing := open("ADTECH_POLICY_GATEWAY_TRADER_DSN"), open("ADTECH_POLICY_DELIVERY_DSN"), open("ADTECH_POLICY_BILLING_DSN")
+	const tenant = "registered-prepared-runtime-go"
+	if _, err := admin.ExecContext(ctx, "INSERT INTO adtech_budget.account(tenant_id,campaign_id,currency,limit_nano) VALUES ($1,'campaign','USD',1000)", tenant); err != nil { t.Fatal(err) }
+
+	mock, err := MockDSP("USD", "0.000101")
+	if err != nil { t.Fatal(err) }
+	var calls atomic.Int32
+	dsp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		mock.ServeHTTP(w, r)
+	}))
+	defer dsp.Close()
+
+	s, d := policyManifestFixture(t, tenant, dsp.URL+"/bid")
+	if err := writer.Put(ctx, s); err != nil { t.Fatal(err) }
+	stage := func(op string, expected int64, draft configsnapshot.RuntimeDraft) string {
+		t.Helper()
+		m, err := configsnapshot.CompileRuntime(s, draft)
+		if err != nil { t.Fatal(err) }
+		if err := rw.Put(ctx, m, s); err != nil { t.Fatal(err) }
+		g, err := publisher.Request(ctx, op, expected, s)
+		if err != nil || g != expected+1 { t.Fatalf("publish generation %d: %v", g, err) }
+		if err := controller.ReconcileRegistered(ctx, tenant, g, s.Version(), m.Version(), rr); err != nil { t.Fatal(err) }
+		return m.Version()
+	}
+	// The preparation path accepts only a trusted tenant and digest. The
+	// staging closure does not retain or return full manifest bytes.
+	firstVersion := stage("registered-first", 0, d)
+
+	resolutions := 0
+	resolve := func(revision string) CredentialResolver {
+		return func(_ context.Context, got CredentialReference) (CredentialMaterial, error) {
+			resolutions++
+			want := CredentialReference{Tenant: tenant, KeyID: "producer-A_1", Revision: revision}
+			if got != want { t.Fatal("unexpected credential identity or revision") }
+			secret := []byte(strings.Repeat("a", 32))
+			if revision == "rev2" { secret = []byte(strings.Repeat("b", 32)) }
+			return CredentialMaterial{Reference: got, Secret: secret}, nil
+		}
+	}
+	build := func(registry *configsnapshot.RuntimeRegistryReader, digest, revision string) http.Handler {
+		t.Helper()
+		p, err := PrepareRegisteredPolicyRuntime(ctx, tenant, digest, registry, resolve(revision))
+		if err != nil { t.Fatal(err) }
+		h, err := p.BuildHandler(ctx, trader, delivery, billing)
+		if err != nil { t.Fatal(err) }
+		return h
+	}
+	type outcome struct {
+		Status string `json:"status"`
+		Authorization string `json:"authorization_id"`
+		Authorized bool `json:"delivery_authorized"`
+		Price int64 `json:"price_micro_cpm"`
+	}
+	auction := func(h http.Handler, wantStatus int) outcome {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/v1/auction", strings.NewReader(`{"auction_id":"a","impression_id":"i","currency":"USD","floor":0.000001}`)).WithContext(ctx)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != wantStatus { t.Fatalf("auction status %d want %d: %s", w.Code, wantStatus, w.Body.String()) }
+		var result outcome
+		if wantStatus == http.StatusOK {
+			if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil { t.Fatal(err) }
+		}
+		return result
+	}
+
+	grant := auction(build(rr, firstVersion, "rev1"), http.StatusOK)
+	if grant.Status != "DELIVERY_AUTHORIZED" || !grant.Authorized || grant.Authorization == "" || grant.Price != 101 || calls.Load() != 1 {
+		t.Fatalf("unexpected synthetic authorization %+v calls=%d", grant, calls.Load())
+	}
+	d.CredentialRevision = "rev2"
+	secondVersion := stage("registered-second", 1, d)
+	if firstVersion == secondVersion { t.Fatal("changed revision did not change runtime digest") }
+	confirmation, found, err := reader.CurrentProjectionConfirmation(ctx, tenant)
+	if err != nil || !found || confirmation.Generation != 2 || confirmation.RuntimeVersion != secondVersion {
+		t.Fatalf("unexpected current projection confirmation %+v %v %v", confirmation, found, err)
+	}
+	auction(build(rr, secondVersion, "rev2"), http.StatusServiceUnavailable)
+	if calls.Load() != 1 { t.Fatal("conflicting runtime re-auctioned") }
+
+	// Close the original runtime-reader pool and use a new independent
+	// restricted login. Obtain the old digest only from the durable decision.
+	if err := registryDB.Close(); err != nil { t.Fatal(err) }
+	fresh, err := configsnapshot.NewRuntimeRegistryReader(open("ADTECH_RUNTIME_READER_DSN"))
+	if err != nil { t.Fatal(err) }
+	var recordedVersion, bidder, campaign, contract string
+	if err := admin.QueryRowContext(ctx, "SELECT config_version,bidder_id,campaign_id,contract_version FROM adtech_budget.auction_decision WHERE tenant_id=$1", tenant).Scan(&recordedVersion, &bidder, &campaign, &contract); err != nil || recordedVersion != firstVersion || bidder != "mock" || campaign != "campaign" || contract != "contract-v2" {
+		t.Fatalf("decision identity mismatch: %v", err)
+	}
+	if replay := auction(build(fresh, recordedVersion, "rev1"), http.StatusOK); replay != grant || calls.Load() != 1 {
+		t.Fatalf("historical replay mismatch %+v calls=%d", replay, calls.Load())
+	}
+	if resolutions != 3 { t.Fatalf("unexpected credential resolution count %d", resolutions) }
+
+	// Digest-valid and structurally correlated SQL bytes can still be
+	// noncanonical. Never resolve credentials on a bad or absent record.
+	m, err := configsnapshot.CompileRuntime(s, d)
+	if err != nil { t.Fatal(err) }
+	raw := append([]byte(" "), m.Canonical()...)
+	badVersion := fmt.Sprintf("runtime-sha256:%x", sha256.Sum256(raw))
+	if _, err := runtimeWriterDB.ExecContext(ctx, "SELECT adtech_config.put_runtime_manifest($1,$2,$3,$4)", tenant, badVersion, s.Version(), raw); err != nil { t.Fatal(err) }
+	for _, bad := range []struct{ tenant, version string; registry *configsnapshot.RuntimeRegistryReader }{
+		{tenant, "runtime-sha256:"+strings.Repeat("0", 64), fresh},
+		{"another-tenant", recordedVersion, fresh},
+		{tenant, badVersion, fresh},
+		{tenant, recordedVersion, rr}, // closed original pool
+	} {
+		p, err := PrepareRegisteredPolicyRuntime(ctx, bad.tenant, bad.version, bad.registry, resolve("rev1"))
+		if p != nil || err == nil || resolutions != 3 || calls.Load() != 1 { t.Fatal("failed registry lookup prepared or resolved runtime") }
+	}
+	var reserved, consumed, decisions, grants, journal int64
+	if err := admin.QueryRowContext(ctx, `SELECT reserved_nano,consumed_nano,
+		(SELECT count(*) FROM adtech_budget.auction_decision WHERE tenant_id=$1),
+		(SELECT count(*) FROM adtech_budget.delivery_authorization WHERE tenant_id=$1),
+		(SELECT count(*) FROM adtech_budget.journal WHERE tenant_id=$1)
+		FROM adtech_budget.account WHERE tenant_id=$1 AND campaign_id='campaign'`, tenant).Scan(&reserved, &consumed, &decisions, &grants, &journal); err != nil || reserved != 101 || consumed != 0 || decisions != 1 || grants != 1 || journal != 0 {
+		t.Fatalf("financial invariants %d %d %d %d %d: %v", reserved, consumed, decisions, grants, journal, err)
+	}
+	var drift int
+	if err := admin.QueryRowContext(ctx, "SELECT count(*) FROM adtech_budget.reconciliation_violations").Scan(&drift); err != nil || drift != 0 {
+		t.Fatalf("financial drift %d: %v", drift, err)
+	}
+	t.Log("PASS: persisted historical runtime loaded by recorded digest through fresh restricted control login; revision mismatch fails closed; no duplicate DSP, decision, grant or reservation; no billing")
+}

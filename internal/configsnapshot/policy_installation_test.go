@@ -68,4 +68,56 @@ func TestPostgresPolicyProjection(t *testing.T){
  var drift int
  if err:=admin.QueryRowContext(ctx,"SELECT count(*) FROM adtech_budget.reconciliation_violations").Scan(&drift);err!=nil||drift!=0{t.Fatalf("financial drift %d %v",drift,err)}
  t.Log("PASS: atomic policy projection, concurrent exact install, verified readback, drift detection and restricted capabilities")
+ t.Run("verified-runtime-manifest",func(t *testing.T){
+  // Separate fixture; exercise the typed boundary using real restricted
+  // installer and independent verifier connections, not a mock store.
+  s,d:=runtimeFixture(t)
+  routes:=s.Routes()
+  s,err:=Compile(Draft{TenantID:"install-runtime-manifest",Routes:routes})
+  if err!=nil{t.Fatal(err)}
+  m,err:=CompileRuntime(s,d)
+  if err!=nil{t.Fatal(err)}
+  restored,err:=RestoreRuntime(s,s.TenantID(),m.Version(),m.Canonical())
+  if err!=nil{t.Fatal(err)}
+  if _,err:=admin.ExecContext(ctx,"INSERT INTO adtech_budget.account(tenant_id,campaign_id,currency,limit_nano) VALUES ($1,'c','USD',1000)",s.TenantID());err!=nil{t.Fatal(err)}
+  assertState:=func(receipts,policies int){
+   t.Helper()
+   var n,p,j,e,o int
+   var reserved,consumed int64
+   if err:=admin.QueryRowContext(ctx,`SELECT
+    (SELECT count(*) FROM adtech_budget.policy_projection_installation WHERE tenant_id=$1),
+    (SELECT count(*) FROM adtech_budget.delivery_policy WHERE tenant_id=$1),
+    (SELECT count(*) FROM adtech_budget.journal WHERE tenant_id=$1),
+    (SELECT count(*) FROM adtech_budget.impression_evidence WHERE tenant_id=$1),
+    (SELECT count(*) FROM adtech_budget.billing_outbox WHERE tenant_id=$1),
+    reserved_nano,consumed_nano FROM adtech_budget.account WHERE tenant_id=$1 AND campaign_id='c'`,s.TenantID()).Scan(&n,&p,&j,&e,&o,&reserved,&consumed);err!=nil||n!=receipts||p!=policies||j!=0||e!=0||o!=0||reserved!=0||consumed!=0{
+    t.Fatalf("unexpected runtime installation state receipts=%d policies=%d journal=%d evidence=%d outbox=%d funds=%d/%d err=%v",n,p,j,e,o,reserved,consumed,err)
+   }
+  }
+  routes[0].FeeBPS++
+  changed,err:=Compile(Draft{TenantID:s.TenantID(),Routes:routes})
+  if err!=nil{t.Fatal(err)}
+  if _,err:=installer.InstallVerified(ctx,&RuntimeManifest{},s);err==nil{t.Fatal("zero-value manifest accepted")}
+  if _,err:=installer.InstallVerified(ctx,m,changed);err==nil{t.Fatal("mismatched projection accepted")}
+  assertState(0,0)
+  for i:=0;i<2;i++{
+   if n,err:=installer.InstallVerified(ctx,restored,s);err!=nil||n!=1{t.Fatalf("verified install/replay: %d %v",n,err)}
+  }
+  if n,err:=verifier.Verify(ctx,m.Version(),s);err!=nil||n!=1{t.Fatalf("independent runtime readback: %d %v",n,err)}
+  assertState(1,1)
+  var version,snapshot string
+  var raw []byte
+  if err:=admin.QueryRowContext(ctx,"SELECT runtime_version,snapshot_version,canonical_bytes FROM adtech_budget.policy_projection_installation WHERE tenant_id=$1",s.TenantID()).Scan(&version,&snapshot,&raw);err!=nil||version!=m.Version()||snapshot!=s.Version()||string(raw)!=string(s.Canonical()){t.Fatal("persisted projection identity mismatch",err)}
+  d.CredentialRevision="rev2"
+  next,err:=CompileRuntime(s,d)
+  if err!=nil||next.Version()==m.Version(){t.Fatal("credential revision did not change identity",err)}
+  if n,err:=installer.InstallVerified(ctx,next,s);err!=nil||n!=1{t.Fatalf("new runtime version install: %d %v",n,err)}
+  for _,v:=range []string{m.Version(),next.Version()}{
+   if n,err:=verifier.Verify(ctx,v,s);err!=nil||n!=1{t.Fatalf("immutable runtime projection readback: %d %v",n,err)}
+  }
+  assertState(2,2)
+  var drift int
+  if err:=admin.QueryRowContext(ctx,"SELECT count(*) FROM adtech_budget.reconciliation_violations").Scan(&drift);err!=nil||drift!=0{t.Fatalf("financial drift %d %v",drift,err)}
+  t.Log("PASS: verified runtime manifest installation, mismatch rejected before mutation, exact replay, two immutable revisions and zero financial drift")
+ })
 }

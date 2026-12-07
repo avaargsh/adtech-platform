@@ -122,3 +122,132 @@ capability, so this is not an independent enforcement barrier against a
 trader choosing a known installed version. Never interpret "installed" as
 "effective". The V0.2 Compose bootstrap remains schema 14; candidate CI
 applies 0015 only after all schema-14 gates. No production migration runner.
+
+## Verified synthetic runtime manifest (AD-CFG-005a)
+
+The separate v1 runtime manifest is limited to the existing private single
+`mock` HTTP DSP and first-price demo. It binds tenant, exact partial
+snapshot version, fixed versioned auction/adapter behavior identifiers,
+canonical literal loopback HTTP /bid endpoint, key reference and trusted
+credential revision, admission/fanout and integer nanosecond timeouts.
+The compiler accepts no secret material; reference/revision fields must
+be identifiers, not encoded secrets. It does not verify the actual secret
+revision or executable build. Other adapters, routing schemes, external
+endpoints, targeting, mutable credentials, deployment and database pool
+settings are outside this format. Changes to the represented behavior
+contract require a new format or behavior version; do not silently reuse
+a v1 identity.
+
+CompileRuntime derives runtime-sha256 from bounded canonical bytes.
+RestoreRuntime requires a separately trusted tenant, runtime digest and
+the exact partial projection, recompiles and compares bytes. InstallVerified
+rechecks the typed manifest before calling the existing source installer.
+The older trusted Install and SQL functions remain available; no privilege
+or schema changes are implied. No demo startup, active generation, runtime
+ACK, credential resolver, persistent full manifest registry or cross-DB
+transaction is implemented here. Before rollout, retain historical
+configuration and recover decisions using their original exact version;
+a retry with a conflicting configuration must fail closed rather than
+re-auction. The manifest is not proof that a running process adopted it.
+
+## Immutable runtime registry and registered reconciliation (AD-CFG-005b)
+
+Config migration 0004 retains the exact full runtime manifest bytes by
+tenant/runtime digest, with the immutable same-tenant projection reference.
+The typed Go writer verifies both codecs before writing; the restricted
+reader restores both documents against trusted identities in one read-only
+snapshot. The public projection reconciliation entry restores this recorded
+manifest before generation binding and source staging. Historical lookup
+does not follow the desired pointer. See the
+[reconciliation runbook](../runbooks/config-projection-reconciliation.md).
+The source SQL and legacy trusted binding capabilities remain explicit
+low-level seams; no worker adoption, effective version, domain
+authorization, or durable decision retry loader is implemented.
+
+The convergence gate additionally checks the manifest's structural format,
+tenant and snapshot identity at the trusted SQL put boundary, while keeping
+exact bytes and strict Go restoration. A separate PG15/16 config-only gate
+exercises the runtime writer/reader (without source DB dependencies), eight
+concurrent exact writes, mutation trigger and denied partial-role grants.
+The existing registered-reconciliation gate remains unchanged in purpose.
+
+## Synthetic runtime materialization (candidate)
+
+The v1 manifest producer key ID now shares the actual signed impression
+ingress contract: 1–64 ASCII letters, digits, hyphen or underscore. The
+earlier draft compiler accepted some IDs that the runtime could not load;
+this candidate rejects those before installation. Canonical bytes and hashes
+for already supported IDs are unchanged. No released runtime format is
+altered.
+
+`PreparePolicyRuntime` restores the exact trusted tenant/runtime digest and
+partial snapshot before resolving the named credential revision. A trusted
+resolver returns matching tenant, key ID and revision plus the secret;
+mismatches or invalid secret size fail closed. Secret bytes are copied
+into process memory and are not in the manifest, and resolver errors are
+sanitized. This is not proof that the provider supplied the genuine secret
+for that revision; the resolver and its revision provenance remain trusted.
+The prepared object derives all supported `PolicyConfig` fields from the
+verified artifacts without caller overrides. Publisher, fee and TTL remain
+authoritative source policy fields, not additional runtime tuning inputs.
+
+`BuildHandler` constructs the existing local synthetic runtime (including
+the decision version equal to the runtime digest). It does not start a
+listener, enable traffic, consult an effective version, or send a runtime
+ACK. A trusted lifecycle owner still has to gate serving against the current
+generation and independently verified source evidence. The existing direct
+trusted PolicyTrading path and V0.2 CLI/Compose remain unchanged.
+
+The PG15/16 disposable source integration constructs a handler with real
+restricted pools and a loopback mock DSP, issues one synthetic auction,
+then verifies an independently installed different runtime digest cannot
+re-auction that decision. Reconstructing the old manifest from its exact
+bytes recovers the original delivery grant with one total DSP call, one
+reservation (101 synthetic nano), no billing and zero reconciliation drift.
+This is in-process reconstruction, not evidence of registry persistence,
+server restart, rollout/activation, remote secret service, or live spend.
+
+## Persisted historical runtime preparation (combined candidate)
+
+`PrepareRegisteredPolicyRuntime` accepts only an independently trusted
+tenant, exact historical runtime digest, restricted runtime registry reader,
+and credential resolver. It restores the immutable manifest/projection pair
+before resolving the named revision and delegates to the existing prepared
+runtime builder. Missing, wrong-tenant, noncanonical, or inaccessible
+records fail closed without resolving credentials. It never follows a
+desired pointer, substitutes a newer revision, or starts serving.
+
+The combined PG15/16 gate uses distinct disposable control and source DBs:
+publish/reconcile two exact registered generations, issue a synthetic
+auction under the first runtime, reject the second runtime for the existing
+decision before DSP, close the original registry-reader pool, and use the
+decision's recorded digest plus a new restricted registry reader to prepare
+the first runtime again. Assert the same authorization, one DSP call, one
+reservation, no billing and zero financial drift. The fixture reads the
+decision with an administrator query; it does not implement a production
+decision lookup or gateway dispatch. No actual process restart, real secret
+provider, durable retry router, worker ACK, serving cutover, live traffic,
+or production migration is implied. The caller remains responsible for
+tenant authorization, source database identity and lifecycle fencing.
+
+## Confirmed-generation runtime preparation (AD-CFG-005d)
+
+The staged loader `PrepareConfirmedPolicyRuntime` joins the persistent
+registered-generation link (0005), canonical historical bytes, current
+control projection confirmation and a fresh independent source policy
+readback. It resolves only the bound credential revision and re-reads the
+current confirmation after resolution. Missing/unconfirmed or superseded
+generations fail closed; no latest-version fallback. A publication after
+the final read can still supersede the result: this is observational
+preparation, not an atomic generation fence, durable worker ACK, effective
+pointer, serving authorization or continuous-health proof.
+
+The combined PG15/16 gate exercises missing and bound-but-unconfirmed
+generations, exact current preparation, supersession during credential
+resolution, a conflicting-version auction retry before DSP, and a fresh
+restricted registry connection recovering the historical digest for exact
+grant replay. The mock DSP should be called once, with one reservation,
+no billing and zero drift. The test intentionally invokes staged handlers
+in-process; it is not a real deployment or traffic cutover. Historical
+binding lookup and direct preparation remain trusted recovery primitives,
+not authorization to serve new auctions under a stale configuration.
