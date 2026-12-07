@@ -107,3 +107,48 @@ jobs:
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.billing_outbox WHERE tenant_id='roles' AND event_id='restart-event'" | grep -x 1
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT consumed_nano FROM adtech_budget.account WHERE tenant_id='roles' AND campaign_id='c'" | grep -x 130
           psql -X -At -v ON_ERROR_STOP=1 -c "SET ROLE adtech_budget_auditor; SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
+      - name: Bind trusted auction candidate to reservation
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f migrations/0005_candidate_binding.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/postgres/candidate_binding.sql
+      - name: Concurrent candidate identity conflict
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          psql -X -v ON_ERROR_STOP=1 -c "INSERT INTO adtech_budget.account(tenant_id,campaign_id,currency,limit_nano) VALUES ('candidate-race','c','USD',1000)"
+          for bidder in dsp-a dsp-b; do
+            (
+              if psql -X -At -v ON_ERROR_STOP=1 -c "SET ROLE adtech_budget_trader; SELECT adtech_budget.reserve_candidate('candidate-race','c','a','i','USD',100,'v1','$bidder','bid')" > "$tmp/$bidder.out" 2> "$tmp/$bidder.err"; then
+                grep -x reserved "$tmp/$bidder.out"
+                echo reserved > "$tmp/$bidder.result"
+              else
+                grep -F 'candidate identity conflict' "$tmp/$bidder.err"
+                echo conflict > "$tmp/$bidder.result"
+              fi
+            ) &
+          done
+          wait
+          printf 'conflict\nreserved\n' > "$tmp/expected"
+          sort "$tmp"/*.result | diff -u "$tmp/expected" -
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT reserved_nano FROM adtech_budget.account WHERE tenant_id='candidate-race'" | grep -x 100
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.candidate_binding WHERE tenant_id='candidate-race'" | grep -x 1
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Verify Go reservation adapter using restricted PostgreSQL login
+        env:
+          ADTECH_PG_TRADER_DSN: postgres://adtech_go_trader:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_PG_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_test?sslmode=disable
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_go_trader LOGIN PASSWORD 'test-only' IN ROLE adtech_budget_trader"
+          go mod verify
+          go test -count=1 -v ./internal/reservation ./internal/gateway
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
+      - name: Verify actual lock overlap for consume and release
+        run: bash tests/postgres/terminal_race.sh
+      - name: Verify backend termination before and after commit
+        run: bash tests/postgres/session_failure.sh

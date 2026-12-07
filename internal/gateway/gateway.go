@@ -14,6 +14,7 @@ import (
  "github.com/avaargsh/adtech-platform/internal/auction"
  "github.com/avaargsh/adtech-platform/internal/demand"
  "github.com/avaargsh/adtech-platform/internal/rtbprice"
+ "github.com/avaargsh/adtech-platform/internal/reservation"
 )
 
 const MaxRequestBytes = 16 << 10
@@ -22,6 +23,7 @@ const MaxInFlight = 4096
 type Gateway struct {
  engine *demand.Engine
  slots chan struct{}
+ budget *budgetConfig
 }
 
 // New bounds concurrent admitted requests per gateway instance.
@@ -72,7 +74,19 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter,r *http.Request){
  if err!=nil{http.Error(w,"clearing unavailable",503);return}
  if r.Context().Err()!=nil{http.Error(w,"request canceled or expired",408);return}
  out:=result{AuctionID:req.AuctionID,ImpressionID:req.ImpressionID,Status:"NO_FILL",Currency:req.Auction.Currency,TimedOut:res.TimedOut}
- if ok{out.Status="CANDIDATE";out.BidderID=bid.BidderID;out.BidID=bid.BidID;out.Price=bid.Price}
+ if ok{
+  if g.budget==nil{
+   out.Status="CANDIDATE"
+  }else{
+   state,err:=g.budget.reserveWinner(r.Context(),req,bid)
+   if err!=nil{
+    http.Error(w,"budget outcome unavailable",503);return
+   }
+   if state==reservation.Reserved{out.Status="BUDGET_RESERVED"}else{ok=false}
+  }
+  if ok{out.BidderID=bid.BidderID;out.BidID=bid.BidID;out.Price=bid.Price}
+ }
+ if r.Context().Err()!=nil{http.Error(w,"request canceled or expired",408);return}
  w.Header().Set("Content-Type","application/json")
  _=json.NewEncoder(w).Encode(out)
 }
