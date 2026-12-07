@@ -21,6 +21,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	flags.Int64Var(&cfg.BudgetNano, "budget-nano", cfg.BudgetNano, "synthetic budget in nano currency units per strategy")
 	fixed := flags.Int64("fixed-bid-micro-cpm", int64(cfg.FixedBidMicroCPM), "fixed bid in micro currency units per thousand impressions")
 	flags.Int64Var(&cfg.ConversionValueNano, "conversion-value-nano", cfg.ConversionValueNano, "synthetic conversion value in nano currency units")
+	datasetStrategy := flags.String("dataset-strategy", "", "export one strategy dataset (fixed-v1 or expected-value-v1); empty emits paired report")
 	if err := flags.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return 0
@@ -32,7 +33,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	cfg.FixedBidMicroCPM = auction.Price(*fixed)
-	report, err := simulator.Run(cfg)
+	var report any
+	var err error
+	if *datasetStrategy == "" {
+		report, err = simulator.Run(cfg)
+	} else {
+		report, err = simulator.BuildDataset(cfg, simulator.Strategy(*datasetStrategy))
+	}
 	if err == nil {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
