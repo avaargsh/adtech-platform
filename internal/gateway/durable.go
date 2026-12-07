@@ -23,6 +23,14 @@ type DecisionStore interface {
 	Record(context.Context, decision.Request, *decision.Winner) (decision.Result, error)
 }
 
+// ClaimedDecisionStore adds a durable permission to start demand. An
+// acknowledged claim returns a request-bound recorder; no permission on
+// false/error, and unresolved claims must never fall back to Record.
+type ClaimedDecisionStore interface {
+	DecisionStore
+	Claim(context.Context, decision.Request) (decision.ClaimedRecord, bool, error)
+}
+
 type durableConfig struct {
 	store DecisionStore
 	replay *replayConfig
@@ -56,6 +64,25 @@ func(g *Gateway) durableAuction(parent context.Context,req demand.Request)(resul
 	cancel()
 	if err!=nil{return result{},err}
 	if !found{
+		var record decision.ClaimedRecord = func(ctx context.Context,w *decision.Winner)(decision.Result,error){return d.store.Record(ctx,dr,w)}
+		if claims,ok:=d.store.(ClaimedDecisionStore);ok{
+			ctx,cancel:=context.WithTimeout(parent,d.timeout)
+			claimed,acquired,err:=claims.Claim(ctx,dr)
+			if err==nil{err=ctx.Err()}
+			cancel()
+			if err!=nil{return result{},err}
+			if acquired!=(claimed!=nil){return result{},errors.New("invalid attempt authority")}
+			// Never dispatch stale absence: a concurrent canonical commit
+			// can win before the claim. A losing claimant can only replay.
+			ctx,cancel=context.WithTimeout(parent,d.timeout)
+			canonical,found,err=d.store.Read(ctx,dr)
+			if err==nil{err=ctx.Err()}
+			cancel()
+			if err!=nil{return result{},err}
+			if found{return g.finishCanonical(parent,req,canonical)}
+			if !acquired{return result{},errors.New("first attempt already claimed")}
+			record=claimed
+		}
 		res,err:=g.engine.Query(parent,req)
 		if err!=nil{return result{},err}
 		// Do not commit a potentially incomplete auction or report a
@@ -71,7 +98,7 @@ func(g *Gateway) durableAuction(parent context.Context,req demand.Request)(resul
 			}
 		}
 		ctx,cancel:=context.WithTimeout(parent,d.timeout)
-		canonical,err=d.store.Record(ctx,dr,proposal)
+		canonical,err=record(ctx,proposal)
 		if err==nil{err=ctx.Err()}
 		cancel()
 		if err!=nil{return result{},err}

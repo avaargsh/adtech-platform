@@ -55,6 +55,7 @@ The current V0.3 development source bootstrap requires schema 18 (the frozen V0.
 - [V0.2 preview acceptance and evidence boundary](docs/releases/v0.2-preview.md)
 - [Reservation exposure audit](ops/sql/reservation_backlog.sql)
 - [Outbox backlog audit](ops/sql/outbox_backlog.sql)
+- [First-attempt reconciliation audit (schema18 candidate)](docs/runbooks/first-attempt-audit.md)
 
 CI covers Go validation, independent process smoke, PostgreSQL 15/16 integration, and the disposable Compose lifecycle. The latest accepted integrated baseline is [PR #74](https://github.com/avaargsh/adtech-platform/pull/74); consult the workflow results for the exact revision being used.
 
