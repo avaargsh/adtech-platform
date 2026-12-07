@@ -1,0 +1,92 @@
+package configsnapshot
+
+import (
+ "context"
+ "database/sql"
+ "os"
+ "testing"
+ "time"
+)
+
+// Control-only trusted fixture. Source/traffic authorization is not tested.
+func TestPostgresWorkerIncarnationLease(t *testing.T) {
+ if os.Getenv("ADTECH_WORKER_LEASE_TEST")!="1"{t.Skip("disposable control DB required")}
+ ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second);defer cancel()
+ open:=func(key string)*sql.DB{
+  t.Helper()
+  dsn:=os.Getenv(key);if dsn==""{t.Fatalf("missing %s",key)}
+  db,err:=sql.Open("postgres",dsn);if err!=nil{t.Fatal(err)}
+  t.Cleanup(func(){db.Close()});if err:=db.PingContext(ctx);err!=nil{t.Fatal(err)}
+  return db
+ }
+ writer,_:=NewRegistryWriter(open("ADTECH_CONFIG_WRITER_DSN"))
+ rw,_:=NewRuntimeRegistryWriter(open("ADTECH_RUNTIME_WRITER_DSN"))
+ rr,_:=NewRuntimeRegistryReader(open("ADTECH_RUNTIME_READER_DSN"))
+ pub,_:=NewPublisher(open("ADTECH_CONFIG_PUBLISHER_DSN"))
+ acker,_:=NewRuntimePreparationAcker(open("ADTECH_RUNTIME_ACK_DSN"))
+ activator,_:=NewRuntimeActivator(open("ADTECH_RUNTIME_ACTIVATOR_DSN"),rr)
+ controller,admin:=open("ADTECH_CONFIG_CONTROLLER_DSN"),open("ADTECH_CONFIG_ADMIN_DSN")
+ issuer,reader:=open("ADTECH_WORKER_LEASE_CONTROLLER_DSN"),open("ADTECH_WORKER_LEASE_READER_DSN")
+ const tenant="worker-incarnation-lease"
+ const worker="worker.boot-1"
+ seed,draft:=runtimeFixture(t)
+ s,err:=Compile(Draft{TenantID:tenant,Routes:seed.Routes()});if err!=nil{t.Fatal(err)}
+ m,err:=CompileRuntime(s,draft);if err!=nil{t.Fatal(err)}
+ if err:=writer.Put(ctx,s);err!=nil{t.Fatal(err)}
+ if err:=rw.Put(ctx,m,s);err!=nil{t.Fatal(err)}
+ publish:=func(g int64,op string){
+  t.Helper()
+  if got,err:=pub.Request(ctx,op,g-1,s);err!=nil||got!=g{t.Fatalf("publish %d %v",got,err)}
+  for _,q:=range []string{"SELECT adtech_config.bind_registered_projection($1,$2,$3,$4)","SELECT adtech_config.confirm_projection($1,$2,$3,$4,1)"}{
+   if _,err:=controller.ExecContext(ctx,q,tenant,g,s.Version(),m.Version());err!=nil{t.Fatal(err)}
+  }
+  if err:=acker.Record(ctx,tenant,g,worker,s.Version(),m.Version());err!=nil{t.Fatal(err)}
+ }
+ activate:=func(g int64,op string){
+  t.Helper()
+  if err:=activator.Activate(ctx,tenant,RuntimeActivation{Generation:g,ExpectedEffectiveGeneration:g-1,OperationID:op,SnapshotVersion:s.Version(),RuntimeVersion:m.Version(),WorkerIDs:[]string{worker}});err!=nil{t.Fatal(err)}
+ }
+ issue:=func(db *sql.DB,g int64,w,id string,ttl int)(int64,error){
+  var revision int64
+  err:=db.QueryRowContext(ctx,"SELECT adtech_config.issue_worker_lease($1,$2,$3,$4,$5)",tenant,g,w,id,ttl).Scan(&revision)
+  return revision,err
+ }
+ renew:=func(g,revision int64,id string,ttl int)(int64,error){
+  var next int64
+  err:=issuer.QueryRowContext(ctx,"SELECT adtech_config.renew_worker_lease($1,$2,$3,$4,$5,$6)",tenant,g,worker,id,revision,ttl).Scan(&next)
+  return next,err
+ }
+ live:=func(g int64,w,id string,want bool){
+  t.Helper()
+  var got bool
+  if err:=reader.QueryRowContext(ctx,"SELECT adtech_config.worker_lease_live($1,$2,$3,$4)",tenant,g,w,id).Scan(&got);err!=nil||got!=want{t.Fatalf("lease live=%v want=%v: %v",got,want,err)}
+ }
+ publish(1,"lease-desired-one")
+ if _,err:=issue(issuer,1,worker,"lease-one",60);err==nil{t.Fatal("ACK granted lease")}
+ activate(1,"lease-effective-one")
+ for _,bad:=range []struct{w,id string;ttl int}{{"worker.boot-2","lease-one",60},{worker,"lease-one",61},{worker,"",60}}{
+  if _,err:=issue(issuer,1,bad.w,bad.id,bad.ttl);err==nil{t.Fatal("invalid lease issued")}
+ }
+ if _,err:=issue(reader,1,worker,"lease-one",60);err==nil{t.Fatal("reader issued lease")}
+ if rev,err:=issue(issuer,1,worker,"lease-one",60);err!=nil||rev!=1{t.Fatalf("issue %d %v",rev,err)}
+ var expiry time.Time
+ if err:=admin.QueryRowContext(ctx,"SELECT expires_at FROM adtech_config.worker_incarnation_lease WHERE tenant_id=$1 AND generation=1 AND worker_id=$2",tenant,worker).Scan(&expiry);err!=nil{t.Fatal(err)}
+ if rev,err:=issue(issuer,1,worker,"lease-one",60);err!=nil||rev!=1{t.Fatalf("exact retry %d %v",rev,err)}
+ var after time.Time
+ if err:=admin.QueryRowContext(ctx,"SELECT expires_at FROM adtech_config.worker_incarnation_lease WHERE tenant_id=$1 AND generation=1 AND worker_id=$2",tenant,worker).Scan(&after);err!=nil||!after.Equal(expiry){t.Fatal("issue retry extended expiry")}
+ live(1,worker,"lease-one",true);live(1,worker,"wrong",false)
+ if rev,err:=renew(1,1,"lease-one",60);err!=nil||rev!=2{t.Fatalf("renew %d %v",rev,err)}
+ if _,err:=renew(1,1,"lease-one",60);err==nil{t.Fatal("stale renewal accepted")}
+ publish(2,"lease-desired-two")
+ live(1,worker,"lease-one",true)
+ activate(2,"lease-effective-two")
+ live(1,worker,"lease-one",false)
+ if _,err:=renew(1,2,"lease-one",60);err==nil{t.Fatal("old generation renewed")}
+ if rev,err:=issue(issuer,2,worker,"lease-two",60);err!=nil||rev!=1{t.Fatalf("new lease %d %v",rev,err)}
+ if _,err:=issuer.ExecContext(ctx,"SELECT adtech_config.revoke_worker_lease($1,2,$2,'lease-two',1)",tenant,worker);err!=nil{t.Fatal(err)}
+ live(2,worker,"lease-two",false)
+ if _,err:=issue(issuer,2,worker,"lease-two",60);err==nil{t.Fatal("revoked lease resurrected")}
+ if _,err:=renew(2,1,"lease-two",60);err==nil{t.Fatal("revoked lease renewed")}
+ if _,err:=issuer.ExecContext(ctx,"SELECT * FROM adtech_config.worker_incarnation_lease");err==nil{t.Fatal("controller direct table access")}
+ if _,err:=reader.ExecContext(ctx,"SELECT * FROM adtech_config.worker_incarnation_lease");err==nil{t.Fatal("reader direct table access")}
+}
