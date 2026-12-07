@@ -251,3 +251,86 @@ no billing and zero drift. The test intentionally invokes staged handlers
 in-process; it is not a real deployment or traffic cutover. Historical
 binding lookup and direct preparation remain trusted recovery primitives,
 not authorization to serve new auctions under a stale configuration.
+
+## Historical decision identity lookup (source schema 16 candidate)
+
+The dedicated `adtech_budget_decision_runtime_reader` NOLOGIN capability
+may execute exactly `read_decision_runtime(tenant,auction,impression,currency,floor)`.
+It returns only the immutable recorded runtime digest for a committed
+decision, including no-fill. No raw table read, winner details, decision
+write, budget mutation, grant, billing, or existing trader capability.
+Currency/floor conflict and unsupported legacy opaque configuration IDs
+are errors, not absence. The lookup observes a committed statement snapshot;
+absence is not a lock or permission to auction. Tenant identity and
+authorization remain trusted inputs; this is not tenant RLS.
+
+`decision.HistoricalReader.Lookup` validates normalized request and digest.
+`PrepareHistoricalDecisionRuntime` chains that restricted source lookup to
+the restricted control reader and named credential resolution, without a
+caller-supplied config version or desired-pointer fallback. It returns a
+prepared synthetic runtime only; no HTTP retry router, current-version
+selection, concurrent-first-decision coordination, source attestation, ACK,
+activation, serving or production migration is provided. Missing decision
+is distinct from lookup error or a present decision with missing registry
+content. The existing canonical decision and delivery authorities remain
+responsible for all financial effects.
+
+PG15/16 first compares all 12 source table fingerprints before/after the
+additive 0016 capability-only migration, audits legacy and V0.3 permissions
+and drift, then exercises real restricted source login: hidden uncommitted
+row, committed winner/no-fill, tenant-scoped keys, conflicts, legacy refusal,
+denied trading/financial calls, cancellation and closed connection. The
+dual-DB synthetic fixture repeats the historical replay with no supplied
+digest, using the distinct source reader and registry reader; admin SQL
+only asserts persisted state. Existing source-only, registered and
+confirmed-generation tests still run. No V0.2 preview schema change.
+
+## Combined historical decision recovery and current preparation evidence
+
+The independent source 0016 decision-reader and control 0006 preparation
+ACK candidates are additive. The combined PG15/16 gate first prepares and
+acknowledges generation 1 for one worker incarnation, invokes its synthetic
+handler in-process, advances to generation 2 with a distinct runtime and
+acknowledges that preparation, then recovers the original committed
+decision through fresh restricted source/control readers. The old
+authorization replays without another DSP call or financial mutation;
+the current ACK remains bound to generation 2. History cannot record
+a runtime preparation ACK. Neither ACK nor historical lookup grants
+serving authority, implements a production router, or authorizes traffic.
+
+## Request-bound historical replay-only entry (combined candidate)
+
+`PrepareHistoricalReplayHandler` uses the committed decision's normalized
+request identity to read its immutable runtime digest and restore the
+canonical manifest/projection. It derives the route and bounds from those
+artifacts. Unlike full historical runtime preparation, it does not resolve
+impression credentials, instantiate a DSP client, accept a billing pool,
+or expose impression/metrics/health endpoints. It returns an auction-only
+handler for that exact tenant, auction/impression IDs, currency, floor
+and recorded runtime version. No caller-selected version or active fallback.
+
+The replay gateway holds a decision-read interface, not a decision writer
+or demand engine. It rejects mismatching normalized bodies before any
+decision/budget call. It re-reads the committed canonical decision with
+the exact version before reserving/authorizing; an absent or failed read
+returns unavailable, never re-auctions. No-fill remains no-fill; an
+unfinished canonical decision may resume its existing idempotent reserve
+and authorize transition. This is not a financially read-only endpoint:
+the existing trader and delivery roles retain those authorities. Terminal
+reservations cannot expose a grant. The existing first-auction and full
+trusted synthetic runtime paths remain unchanged.
+
+The dedicated PG15/16 acceptance gate extends the persisted historical
+fixture: a newer configuration conflicts, a fresh historical reader
+constructs the request-bound handler, changed IDs/currency/floor and
+impression route fail, same grant is recovered with one DSP call, one
+decision/reservation/grant and no billing. Unit cases exercise a reader-only
+stub, absence/error/no-fill, terminal/unknown, bad route and grant.
+The replay-only test also acknowledges both current generations using the
+separate ACK capability, and verifies that replay does not alter current
+ACK evidence. The candidate Compose preview pins source schema 16, while
+V0.2 main remains at schema 14.
+No full dispatcher, live serving, global request admission/cache, tenant
+authentication, ACK/activation, source identity attestation, real
+credentials, or V0.2 changes. Existing control 0006 ACK and source 0016
+history lookup remain distinct migrations.
