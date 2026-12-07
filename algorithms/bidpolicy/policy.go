@@ -21,9 +21,9 @@ const (
 )
 
 type Decision struct {
-	ExpectedValueNano int64
-	BidMicroCPM       int64
-	Reason            Reason
+	ExpectedValueNano int64  `json:"expected_value_nano"`
+	BidMicroCPM       int64  `json:"bid_micro_cpm"`
+	Reason            Reason `json:"reason"`
 }
 
 // Propose is the unshaded expected-value policy.
