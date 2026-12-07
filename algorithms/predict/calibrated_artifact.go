@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-
-	"github.com/avaargsh/adtech-platform/algorithms/contextdata"
 )
 
 const CalibratedArtifactVersion = "ad-calibrated-model/v1"

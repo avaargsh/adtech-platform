@@ -22,7 +22,7 @@ func calibratedFixture(t *testing.T) predict.CalibratedArtifact {
 
 func TestProposeUsesCalibratedProbabilities(t *testing.T) {
 	a := calibratedFixture(t)
-	c := Candidate{ID: "ad-1", Context: predict.Context{"mobile", "feed", "grocery"},
+	c := Candidate{ID: "ad-1", Context: predict.Context{Device: "mobile", Placement: "feed", Category: "grocery"},
 		ConversionValueNano: 1_000_000_000, MaxBidMicroCPM: 1_000_000_000_000,
 		RemainingNano: 1_000_000_000_000, FloorMicroCPM: 1, ShadingBPS: 10000}
 	got, err := Propose(a, c)
@@ -39,7 +39,7 @@ func TestProposeUsesCalibratedProbabilities(t *testing.T) {
 
 func TestRankStableAndEligibilityFirst(t *testing.T) {
 	a := calibratedFixture(t)
-	base := Candidate{Context: predict.Context{"mobile", "feed", "grocery"},
+	base := Candidate{Context: predict.Context{Device: "mobile", Placement: "feed", Category: "grocery"},
 		ConversionValueNano: 1_000_000_000, MaxBidMicroCPM: 1_000_000_000_000,
 		RemainingNano: 1_000_000_000_000, FloorMicroCPM: 1, ShadingBPS: 10000}
 	items := []Candidate{
@@ -66,7 +66,7 @@ func TestRankStableAndEligibilityFirst(t *testing.T) {
 
 func TestShadingAndFloorAreConservative(t *testing.T) {
 	a := calibratedFixture(t)
-	base := Candidate{ID: "shade", Context: predict.Context{"mobile", "feed", "grocery"},
+	base := Candidate{ID: "shade", Context: predict.Context{Device: "mobile", Placement: "feed", Category: "grocery"},
 		ConversionValueNano: 1_000_000_000, MaxBidMicroCPM: 1_000_000_000_000,
 		RemainingNano: 1_000_000_000_000, FloorMicroCPM: 1, ShadingBPS: 5000}
 	shaded, err := Propose(a, base)
@@ -80,14 +80,14 @@ func TestShadingAndFloorAreConservative(t *testing.T) {
 
 func TestRankRejectsInvalidCandidatesWithoutPartialResult(t *testing.T) {
 	a := calibratedFixture(t)
-	base := Candidate{ID: "one", Context: predict.Context{"mobile", "feed", "grocery"},
+	base := Candidate{ID: "one", Context: predict.Context{Device: "mobile", Placement: "feed", Category: "grocery"},
 		ConversionValueNano: 1000, MaxBidMicroCPM: 1000, RemainingNano: 1000, FloorMicroCPM: 1, ShadingBPS: 10000}
 	for _, items := range [][]Candidate{
 		nil,
 		{base, base},
 		{{ID: "", Context: base.Context, ConversionValueNano: 1000, MaxBidMicroCPM: 1000, RemainingNano: 1000, ShadingBPS: 10000}},
 		{{ID: "bad", Context: base.Context, ConversionValueNano: 0, MaxBidMicroCPM: 1000, RemainingNano: 1000, ShadingBPS: 10000}},
-		{{ID: "bad", Context: predict.Context{"other", "feed", "grocery"}, ConversionValueNano: 1000, MaxBidMicroCPM: 1000, RemainingNano: 1000, ShadingBPS: 10000}},
+		{{ID: "bad", Context: predict.Context{Device: "other", Placement: "feed", Category: "grocery"}, ConversionValueNano: 1000, MaxBidMicroCPM: 1000, RemainingNano: 1000, ShadingBPS: 10000}},
 	} {
 		got, err := Rank(a, items)
 		if err == nil || got != nil { t.Fatal("invalid candidate accepted", got, err) }

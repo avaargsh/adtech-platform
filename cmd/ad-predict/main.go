@@ -119,14 +119,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 			scores, err := a.Score(ctx)
 			if err != nil { return fail(err) }
 			raw, err = json.MarshalIndent(scores, "", "  ")
+			if err != nil { return fail(err) }
 		} else {
 			a, err := loadArtifact(*path)
 			if err != nil { return fail(err) }
 			scores, err := a.Score(ctx)
 			if err != nil { return fail(err) }
 			raw, err = json.MarshalIndent(scores, "", "  ")
+			if err != nil { return fail(err) }
 		}
-		if err != nil { return fail(err) }
 		raw = append(raw, '\n')
 	case "propose":
 		if *holdoutSeeds != "" || *path == "" || *device == "" || *placement == "" || *category == "" ||

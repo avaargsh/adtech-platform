@@ -1,6 +1,7 @@
 package predict
 
 import (
+	"encoding/json"
 	"math"
 	"testing"
 
@@ -65,8 +66,19 @@ func TestRawArtifactDoesNotClaimCalibration(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := a.Score(Context{"mobile", "feed", "grocery"})
-	if err != nil || got.Calibrated {
-		t.Fatal("raw artifact falsely claims calibration", got, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := fields["calibrated"]; exists {
+		t.Fatal("raw artifact falsely claims calibration", string(raw))
 	}
 }
 
