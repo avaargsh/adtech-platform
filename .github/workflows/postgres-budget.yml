@@ -87,3 +87,23 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 -f migrations/0003_financial_roles.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/postgres/financial_roles.sql
+      - name: Verify independent financial reconciliation and injected drift
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f migrations/0004_reconciliation.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/postgres/reconciliation.sql
+      - name: Replay committed billing after database restart
+        shell: bash
+        run: |
+          set -euo pipefail
+          psql -X -v ON_ERROR_STOP=1 -c "SELECT adtech_budget.reserve('roles','c','restart','i','USD',30,'v1')"
+          psql -X -v ON_ERROR_STOP=1 -c "SELECT adtech_budget.accept_billable('roles','c','restart','i','restart-event','pub','v1',1000)" > /dev/null
+          docker restart "${{ job.services.postgres.id }}"
+          for attempt in $(seq 1 30); do
+            if psql -X -At -v ON_ERROR_STOP=1 -c 'SELECT 1' >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          psql -X -At -v ON_ERROR_STOP=1 -c "SET ROLE adtech_budget_biller; SELECT adtech_budget.accept_billable('roles','c','restart','i','restart-event','pub','v1',1000)" | grep -x posted
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.journal WHERE tenant_id='roles' AND event_id='restart-event'" | grep -x 1
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.billing_outbox WHERE tenant_id='roles' AND event_id='restart-event'" | grep -x 1
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT consumed_nano FROM adtech_budget.account WHERE tenant_id='roles' AND campaign_id='c'" | grep -x 130
+          psql -X -At -v ON_ERROR_STOP=1 -c "SET ROLE adtech_budget_auditor; SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
