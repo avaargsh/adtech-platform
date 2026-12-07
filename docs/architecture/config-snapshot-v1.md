@@ -122,3 +122,30 @@ capability, so this is not an independent enforcement barrier against a
 trader choosing a known installed version. Never interpret "installed" as
 "effective". The V0.2 Compose bootstrap remains schema 14; candidate CI
 applies 0015 only after all schema-14 gates. No production migration runner.
+
+## Verified synthetic runtime manifest (AD-CFG-005a)
+
+The separate v1 runtime manifest is limited to the existing private single
+`mock` HTTP DSP and first-price demo. It binds tenant, exact partial
+snapshot version, fixed versioned auction/adapter behavior identifiers,
+canonical literal loopback HTTP /bid endpoint, key reference and trusted
+credential revision, admission/fanout and integer nanosecond timeouts.
+The compiler accepts no secret material; reference/revision fields must
+be identifiers, not encoded secrets. It does not verify the actual secret
+revision or executable build. Other adapters, routing schemes, external
+endpoints, targeting, mutable credentials, deployment and database pool
+settings are outside this format. Changes to the represented behavior
+contract require a new format or behavior version; do not silently reuse
+a v1 identity.
+
+CompileRuntime derives runtime-sha256 from bounded canonical bytes.
+RestoreRuntime requires a separately trusted tenant, runtime digest and
+the exact partial projection, recompiles and compares bytes. InstallVerified
+rechecks the typed manifest before calling the existing source installer.
+The older trusted Install and SQL functions remain available; no privilege
+or schema changes are implied. No demo startup, active generation, runtime
+ACK, credential resolver, persistent full manifest registry or cross-DB
+transaction is implemented here. Before rollout, retain historical
+configuration and recover decisions using their original exact version;
+a retry with a conflicting configuration must fail closed rather than
+re-auction. The manifest is not proof that a running process adopted it.
