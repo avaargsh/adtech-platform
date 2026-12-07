@@ -165,3 +165,55 @@ these fixtures and underperforms the selected quantile on conversions.
 This is a reproducible negative result, not a rollout recommendation:
 the remaining challenge is market resolution / budget allocation rather than
 assuming a better response model necessarily produces better bids.
+
+## Budget-weighted conditional market (AD-ALG-009a)
+
+```sh
+go run ./cmd/rtb-sim -scenario-version rtb-sim/v2 -seed 42 -requests 10000 \
+  -budget-nano 3000000000 -market-validation-seed 101 -market-eval-seed 202 \
+  -budget-weighted
+```
+
+This is a fixed, validation-selected **shadow price** (cost multiplier), not
+an online adaptive controller or a solved global constrained optimum.
+For a prebid conversion value v, candidate price b and empirical win
+probability F(b|context, floor band), choose a positive maximum of
+F(b|context, floor band) * (v - lambda*b); ties choose lower price and then
+lower quantile. Actual expected surplus is reported without the multiplier.
+The multiplier is bounded 1x–128x and uses BPS integer arithmetic. The
+existing per-request prefix budget and remaining budget gates are unchanged.
+
+- Fit 24 market groups (2 devices x 3 placements x 4 fixed floor bands:
+  [0,300k), [300k,500k), [500k,700k), [700k,+inf)) on the 60% training
+  prefix only; retain 20 quantiles (5%, 10%, ..., 100%). Reject sparse groups.
+- The calibrated response model is shared with AD-ALG-008, frozen before
+  policy selection. The scorer sees only the typed prebid features.
+- Evaluate the fixed grid 1,2,4,8,12,16,24,32,48,64,96,128 on the validation
+  seed using independent equal budget caps, reusing the same prebid scores.
+  Choose highest observed conversions, then lower spend, then lower weight.
+- Freeze the selected weight and market digest before generating the holdout.
+  Compare with the existing scored surplus and market quantile policies.
+  Actual-spend comparisons remain fail-closed at the 1% tolerance.
+
+Executed synthetic evidence (training seed 42, validation seed 101, 10,000
+requests, 3,000,000,000 nano budget per policy; selection was 48x on validation,
+360 conversions, 2,793,808,060 nano spend):
+
+| Evaluation seed | Budget-weighted conversions | Weighted spend (nano) | Calibrated surplus conversions | Market quantile conversions |
+| --- | ---: | ---: | ---: | ---: |
+| 202 | 354 | 2765565832 | 153 | 181 |
+| 303 | 341 | 2759602210 | 142 | 175 |
+| 404 | 391 | 2793371881 | 164 | 207 |
+
+Conditional market SHA-256 remained
+`8d5f48df273dbdd0fc8f5ab34d1183b4f9598864b925af4121c3a29ab4705f12`
+for all three seeds. The new policy stayed within the cap and obtained more
+synthetic conversions, but spent 6.9–8.0% less than the baselines. All
+actual-spend comparison flags are false and conversion deltas are omitted.
+These are equal-cap results, not matched-spend performance claims. The
+combined change (floor conditioning, finer grid, and cost weight) is not
+an isolated causal effect of any one component. The benchmark still assumes
+fully observed synthetic market/response evidence, not production traffic.
+A dynamic feedback/pacing controller and matched-spend evaluation on fresh
+holdouts are follow-up work; no online admission or financial authority
+has changed.

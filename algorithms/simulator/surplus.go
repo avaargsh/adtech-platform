@@ -62,7 +62,14 @@ func chooseSurplusBid(expectedValue int64, group MarketGroup) (SurplusBid, error
 }
 
 func chooseSurplusBidAtFloor(expectedValue int64, group MarketGroup, floor auction.Price) (SurplusBid, error) {
-	if expectedValue < 0 || expectedValue > MaxConversionValueNano || floor < 0 {
+	return chooseWeightedSurplusBidAtFloor(expectedValue, group, floor, probabilityScale)
+}
+
+// The shadow price is a bounded multiplier on cost, not a currency amount.
+// A weight of one is exactly the original surplus policy.
+func chooseWeightedSurplusBidAtFloor(expectedValue int64, group MarketGroup, floor auction.Price, costWeightBPS int64) (SurplusBid, error) {
+	if expectedValue < 0 || expectedValue > MaxConversionValueNano || floor < 0 ||
+		costWeightBPS < probabilityScale || costWeightBPS > MaxCostWeightBPS {
 		return SurplusBid{}, fmt.Errorf("invalid expected conversion value")
 	}
 	if group.Context.group() < 0 || group.Observations <= 0 || group.Observations > MaxRequests || len(group.Points) == 0 {
@@ -70,6 +77,7 @@ func chooseSurplusBidAtFloor(expectedValue int64, group MarketGroup, floor aucti
 	}
 
 	var best SurplusBid
+	var bestObjective int64
 	previousQuantile, previousWins := 0, 0
 	previousPrice := auction.Price(0)
 	for _, point := range group.Points {
@@ -82,24 +90,26 @@ func chooseSurplusBidAtFloor(expectedValue int64, group MarketGroup, floor aucti
 		previousQuantile, previousPrice, previousWins = point.Quantile, point.Price, point.Wins
 
 		price := int64(point.Price)
-		if expectedValue == 0 || price >= expectedValue || point.Wins == 0 || point.Price < floor {
+		// The ceiling makes price*weight <= 1.28e18 (int64 safe).
+		penalty := price * costWeightBPS / probabilityScale
+		if expectedValue == 0 || penalty >= expectedValue || point.Wins == 0 || point.Price < floor {
 			continue
 		}
 		// MaxRequests bounds observations at 10,000; this product is at most
 		// 1e16 under the configured conversion-value ceiling.
-		surplus := (expectedValue - price) * int64(point.Wins) / int64(group.Observations)
-		if surplus <= 0 {
+		objective := (expectedValue - penalty) * int64(point.Wins) / int64(group.Observations)
+		if objective <= 0 {
 			continue
 		}
 		candidate := SurplusBid{
 			Quantile: point.Quantile, Price: point.Price,
 			WinProbabilityBPS:   int64(point.Wins) * probabilityScale / int64(group.Observations),
-			ExpectedSurplusNano: surplus,
+			ExpectedSurplusNano: (expectedValue - price) * int64(point.Wins) / int64(group.Observations),
 		}
-		if candidate.ExpectedSurplusNano > best.ExpectedSurplusNano ||
-			(candidate.ExpectedSurplusNano == best.ExpectedSurplusNano && candidate.ExpectedSurplusNano > 0 &&
+		if objective > bestObjective ||
+			(objective == bestObjective && objective > 0 &&
 				(candidate.Price < best.Price || (candidate.Price == best.Price && candidate.Quantile < best.Quantile))) {
-			best = candidate
+			best, bestObjective = candidate, objective
 		}
 	}
 	return best, nil

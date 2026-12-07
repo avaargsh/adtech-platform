@@ -26,16 +26,26 @@ func summarizeScoredSurplus(cfg Config, scenario []fixture, market []MarketGroup
 		if err != nil {
 			return SurplusBid{}, err
 		}
-		ctr, cvr, err := score(PrebidFeatures{Context: *input.Context, FloorMicroCPM: input.FloorMicroCPM})
+		value, err := scoredValue(cfg, input, score)
 		if err != nil {
 			return SurplusBid{}, err
 		}
-		if ctr < 0 || ctr > probabilityScale || cvr < 0 || cvr > probabilityScale {
-			return SurplusBid{}, fmt.Errorf("invalid scored probability")
-		}
-		value := expectedValueBid(cfg.ConversionValueNano, ctr, cvr)
 		return chooseSurplusBidAtFloor(int64(value), group, input.FloorMicroCPM)
 	})
+}
+
+func scoredValue(cfg Config, input Traffic, score ResponseScorer) (auction.Price, error) {
+	if input.Context == nil || input.Context.group() < 0 || input.FloorMicroCPM < 0 {
+		return 0, fmt.Errorf("invalid prebid features")
+	}
+	ctr, cvr, err := score(PrebidFeatures{Context: *input.Context, FloorMicroCPM: input.FloorMicroCPM})
+	if err != nil {
+		return 0, err
+	}
+	if ctr < 0 || ctr > probabilityScale || cvr < 0 || cvr > probabilityScale {
+		return 0, fmt.Errorf("invalid scored probability")
+	}
+	return expectedValueBid(cfg.ConversionValueNano, ctr, cvr), nil
 }
 
 // RunScoredMarketSurplusExperiment reuses the training-only market, canonical

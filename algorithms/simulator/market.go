@@ -118,15 +118,23 @@ func fitMarket(scenario []fixture) ([]MarketGroup, error) {
 		if len(values) < minGroupObservations {
 			return nil, fmt.Errorf("insufficient historical market observations for %+v", groups[i].Context)
 		}
-		sort.Slice(values, func(i, j int) bool { return values[i] < values[j] })
 		groups[i].Observations = len(values)
-		for _, q := range marketQuantiles {
-			price := values[(q*len(values)+99)/100-1]
-			wins := sort.Search(len(values), func(i int) bool { return values[i] > price })
-			groups[i].Points = append(groups[i].Points, MarketPoint{Quantile: q, Price: price, Wins: wins})
-		}
+		groups[i].Points = empiricalMarketPoints(values, marketQuantiles[:])
 	}
 	return groups, nil
+}
+
+// empiricalMarketPoints is shared by the original context-only CDF
+// and the floor-conditioned market. The quantile grid is fixed by contract.
+func empiricalMarketPoints(values []auction.Price, quantiles []int) []MarketPoint {
+	sort.Slice(values, func(i, j int) bool { return values[i] < values[j] })
+	points := make([]MarketPoint, 0, len(quantiles))
+	for _, q := range quantiles {
+		price := values[(q*len(values)+99)/100-1]
+		wins := sort.Search(len(values), func(i int) bool { return values[i] > price })
+		points = append(points, MarketPoint{Quantile: q, Price: price, Wins: wins})
+	}
+	return points
 }
 
 func evaluateMarket(cfg Config, scenario []fixture, model BidModel, market []MarketGroup, q int) (Result, error) {

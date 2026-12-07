@@ -26,6 +26,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	flags.StringVar(&cfg.ScenarioVersion, "scenario-version", "", "scenario version (default rtb-sim/v1; opt-in rtb-sim/v2)")
 	marketValidationSeed := flags.String("market-validation-seed", "", "select market quantile on a distinct validation seed")
 	marketEvalSeed := flags.String("market-eval-seed", "", "evaluate the frozen market policy on a distinct holdout seed (v2 only)")
+	budgetWeighted := flags.Bool("budget-weighted", false, "evaluate validation-selected shadow price and conditional market (v2 only)")
 	calibratedDecision := flags.Bool("calibrated-decision", false, "evaluate calibrated RTB response and historical-market surplus policy (v2 only)")
 	marketSurplus := flags.Bool("market-surplus", false, "evaluate historical win probability and expected-surplus bidding (v2 only)")
 	bidEvalSeed := flags.String("bid-eval-seed", "", "run learned bidding and prefix pacing on an independent seed (v2 only)")
@@ -65,8 +66,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if err == nil {
 			report, err = simulator.BuildDatasetFromReport(source, simulator.Strategy(*datasetStrategy))
 		}
-	} else if *marketValidationSeed != "" || *marketEvalSeed != "" || *marketSurplus || *calibratedDecision {
-		if *marketSurplus && *calibratedDecision || *marketValidationSeed == "" || *marketEvalSeed == "" || *bidEvalSeed != "" || *holdoutSeed != "" || *datasetStrategy != "" {
+	} else if *marketValidationSeed != "" || *marketEvalSeed != "" || *marketSurplus || *calibratedDecision || *budgetWeighted {
+		if (*marketSurplus && *calibratedDecision) || (*budgetWeighted && (*marketSurplus || *calibratedDecision)) || *marketValidationSeed == "" || *marketEvalSeed == "" || *bidEvalSeed != "" || *holdoutSeed != "" || *datasetStrategy != "" {
 			fmt.Fprintln(stderr, "market experiment requires both seeds and excludes other experiment/export modes")
 			return 2
 		}
@@ -76,7 +77,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "invalid market validation or evaluation seed")
 			return 2
 		}
-		if *calibratedDecision {
+		if *budgetWeighted {
+			report, err = predict.RunRTBBudgetExperiment(cfg, validation, evaluation)
+		} else if *calibratedDecision {
 			report, err = predict.RunRTBDecisionExperiment(cfg, validation, evaluation)
 		} else if *marketSurplus {
 			report, err = simulator.RunMarketSurplusExperiment(cfg, validation, evaluation)

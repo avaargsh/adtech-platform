@@ -1,0 +1,120 @@
+package simulator
+
+import (
+	"reflect"
+	"testing"
+
+	"github.com/avaargsh/adtech-platform/internal/auction"
+)
+
+func TestWeightedSurplusCostAndFloor(t *testing.T) {
+	g := MarketGroup{Context: ObservableContext{Placement: "banner", Device: "mobile"}, Observations: 10,
+		Points: []MarketPoint{{Quantile: 20, Price: 10, Wins: 2}, {Quantile: 50, Price: 25, Wins: 5}, {Quantile: 100, Price: 50, Wins: 10}}}
+	// With cost=1, 50 wins; with cost=2, 25 wins; floor 26 then
+	// excludes 25 and the remaining price has zero weighted utility.
+	for _, c := range []struct {
+		weight      int64
+		floor, want auction.Price
+	}{
+		{10_000, 0, 50}, {20_000, 0, 25}, {20_000, 26, 0}, {1280000, 0, 0},
+	} {
+		s, err := chooseWeightedSurplusBidAtFloor(100, g, c.floor, c.weight)
+		if err != nil || s.Price != c.want {
+			t.Fatalf("cost/floor %+v: %+v %v", c, s, err)
+		}
+		if s.Price > 0 {
+			// Report economic surplus, not the penalized selection objective.
+			for _, p := range g.Points {
+				if p.Price == s.Price && (100-int64(p.Price))*int64(p.Wins)/10 != s.ExpectedSurplusNano {
+					t.Fatal("misreported surplus")
+				}
+			}
+		}
+	}
+	for _, invalid := range []int64{-1, 9999, MaxCostWeightBPS + 1} {
+		if _, err := chooseWeightedSurplusBidAtFloor(100, g, 0, invalid); err == nil {
+			t.Fatal("invalid cost weight accepted")
+		}
+	}
+	g.Points = []MarketPoint{{Quantile: 100, Price: auction.Price(MaxConversionValueNano - 1), Wins: 10}}
+	for _, weight := range []int64{10_000, MaxCostWeightBPS} {
+		s, err := chooseWeightedSurplusBidAtFloor(MaxConversionValueNano, g, 0, weight)
+		if err != nil || (weight == 10_000 && s.ExpectedSurplusNano != 1) || (weight == MaxCostWeightBPS && s.Price != 0) {
+			t.Fatalf("large bound failed: %+v %v", s, err)
+		}
+	}
+}
+
+func TestConditionalMarketBandsAndTrainingPrefix(t *testing.T) {
+	for _, c := range []struct {
+		floor auction.Price
+		want  int
+	}{{-1, -1}, {0, 0}, {299999, 0}, {300000, 1}, {499999, 1}, {500000, 2}, {699999, 2}, {700000, 3}, {900000, 3}} {
+		if floorBand(c.floor) != c.want {
+			t.Fatal("incorrect floor band", c)
+		}
+	}
+	cfg := DefaultConfig()
+	cfg.ScenarioVersion = ContextVersion
+	cfg.Requests = 5000
+	s, _, _, err := scenarioForConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := cfg.Requests * 3 / 5
+	groups, err := fitConditionalMarket(s[:n])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(groups) != 24 {
+		t.Fatalf("expected 24 context/floor groups, got %d", len(groups))
+	}
+	count := 0
+	for _, g := range groups {
+		count += g.Observations
+		if len(g.Points) != 20 || g.Points[len(g.Points)-1].Wins != g.Observations {
+			t.Fatal("incomplete empirical curve")
+		}
+		for _, p := range g.Points {
+			if p.Price < g.FloorMin {
+				t.Fatal("threshold below historical floor band")
+			}
+		}
+	}
+	if count != n {
+		t.Fatal("market not fitted on all train rows")
+	}
+	for i := n; i < len(s); i++ {
+		s[i].Traffic.Context = nil
+		s[i].Traffic.Market = nil
+		s[i].Traffic.FloorMicroCPM = -1
+	}
+	again, err := fitConditionalMarket(s[:n])
+	if err != nil || !reflect.DeepEqual(groups, again) {
+		t.Fatal("nontraining data changed market", err)
+	}
+	if _, err := fitConditionalMarket(s[:1]); err == nil {
+		t.Fatal("sparse market accepted")
+	}
+	for _, f := range s[:n] {
+		g, err := conditionalMarketGroup(groups, f.Traffic)
+		if err != nil || g.Context != *f.Traffic.Context {
+			t.Fatal("bad lookup", err)
+		}
+	}
+}
+
+func TestWeightSelectionDeterministicConversionSpendTie(t *testing.T) {
+	input := []BudgetWeightCandidate{
+		{CostWeightBPS: 20000, Summary: Summary{Conversions: 12, SpendNano: 99}},
+		{CostWeightBPS: 10000, Summary: Summary{Conversions: 12, SpendNano: 99}},
+		{CostWeightBPS: 40000, Summary: Summary{Conversions: 12, SpendNano: 98}},
+		{CostWeightBPS: 80000, Summary: Summary{Conversions: 11, SpendNano: 90}},
+	}
+	if selectCostWeight(input) != 2 {
+		t.Fatal("must select max conversions then lower spend")
+	}
+	if selectCostWeight(input[:2]) != 1 {
+		t.Fatal("must prefer lower weight on exact tie")
+	}
+}
