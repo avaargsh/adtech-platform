@@ -60,6 +60,19 @@ echo "Observed source ACK blocked after committed downstream receipt"
 kill -KILL "$publisher_pid"
 if wait "$publisher_pid"; then echo 'publisher unexpectedly exited successfully' >&2; exit 1; fi
 publisher_pid=
+# A dead client is not proof that its server-side transaction rolled back.
+# Observe the exact blocked ACK backend and terminate it if it survived SIGKILL,
+# while the source row is still locked. This makes the pre-commit fault boundary
+# deterministic; this case injects both process and (if needed) session loss.
+ack_backend=$(sql "SELECT w.pid FROM pg_stat_activity w JOIN pg_stat_activity h ON h.pid=ANY(pg_blocking_pids(w.pid)) WHERE h.application_name='outbox-source-holder' AND w.usename='adtech_outbox_test' AND w.query LIKE '%ack_billing_outbox%' AND w.wait_event_type='Lock'")
+if [[ -n "$ack_backend" ]]; then
+ [[ "$ack_backend" =~ ^[0-9]+$ ]]
+ sql "SELECT pg_terminate_backend($ack_backend,5000)" | grep -x t
+ poll "SELECT NOT EXISTS(SELECT 1 FROM pg_stat_activity WHERE pid=$ack_backend)"
+ echo "Injected source ACK backend termination before row unlock"
+fi
+# Reconfirm no ACK waiter remains before permitting any source mutation.
+poll "SELECT NOT EXISTS(SELECT 1 FROM pg_stat_activity w JOIN pg_stat_activity h ON h.pid=ANY(pg_blocking_pids(w.pid)) WHERE h.application_name='outbox-source-holder' AND w.usename='adtech_outbox_test' AND w.query LIKE '%ack_billing_outbox%')"
 printf 'COMMIT;\n\\q\n' >&3
 exec 3>&-
 wait "$holder_pid"; holder_pid=
@@ -74,4 +87,4 @@ poll "SELECT lease_until<=clock_timestamp() FROM adtech_budget.billing_outbox WH
 [[ "$(sql "SELECT attempts FROM adtech_budget.billing_outbox WHERE tenant_id='$tenant' AND event_id='e'")" == 2 ]]
 [[ "$(sql "SELECT reserved_nano||':'||consumed_nano FROM adtech_budget.account WHERE tenant_id='$tenant'")" == 0:101 ]]
 [[ "$(sql "SELECT count(*) FROM adtech_budget.reconciliation_violations")" == 0 ]]
-echo "PASS: actual publisher SIGKILL after durable inbox commit, lease recovery, one receipt and zero financial drift"
+echo "PASS: actual publisher SIGKILL and confirmed pre-commit ACK session loss, lease recovery, one receipt and zero financial drift"
