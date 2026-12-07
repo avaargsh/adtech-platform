@@ -173,3 +173,11 @@ jobs:
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.auction_decision WHERE tenant_id='decision-race'" | grep -x 1
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reservation WHERE tenant_id='decision-race'" | grep -x 0
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
+      - name: Verify Go decision repository using restricted PostgreSQL login
+        env:
+          ADTECH_PG_TRADER_DSN: postgres://adtech_go_trader:test-only@localhost:5432/adtech_test?sslmode=disable
+        run: |
+          go test -count=1 -v ./internal/decision
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.auction_decision WHERE tenant_id='decision-go'" | grep -x 2
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reservation WHERE tenant_id='decision-go'" | grep -x 0
+          psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
