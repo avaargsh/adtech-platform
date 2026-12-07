@@ -61,3 +61,31 @@ fail explicitly. Splits are by synthetic request order, not independent
 holdout seeds or production event time. Selection bias remains; results are
 synthetic offline diagnostics rather than estimates of counterfactual profit,
 real traffic, or deployment readiness.
+
+### Validation-only Platt calibration with independent RTB holdouts
+
+```sh
+go run ./cmd/ad-predict -mode rtb-benchmark -rtb-source rtb.json \
+  -rtb-strategy fixed-v1 -holdout-seeds 43,44,45 > rtb-benchmark.json
+```
+
+The benchmark (`rtb-frozen-holdouts/v1`) verifies the same source report,
+fits LR on observed labels in its train split, and fits Platt on the
+validation split only. The source test partition enters neither fitting
+nor evaluation. Both weights and calibration are frozen before generating
+2–8 explicitly supplied independent seeds. Each seed uses the source's
+configuration (except seed) and the same selected behavior strategy.
+All its observed impressions/clicks are evaluated; its internal split
+summaries are coverage records, not fitting partitions.
+
+Per-seed raw, calibrated and train-prevalence comparisons include AUC,
+LogLoss, Brier and ECE for CTR, conditional CVR and joint conversion.
+Joint calibrated probability is the product of the two calibrated
+conditional probabilities. Aggregates report equal-weight per-seed mean,
+population standard deviation and min/max; they are not pooled estimates.
+Duplicate/source seeds, replay mismatch, empty and one-class fitting or
+evaluation observations fail explicitly. The model, calibration parameters,
+sample counts, scenario/source digests and policy are recorded. This
+benchmark is not a deployment artifact, and calibration is not guaranteed
+to improve any particular metric. Synthetic observed-policy results do
+not establish counterfactual performance, efficacy or production serving.
