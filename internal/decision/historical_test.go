@@ -21,6 +21,14 @@ func TestHistoricalReaderValidation(t *testing.T) {
 	if version, found, err := (&HistoricalReader{}).Lookup(ctx, HistoricalRequest{}); version != "" || found || err == nil { t.Fatal("zero-value reader accepted") }
 }
 
+func TestRuntimeDigestGrammar(t *testing.T) {
+	good := "runtime-sha256:" + strings.Repeat("a0", 32)
+	if !validRuntimeDigest(good) { t.Fatal("canonical digest rejected") }
+	for _, bad := range []string{"", "cfg1", good+" ", good[:len(good)-1], strings.ToUpper(good), "runtime-sha256:"+strings.Repeat("g",64)} {
+		if validRuntimeDigest(bad) { t.Fatal("noncanonical runtime identity accepted") }
+	}
+}
+
 func TestPostgresHistoricalRuntimeReader(t *testing.T) {
 	if os.Getenv("ADTECH_HISTORICAL_READER_TEST") != "1" { t.Skip("explicit disposable source database required") }
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

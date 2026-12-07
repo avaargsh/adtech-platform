@@ -186,6 +186,8 @@ func testPostgresRegisteredPolicyRuntime(t *testing.T, decisionLookup bool) {
 		// The fixture above verifies persisted state, but the recovery API is
 		// given only normalized request identity and two restricted readers.
 		sourceReaderDB := open("ADTECH_HISTORICAL_READER_DSN")
+		var readerDatabase string
+		if err:=sourceReaderDB.QueryRowContext(ctx,"SELECT current_database()").Scan(&readerDatabase);err!=nil||readerDatabase!=sourceDatabase{t.Fatalf("historical reader source database mismatch: %v",err)}
 		history, err := decision.NewHistoricalReader(sourceReaderDB)
 		if err != nil { t.Fatal(err) }
 		request := decision.HistoricalRequest{TenantID:tenant,AuctionID:"a",ImpressionID:"i",Auction:auction.Request{Currency:"USD",Floor:1}}
