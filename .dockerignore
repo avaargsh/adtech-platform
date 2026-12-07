@@ -14,3 +14,6 @@ cmd/adtech-demo/legacy_policy.go
 **/*.pem
 **/*.key
 **/__pycache__
+# Offline campaign authoring is not part of the serving image.
+cmd/adtech-campaign-compile/
+internal/campaign/
