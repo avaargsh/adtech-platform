@@ -24,11 +24,11 @@ func TestCalibratedArtifactRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := EncodeArtifact(a)
+	raw, err := EncodeCalibratedArtifact(a)
 	if err != nil {
 		t.Fatal(err)
 	}
-	loaded, err := DecodeArtifact(raw)
+	loaded, err := DecodeCalibratedArtifact(raw)
 	if err != nil || loaded != a {
 		t.Fatal("calibrated artifact round trip", err)
 	}
