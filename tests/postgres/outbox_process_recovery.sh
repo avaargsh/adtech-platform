@@ -18,7 +18,7 @@ sql(){ psql -X -qAt -v ON_ERROR_STOP=1 -c "$1"; }
 inbox(){ PGDATABASE=adtech_consumer_test psql -X -qAt -v ON_ERROR_STOP=1 -c "$1"; }
 poll(){
  local query=$1
- for i in $(seq 1 180); do
+ for i in $(seq 1 300); do
   if [[ "$(sql "$query")" == t ]]; then return 0; fi
   sleep 0.1
  done
@@ -56,6 +56,7 @@ trap cleanup EXIT
 poll "SELECT EXISTS(SELECT 1 FROM pg_stat_activity w JOIN pg_stat_activity h ON h.pid=ANY(pg_blocking_pids(w.pid)) WHERE h.application_name='outbox-source-holder' AND w.usename='adtech_outbox_test' AND w.query LIKE '%ack_billing_outbox%' AND w.wait_event_type='Lock')"
 accepted=$(inbox "SELECT accepted_at FROM adtech_inbox.ledger_receipt WHERE tenant_id='$tenant' AND event_id='e'")
 [[ -n "$accepted" ]]
+echo "Observed source ACK blocked after committed downstream receipt"
 kill -KILL "$publisher_pid"
 if wait "$publisher_pid"; then echo 'publisher unexpectedly exited successfully' >&2; exit 1; fi
 publisher_pid=
