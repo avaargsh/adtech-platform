@@ -212,3 +212,9 @@ jobs:
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.delivery_authorization WHERE tenant_id='delivery-race'" | grep -x 1
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT reserved_nano FROM adtech_budget.account WHERE tenant_id='delivery-race'" | grep -x 100
           psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM adtech_budget.reconciliation_violations" | grep -x 0
+      - name: Verify expired authorization reclamation and role isolation
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f migrations/0008_authorization_reclaim.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/postgres/authorization_reclaim.sql
+      - name: Race expiry reclamation against legacy billing
+        run: bash tests/postgres/authorization_reclaim_race.sh
