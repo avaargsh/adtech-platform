@@ -66,3 +66,26 @@ func TestUnknownFeatureRejected(t *testing.T) {
 		t.Fatal("unknown category accepted")
 	}
 }
+
+func TestRunRejectsInconsistentDatasetProvenance(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		change func(*contextdata.Dataset)
+	}{
+		{"config seed", func(d *contextdata.Dataset) { d.Config.TestSeed++ }},
+		{"config count", func(d *contextdata.Dataset) { d.Config.TrainRows++ }},
+		{"summary click", func(d *contextdata.Dataset) { d.Splits[1].Clicks++ }},
+		{"summary conversion", func(d *contextdata.Dataset) { d.Splits[2].Conversions++ }},
+		{"wrong row identity", func(d *contextdata.Dataset) { d.Splits[0].Rows[0].ID = "foreign-row" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ds, err := contextdata.Generate(contextdata.DefaultConfig())
+			if err != nil { t.Fatal(err) }
+			tc.change(&ds)
+			got, err := Run(ds)
+			if err == nil || !reflect.DeepEqual(got, Report{}) {
+				t.Fatalf("invalid provenance accepted or partial report returned: %v", err)
+			}
+		})
+	}
+}
