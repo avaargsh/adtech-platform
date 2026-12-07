@@ -1,6 +1,10 @@
 package predict
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
 	"math"
 
 	"github.com/avaargsh/adtech-platform/algorithms/contextdata"
@@ -51,10 +55,26 @@ type CalibrationTask struct {
 }
 
 type CalibrationReport struct {
-	Version string             `json:"version"`
-	Config  contextdata.Config `json:"config"`
-	CTR     CalibrationTask    `json:"ctr"`
-	CVR     CalibrationTask    `json:"conditional_cvr"`
+	Version     string             `json:"version"`
+	Config      contextdata.Config `json:"config"`
+	ModelSHA256 string             `json:"model_sha256"`
+	CTR         CalibrationTask    `json:"ctr"`
+	CVR         CalibrationTask    `json:"conditional_cvr"`
+}
+
+func modelFingerprint(version string, config contextdata.Config, ctr, cvr Model) (string, error) {
+	payload := struct {
+		Version string             `json:"version"`
+		Config  contextdata.Config `json:"config"`
+		CTR     Model              `json:"ctr"`
+		CVR     Model              `json:"conditional_cvr"`
+	}{version, config, ctr, cvr}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return "", fmt.Errorf("encode model fingerprint: %w", err)
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 func predictions(m Model, rows []contextdata.Row, cvr bool) ([]float64, []bool, error) {
@@ -77,7 +97,11 @@ func Calibrate(ds contextdata.Dataset) (CalibrationReport, error) {
 	if err != nil {
 		return CalibrationReport{}, err
 	}
-	out := CalibrationReport{Version: CalibrationVersion, Config: ds.Config}
+	fingerprint, err := modelFingerprint(r.Version, r.Config, r.CTR.Model, r.CVR.Model)
+	if err != nil {
+		return CalibrationReport{}, err
+	}
+	out := CalibrationReport{Version: CalibrationVersion, Config: ds.Config, ModelSHA256: fingerprint}
 	for i, task := range []*CalibrationTask{&out.CTR, &out.CVR} {
 		m := r.CTR.Model
 		if i == 1 {
