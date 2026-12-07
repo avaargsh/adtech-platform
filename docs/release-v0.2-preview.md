@@ -116,6 +116,8 @@ should be investigated from logs; never delete a valuable volume.
   commit. Mark as synthetic preview; do not claim production readiness.
 
 Initial integration candidate: #74 `8c8ddeb2b8a42368a7f2fb4ffb8bf68245b5f7e1`.
-Its Go, smoke and Compose workflows passed at the time of drafting; combined
-PG acceptance was still running. All checklist entries are deliberately
-unchecked until verified on the final release commit.
+All four exact-head workflows subsequently passed, including [combined PG15/16
+acceptance](https://github.com/avaargsh/adtech-platform/actions/runs/47756598522).
+PR #74 was merged to main at `911c32942ead6bc7b7128c96b1ea77c581ce434b`.
+Final main push CI and release approval must still be verified; the checklist
+remains deliberately unchecked until the final release commit is confirmed.
