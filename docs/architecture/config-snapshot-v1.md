@@ -207,6 +207,29 @@ reservation (101 synthetic nano), no billing and zero reconciliation drift.
 This is in-process reconstruction, not evidence of registry persistence,
 server restart, rollout/activation, remote secret service, or live spend.
 
+## Persisted historical runtime preparation (combined candidate)
+
+`PrepareRegisteredPolicyRuntime` accepts only an independently trusted
+tenant, exact historical runtime digest, restricted runtime registry reader,
+and credential resolver. It restores the immutable manifest/projection pair
+before resolving the named revision and delegates to the existing prepared
+runtime builder. Missing, wrong-tenant, noncanonical, or inaccessible
+records fail closed without resolving credentials. It never follows a
+desired pointer, substitutes a newer revision, or starts serving.
+
+The combined PG15/16 gate uses distinct disposable control and source DBs:
+publish/reconcile two exact registered generations, issue a synthetic
+auction under the first runtime, reject the second runtime for the existing
+decision before DSP, close the original registry-reader pool, and use the
+decision's recorded digest plus a new restricted registry reader to prepare
+the first runtime again. Assert the same authorization, one DSP call, one
+reservation, no billing and zero financial drift. The fixture reads the
+decision with an administrator query; it does not implement a production
+decision lookup or gateway dispatch. No actual process restart, real secret
+provider, durable retry router, worker ACK, serving cutover, live traffic,
+or production migration is implied. The caller remains responsible for
+tenant authorization, source database identity and lifecycle fencing.
+
 ## Confirmed-generation runtime preparation (AD-CFG-005d)
 
 The staged loader `PrepareConfirmedPolicyRuntime` joins the persistent
