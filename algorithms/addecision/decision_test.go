@@ -32,7 +32,7 @@ func TestProposeUsesCalibratedProbabilities(t *testing.T) {
 	a := calibratedFixture(t)
 	c := Candidate{ID: "ad-1", Context: predict.Context{"mobile", "feed", "grocery"},
 		ConversionValueNano: 1_000_000_000, MaxBidMicroCPM: 1_000_000_000_000,
-		RemainingNano: 1_000_000_000_000, FloorMicroCPM: 1}
+		RemainingNano: 1_000_000_000_000, FloorMicroCPM: 1, ShadingBPS: 10000}
 	got, err := Propose(a, c)
 	if err != nil {
 		t.Fatal(err)
@@ -53,7 +53,7 @@ func TestRankStableAndEligibilityFirst(t *testing.T) {
 		ConversionValueNano: 1_000_000_000, MaxBidMicroCPM: 1_000_000_000_000,
 		RemainingNano: 1_000_000_000_000, FloorMicroCPM: 1}
 	items := []Candidate{
-		{ID: "z-small", Context: base.Context, ConversionValueNano: 100_000, MaxBidMicroCPM: base.MaxBidMicroCPM, RemainingNano: base.RemainingNano, FloorMicroCPM: 1},
+		{ID: "z-small", Context: base.Context, ConversionValueNano: 100_000, MaxBidMicroCPM: base.MaxBidMicroCPM, RemainingNano: base.RemainingNano, FloorMicroCPM: 1, ShadingBPS: 10000},
 		{ID: "blocked", Context: base.Context, ConversionValueNano: 1_000_000_000, MaxBidMicroCPM: base.MaxBidMicroCPM, RemainingNano: 0, FloorMicroCPM: 1},
 		{ID: "a-large", Context: base.Context, ConversionValueNano: 1_000_000_000, MaxBidMicroCPM: base.MaxBidMicroCPM, RemainingNano: base.RemainingNano, FloorMicroCPM: 1},
 		{ID: "b-large", Context: base.Context, ConversionValueNano: 1_000_000_000, MaxBidMicroCPM: base.MaxBidMicroCPM, RemainingNano: base.RemainingNano, FloorMicroCPM: 1},
@@ -78,7 +78,7 @@ func TestRankStableAndEligibilityFirst(t *testing.T) {
 	}
 }
 
-func TestRankRejectsInvalidCandidatesWithoutPartialResult(t *testing.T) {
+func TestShadingAndFloorAreConservative(t *testing.T) {\n\ta := calibratedFixture(t)\n\tbase := Candidate{ID: "shade", Context: predict.Context{"mobile", "feed", "grocery"}, ConversionValueNano: 1_000_000_000, MaxBidMicroCPM: 1_000_000_000_000, RemainingNano: 1_000_000_000_000, FloorMicroCPM: 1, ShadingBPS: 5000}\n\tshaded, err := Propose(a, base)\n\tif err != nil || shaded.Decision.Reason != Eligible { t.Fatal(shaded, err) }\n\tbase.FloorMicroCPM = shaded.Decision.BidMicroCPM + 1\n\tblocked, err := Propose(a, base)\n\tif err != nil || blocked.Decision.Reason != BelowFloor || blocked.Decision.BidMicroCPM != 0 { t.Fatal("floor must not raise bid", blocked, err) }\n}\n\nfunc TestRankRejectsInvalidCandidatesWithoutPartialResult(t *testing.T) {
 	a := calibratedFixture(t)
 	base := Candidate{ID: "one", Context: predict.Context{"mobile", "feed", "grocery"},
 		ConversionValueNano: 1000, MaxBidMicroCPM: 1000, RemainingNano: 1000, FloorMicroCPM: 1}
