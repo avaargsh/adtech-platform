@@ -24,7 +24,11 @@ type Artifact struct {
 	CVR            Model              `json:"conditional_cvr"`
 }
 
-type Context struct{ Device, Placement, Category string }
+type Context struct {
+	Device string `json:"device"`
+	Placement string `json:"placement"`
+	Category string `json:"category"`
+}
 type Scores struct {
 	CTR   float64 `json:"pctr"`
 	CVR   float64 `json:"pcvr_given_click"`
