@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/avaargsh/adtech-platform/internal/decision"
 	"github.com/avaargsh/adtech-platform/internal/demand"
 	"github.com/avaargsh/adtech-platform/internal/policyservice"
 )
@@ -24,6 +25,18 @@ func NewPolicyDelivery(engine *demand.Engine,limit int,funds ReservationStore,de
 	if authorizer==nil{return nil,errors.New("policy authorizer required")}
 	g,err:=NewDurable(engine,limit,funds,decisions,routes,tenant,version,timeout)
 	if err!=nil{return nil,err}
+	g.durable.authorizer=authorizer
+	return g,nil
+}
+
+// NewFencedPolicyDelivery is an explicit synthetic source-fenced auction entry.
+// It does not project epochs, authenticate workers or replace the control gate.
+// It has no legacy decision writer: a claim must precede demand fan-out.
+func NewFencedPolicyDelivery(engine *demand.Engine,limit int,funds ReservationStore,first *decision.FencedStore,authorizer PolicyAuthorizer,routes map[string]Route,tenant,version string,timeout time.Duration)(*Gateway,error){
+	if first==nil||authorizer==nil{return nil,errors.New("fenced decision and authorization authority required")}
+	g,err:=newDurable(engine,limit,funds,first,routes,tenant,version,timeout)
+	if err!=nil{return nil,err}
+	g.durable.first=first
 	g.durable.authorizer=authorizer
 	return g,nil
 }

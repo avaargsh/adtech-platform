@@ -66,6 +66,14 @@ def auction(base, aid, floor):
 
 
 def main():
+    # The default product binary must not dispatch to the historical,
+    # preceding-schema financial serving mode, even with a valid loopback.
+    legacy = subprocess.run(
+        [BINARY, "-mode", "legacy-policy", "-listen", "127.0.0.1:0"],
+        capture_output=True, timeout=5,
+    )
+    assert legacy.returncode != 0 and b'unknown mode "legacy-policy"' in legacy.stderr, legacy.stderr
+    print("PASS: prior-schema policy is absent from the product CLI")
     with tempfile.TemporaryDirectory(prefix="adtech-smoke-") as directory:
         try:
             dsp, endpoint = start(directory, "mock-dsp", "-price", "1.234567")

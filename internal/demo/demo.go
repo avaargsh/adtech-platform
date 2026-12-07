@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	"github.com/avaargsh/adtech-platform/internal/adapters/httpdsp"
@@ -59,14 +61,28 @@ func MockDSP(currency, decimal string) (http.Handler, error) {
 	price, err := rtbprice.ParseCPM(json.RawMessage(decimal))
 	if err != nil || price <= 0 { return nil, errors.New("invalid mock CPM") }
 	if _, _, err := auction.Clear(auction.Request{Currency: currency}, nil); err != nil { return nil, err }
+	// Process-local evidence for disposable lifecycle tests. Count every POST
+	// reaching /bid, including malformed/no-bid requests, not only winners.
+	var bidRequests atomic.Uint64
 	m := http.NewServeMux()
 	m.HandleFunc("/healthz", health)
+	m.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+		_, _ = fmt.Fprintf(w, "# TYPE adtech_mock_dsp_bid_requests_total counter\nadtech_mock_dsp_bid_requests_total %d\n", bidRequests.Load())
+	})
 	m.HandleFunc("/bid", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", "POST")
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
+		bidRequests.Add(1)
 		media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if err != nil || media != "application/json" {
 			http.Error(w, "unsupported media type", http.StatusUnsupportedMediaType)

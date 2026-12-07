@@ -3,8 +3,10 @@ package demo
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -63,4 +65,39 @@ func TestListenAddressIsLoopbackOnly(t *testing.T){
 	for _,addr:=range []string{"127.0.0.1:8080","[::1]:8080"}{
 		if err:=ValidateListen(addr);err!=nil {t.Fatalf("rejected %s: %v",addr,err)}
 	}
+}
+
+func TestMockDSPBidRequestCount(t *testing.T) {
+	h, err := MockDSP("USD", "0.000101")
+	if err != nil { t.Fatal(err) }
+	request := func(method, path, media, body string, want int) string {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("Content-Type", media)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want { t.Fatalf("%s %s: status=%d want=%d", method, path, w.Code, want) }
+		return w.Body.String()
+	}
+	count := func(want uint64) {
+		t.Helper()
+		got := request(http.MethodGet, "/metrics", "", "", http.StatusOK)
+		line := fmt.Sprintf("adtech_mock_dsp_bid_requests_total %d\n", want)
+		if !strings.HasSuffix(got, line) { t.Fatalf("unexpected mock counter: %q", got) }
+	}
+	count(0)
+	request(http.MethodGet, "/healthz", "", "", http.StatusOK)
+	request(http.MethodGet, "/bid", "", "", http.StatusMethodNotAllowed)
+	request(http.MethodPost, "/metrics", "", "", http.StatusMethodNotAllowed)
+	count(0)
+	request(http.MethodPost, "/bid", "text/plain", "bad", http.StatusUnsupportedMediaType)
+	request(http.MethodPost, "/bid", "application/json", "{}", http.StatusBadRequest)
+	request(http.MethodPost, "/bid", "application/json", `{"auction_id":"a","impression_id":"i","currency":"USD","floor_micro_cpm":102}`, http.StatusNoContent)
+	request(http.MethodPost, "/bid", "application/json", `{"auction_id":"a","impression_id":"i","currency":"USD","floor_micro_cpm":0}`, http.StatusOK)
+	count(4)
+	other, err := MockDSP("USD", "0.000101")
+	if err != nil { t.Fatal(err) }
+	w := httptest.NewRecorder()
+	other.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if !strings.HasSuffix(w.Body.String(), "adtech_mock_dsp_bid_requests_total 0\n") { t.Fatal("counter leaked across handlers") }
 }

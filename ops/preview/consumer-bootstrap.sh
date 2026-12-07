@@ -1,7 +1,22 @@
 #!/bin/bash
 set -euo pipefail
-[[ "$ADTECH_INBOX_PASSWORD" =~ ^[a-f0-9]{64}$ ]]
-psql -X -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" -f /consumer/0001_ledger_inbox.sql
+# The consumer has its own exact schema contract; never apply a source
+# migration tree or silently ignore an unexpected downstream migration.
+expected=0001_ledger_inbox.sql
+actual=(/consumer/*.sql)
+if [[ "${#actual[@]}" -ne 1 ]]; then
+  printf 'Preview consumer migration count mismatch: expected 1, found %d\n' "${#actual[@]}" >&2
+  exit 1
+fi
+if [[ ! -f "/consumer/$expected" ]]; then
+  printf 'Missing required preview consumer migration: %s\n' "$expected" >&2
+  exit 1
+fi
+if [[ ! "${ADTECH_INBOX_PASSWORD:-}" =~ ^[a-f0-9]{64}$ ]]; then
+  printf 'Missing or invalid preview consumer credential: ADTECH_INBOX_PASSWORD\n' >&2
+  exit 1
+fi
+psql -X -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" -f "/consumer/$expected"
 psql -X -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" -v inbox="$ADTECH_INBOX_PASSWORD" <<'SQL'
 BEGIN;
 CREATE ROLE preview_inbox LOGIN PASSWORD :'inbox' IN ROLE adtech_inbox_consumer;
