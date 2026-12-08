@@ -256,6 +256,29 @@ func TestGatedBudgetStressOnlyTouchesHoldout(t *testing.T) {
 			if c.Spec.Name == "feedback-delay-100" && !reflect.DeepEqual(c.Fixed, d.SelectedEvaluation) {
 				t.Fatal("observation delay affected fixed policy")
 			}
+			if (c.DelayCompensation != nil) != (c.Spec.FeedbackDelayRequests > 0) {
+				t.Fatal("compensation presence differs from delay", c.Spec.Name)
+			}
+			if comp := c.DelayCompensation; comp != nil {
+				aligned := comp.Aligned.Feedback
+				if comp.Version != simulator.BudgetDelayCompensationVersion ||
+					aligned.Result.Summary.SpendNano+aligned.Result.Summary.RemainingNano != cfg.BudgetNano ||
+					aligned.Result.Summary.RemainingNano < 0 || aligned.Result.QuarterSpendNano > cfg.BudgetNano/4 ||
+					aligned.MaxWeightStepBPS > s.FrozenBoundedConfig.MaxStepBPS ||
+					aligned.WeightChanges > (cfg.Requests-1)/s.FrozenBoundedConfig.IntervalRequests ||
+					comp.AlignedVsDelayed.Comparable != (comp.AlignedVsDelayed.ConversionDelta != nil) ||
+					comp.AlignedVsZeroLag.Comparable != (comp.AlignedVsZeroLag.ConversionDelta != nil) {
+					t.Fatal("aligned policy escaped bound or comparison gate", c.Spec.Name)
+				}
+				if c.Spec.Name == "feedback-delay-100" && comp.ZeroLagSummary != d.Stability.Evaluation.Result.Summary {
+					t.Fatal("zero-lag reference differs from ordinary bounded")
+				}
+				if c.Spec.Name == "combined-late-price-and-delay" {
+					if comp.ZeroLagSummary != s.Cases[0].Bounded.Feedback.Result.Summary || c.ScenarioSHA256 != s.Cases[0].ScenarioSHA256 {
+						t.Fatal("combined delay used wrong zero-lag traffic")
+					}
+				}
+			}
 		}
 	}
 	ordinary, err := RunRTBGatedBudgetExperiment(cfg, 101, []uint64{701, 702}, 721, 841)

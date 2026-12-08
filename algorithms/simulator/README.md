@@ -690,3 +690,72 @@ additive `dual` field; the integrated full report SHA-256 is
 `9c0e9b8cfdc0e97902ff0036c0c1162dcf8fac604e6d9c972bc71bd381a72af3`.
 Without `-budget-stress`, the integrated 705/831 ordinary report is
 byte-identical to the dual-only report above.
+
+### Timestamp-aligned budget feedback (AD-ALG-010b)
+
+The earlier delayed controller receives spend through request prefix
+j = max(0, i-D), but compares it to the target through current prefix i.
+This treats the unobserved interval as a spend deficit and can saturate
+the multiplier at 1x even if actual spending is near target. The aligned
+candidate instead uses the **same observed prefix** for target and spend:
+
+```text
+j = max(0, completed_requests - delay_requests)
+observed_target = prefix_budget(total_budget, j, total_requests)
+desired = proportional_weight(anchor, gain, observed_target, observed_spend)
+weight = existing_bounded_update(current_request_index, desired)
+```
+
+No imputed or unobserved actual charges enter the controller. Update
+schedule, anchor, gain, rate limit, deadband, frozen response model and
+market are identical. The canonical actual-charge admission cap still
+applies at current prefix i+1. With no observation yet the target is
+zero and the controller stays at the anchor. This is timestamp alignment,
+not a predictive state observer or asynchronous financial settlement.
+
+In `-budget-stress` reports only, the two delayed cases now include
+`delay_compensation` (`observed-prefix-target/v1`): the aligned
+replay, same-transformed-traffic zero-lag summary, matched-spend
+comparisons and an explicit audit. The observation trace additionally
+records the exact historical target. The diagnostic reference and prior
+stress assessments remain unchanged; the ordinary report retains the
+upstream dual candidate. Historical stress JSON hashes predate the
+dual and alignment fields.
+
+The audit requires delayed, aligned and same-traffic zero-lag policies
+each attain at least 99% cap; spend be comparable to both references;
+aligned conversions strictly improve over delayed and retain >=95% of
+zero-lag conversions. No selection or serving authority follows. More
+weight changes than a saturated delayed controller can be expected;
+the same hard update interval and maximum step still apply.
+
+Executed the previous stress command with frozen policy-validation seed
+720 and fresh independent holdouts 851/852/853 (10,000 requests each,
+3B nano, 48x anchor, gain64, interval50, max step2x, deadband5 BPS);
+also static reference validation 721 / fresh holdout 854. No tuning on
+these outcomes.
+
+| Delay-only seed | Raw delayed conversions | Aligned conversions | Zero-lag conversions | Aligned utilization | Audit |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 851 | 210 | 393 | 397 | 99.41% | pass |
+| 852 | 197 | 363 | 367 | 99.93% | pass |
+| 853 | 183 | 324 | 325 | 99.32% | pass |
+| 854 (gain 0) | 385 | 385 | 385 | 99.91% | fail (tie) |
+
+All three active alignments pass the 1% spend gates against both
+references and retain 98.9%–99.7% of zero-lag conversions. Changes
+increase from 79–82 to 193–197; max adjacent step stays at 2x. This is
+recovery of synthetic efficiency, not fewer changes or general stability.
+In the combined late-price/delay case aligned utilization is only
+61.07–61.33% (active seeds); no audit passes, because all three
+references underdeliver. The same transformed zero-lag summary, not the
+unshocked ordinary run, is used for that audit. Static gain0 is unchanged
+and does not falsely pass. No budget overspend in any replay.
+
+Tests independently reconstruct all observed targets, charges, updates
+and trace checkpoints with lag 0, 1, 100 and the entire horizon; zero lag
+equals ordinary bounded policy, zero observations equal fixed anchor.
+The final seed 851 report repeated byte-for-byte:
+SHA-256 `a1848a198b67d4ebfb82e8376973f4c7113f4361b8ec62dc10481bec5726d666`.
+Market-support adaptation, unknown/variable delay, clock-based pacing,
+distributed observations and actual billing remain separate work.

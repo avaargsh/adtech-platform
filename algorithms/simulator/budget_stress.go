@@ -42,6 +42,7 @@ type StressObservationCheckpoint struct {
 	CompletedRequests       int   `json:"completed_requests"`
 	ObservedThroughRequests int   `json:"observed_through_requests"`
 	ObservedSpendNano       int64 `json:"observed_spend_nano"`
+	ObservedTargetNano      int64 `json:"observed_target_nano"`
 }
 
 type StressFeedbackResult struct {
@@ -60,6 +61,7 @@ type BudgetStressCase struct {
 	BoundedVsProportional SpendComparison           `json:"bounded_vs_proportional"`
 	BoundedVsFixed        SpendComparison           `json:"bounded_vs_fixed"`
 	Assessment            BudgetStabilityAssessment `json:"assessment"`
+	DelayCompensation     *BudgetDelayCompensation  `json:"delay_compensation,omitempty"`
 }
 
 type BudgetStressReport struct {
@@ -154,6 +156,7 @@ func summarizeStressFeedback(cfg Config, scenario []fixture, values []auction.Pr
 		through := max(0, checkpoint.CompletedRequests-delay)
 		out.ObservationTrace = append(out.ObservationTrace, StressObservationCheckpoint{
 			CompletedRequests: checkpoint.CompletedRequests, ObservedThroughRequests: through, ObservedSpendNano: lag.prefixes[through],
+			ObservedTargetNano: prefixBudget(cfg.BudgetNano, through, cfg.Requests),
 		})
 	}
 	return out, nil
@@ -196,6 +199,12 @@ func summarizeBudgetStress(cfg Config, scenario []fixture, values []auction.Pric
 		c.BoundedVsProportional = compareSpendAgainst(BudgetFeedbackPaced, ref.Result.Summary, stable.Result.Summary)
 		c.BoundedVsFixed = compareSpendAgainst(BudgetWeightedPaced, c.Fixed.Summary, stable.Result.Summary)
 		c.Assessment = assessStableFeedback(ref, stable)
+		if spec.FeedbackDelayRequests > 0 {
+			c.DelayCompensation, err = evaluateDelayCompensation(cfg, traffic, scores, frozen.Market, base, spec.FeedbackDelayRequests, bounded, c.Bounded)
+			if err != nil {
+				return nil, err
+			}
+		}
 		out.Cases = append(out.Cases, c)
 	}
 	return out, nil

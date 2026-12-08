@@ -93,5 +93,8 @@ func TestBudgetStressCLI(t *testing.T) {
 			c.Bounded.MaxUnobservedSpendNano != 0 {
 			t.Fatal("zero cap or unattained comparison violated", c.Spec.Name)
 		}
+		if comp := c.DelayCompensation; comp != nil && (comp.Assessment.Passed || comp.Aligned.Feedback.Result.Summary.SpendNano != 0) {
+			t.Fatal("zero cap falsely accepted delay compensation", c.Spec.Name)
+		}
 	}
 }

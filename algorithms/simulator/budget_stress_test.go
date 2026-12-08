@@ -164,7 +164,7 @@ func TestStressDelayedObservationCannotWeakenHardCap(t *testing.T) {
 		for i, cp := range got.ObservationTrace {
 			count := got.Feedback.Trace[i].CompletedRequests
 			through := max(0, count-delay)
-			if cp.CompletedRequests != count || cp.ObservedThroughRequests != through || cp.ObservedSpendNano != prefixes[through] {
+			if cp.CompletedRequests != count || cp.ObservedThroughRequests != through || cp.ObservedSpendNano != prefixes[through] || cp.ObservedTargetNano != prefixBudget(cfg.BudgetNano, through, cfg.Requests) {
 				t.Fatal("observation checkpoint mismatch", delay, i)
 			}
 		}
