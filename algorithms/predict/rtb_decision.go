@@ -2,7 +2,6 @@ package predict
 
 import (
 	"fmt"
-	"math"
 
 	"github.com/avaargsh/adtech-platform/algorithms/simulator"
 )
@@ -45,15 +44,7 @@ func RunRTBDecisionExperiment(cfg simulator.Config, validationSeed, evaluationSe
 	if err != nil {
 		return RTBDecisionExperiment{}, err
 	}
-	out.Market, err = simulator.RunScoredMarketSurplusExperiment(cfg, validationSeed, evaluationSeed, func(f simulator.PrebidFeatures) (int64, int64, error) {
-		s, err := a.Score(f)
-		if err != nil {
-			return 0, 0, err
-		}
-		// Match the existing conservative BPS quantization and bounded
-		// integer expected-value path, never round a bid upward.
-		return int64(math.Floor(s.CalibratedCTR * 10000)), int64(math.Floor(s.CalibratedCVR * 10000)), nil
-	})
+	out.Market, err = simulator.RunScoredMarketSurplusExperiment(cfg, validationSeed, evaluationSeed, calibratedScorer(a))
 	if err != nil {
 		return RTBDecisionExperiment{}, err
 	}

@@ -192,3 +192,407 @@ response evaluation reports identity and selected metrics without
 changing selection. Omitting selection seeds retains the original
 **ungated research diagnostic**, not a promotion or serving path. The gate
 is an offline experiment, not a signed artifact or real-money approval.
+
+## Budget-weighted conditional market (AD-ALG-009a)
+
+```sh
+go run ./cmd/rtb-sim -scenario-version rtb-sim/v2 -seed 42 -requests 10000 \
+  -budget-nano 3000000000 -market-validation-seed 101 -market-eval-seed 202 \
+  -budget-weighted
+```
+
+This is a fixed, validation-selected **shadow price** (cost multiplier), not
+an online adaptive controller or a solved global constrained optimum.
+For a prebid conversion value v, candidate price b and empirical win
+probability F(b|context, floor band), choose a positive maximum of
+F(b|context, floor band) * (v - lambda*b); ties choose lower price and then
+lower quantile. Actual expected surplus is reported without the multiplier.
+The multiplier is bounded 1x–128x and uses BPS integer arithmetic. The
+existing per-request prefix budget and remaining budget gates are unchanged.
+
+- Fit 24 market groups (2 devices x 3 placements x 4 fixed floor bands:
+  [0,300k), [300k,500k), [500k,700k), [700k,+inf)) on the 60% training
+  prefix only; retain 20 quantiles (5%, 10%, ..., 100%). Reject sparse groups.
+- The calibrated response model is shared with AD-ALG-008, frozen before
+  policy selection. The scorer sees only the typed prebid features.
+- Evaluate the fixed grid 1,2,4,8,12,16,24,32,48,64,96,128 on the validation
+  seed using independent equal budget caps, reusing the same prebid scores.
+  Choose highest observed conversions, then lower spend, then lower weight.
+- Freeze the selected weight and market digest before generating the holdout.
+  Compare with the existing scored surplus and market quantile policies.
+  Actual-spend comparisons remain fail-closed at the 1% tolerance.
+
+Executed synthetic evidence (training seed 42, validation seed 101, 10,000
+requests, 3,000,000,000 nano budget per policy; selection was 48x on validation,
+360 conversions, 2,793,808,060 nano spend):
+
+| Evaluation seed | Budget-weighted conversions | Weighted spend (nano) | Calibrated surplus conversions | Market quantile conversions |
+| --- | ---: | ---: | ---: | ---: |
+| 202 | 354 | 2765565832 | 153 | 181 |
+| 303 | 341 | 2759602210 | 142 | 175 |
+| 404 | 391 | 2793371881 | 164 | 207 |
+
+Conditional market SHA-256 remained
+`8d5f48df273dbdd0fc8f5ab34d1183b4f9598864b925af4121c3a29ab4705f12`
+for all three seeds. The new policy stayed within the cap and obtained more
+synthetic conversions, but spent 6.9–8.0% less than the baselines. All
+actual-spend comparison flags are false and conversion deltas are omitted.
+These are equal-cap results, not matched-spend performance claims. The
+combined change (floor conditioning, finer grid, and cost weight) is not
+an isolated causal effect of any one component. The benchmark still assumes
+fully observed synthetic market/response evidence, not production traffic.
+A dynamic feedback/pacing controller and matched-spend evaluation on fresh
+holdouts are follow-up work; no online admission or financial authority
+has changed.
+
+## Gated shadow price and causal budget feedback (AD-ALG-009b)
+
+```sh
+go run ./cmd/rtb-sim -scenario-version rtb-sim/v2 -seed 42 -requests 10000 \
+  -budget-nano 3000000000 -market-validation-seed 101 -market-eval-seed 804 \
+  -budget-weighted -calibration-selection-seeds 701,702 \
+  -budget-policy-validation-seed 703
+```
+
+The `rtb-gated-budget/v1` report requires five mutually exclusive provenance
+roles: training (42), response calibration (101), gate selection (701/702),
+budget policy validation (703), and final evaluation (804 etc.). The legacy
+`-market-validation-seed` flag denotes **response calibration** in this mode;
+both market quantile and budget controller selection use the separate
+`-budget-policy-validation-seed`. The gate and actual model/scorer are
+shared with AD-ALG-008; the prior ungated fixed-price experiment is retained
+as a research diagnostic. Missing, empty or overlapping seed roles fail.
+
+The existing 24-group conditional market and fixed shadow-price grid are
+unchanged. After choosing the fixed weight on policy validation, the
+feedback controller relaxes the multiplier using the prior settled prefix:
+
+- target = floor(budget * completed requests / total requests);
+- deficit BPS = floor(10000 * (target - settled spend) / target), or 0
+  when target is 0;
+- effective multiplier = base - (base - 1x) * min(gain * deficit BPS, 10000) / 10000
+  (integer BPS arithmetic).
+
+The fixed gain grid is 0, 4, 16, 64, 256, 1024 (gain 0 reproduces the fixed
+policy). Prefer validation candidates attaining at least 99% of the cap,
+then maximize conversions, lower spend, and lower gain; if none attain
+99%, prefer greatest spend and mark comparability only from actual
+holdout spend. The gain is frozen before evaluation. The original
+per-request prefix cap and total budget remain authoritative. No current
+or future competitor prices or response outcomes enter the controller.
+This is proportional feedback, **not full PID or a learned dual optimizer**.
+
+Executed 10,000 requests per scenario with the command above, holdout seeds
+804/805/806, and independent 3B nano caps. Gate selects Identity; gate SHA
+`2b2c35e213894f88768a869a771e45ce7a0a3596cbe9aaa22e0cfe279f095056`.
+The fixed weight is 48x; selected gain is 64 (371 validation conversions,
+2,993,957,656 nano spend). Market and gate fingerprints, selected weight,
+and gain remain unchanged across holdouts.
+
+| Seed | Fixed weight conversions / spend (nano) | Feedback conversions / spend (nano) | Quantile conversions / spend (nano) | Matched spend delta vs quantile |
+| --- | ---: | ---: | ---: | ---: |
+| 804 | 385 / 2763633927 | 380 / 2983191399 | 185 / 2999388323 | +195 |
+| 805 | 358 / 2767265784 | 353 / 2986452690 | 170 / 2997555647 | +183 |
+| 806 | 396 / 2749928959 | 388 / 2990723935 | 197 / 2999687454 | +191 |
+
+All feedback/quantile and feedback/scored-surplus comparisons pass the
+existing 1% realized-spend gate. Maximum prefix deficit is below 0.73% of
+total budget on all three feedback runs; no overspend. All feedback/fixed
+comparisons remain **not comparable**: fixed spends less and yields more
+conversions on these fixtures. Thus feedback solves the budget-attainment
+experiment and provides matched-spend evidence versus the older quantile
+and surplus baselines; it does not establish superiority over the fixed
+48x policy. No production or causal single-component lift claim.
+Repeat seed 804 output SHA-256:
+`27a5f3a7fd1f9f10eb53dfb4ed0f74632f3093e85ec8ed66a436a5b0a412ba8b`.
+
+### Feedback control evidence and stability diagnostics
+
+The proportional feedback law is unchanged. The report now records the
+realized utilization in BPS, explicit 99%-of-cap attainment (false for a
+zero budget), absolute 1x floor-weight request count, number of adjacent
+weight changes, maximum absolute adjacent weight step in BPS, and
+settled-prefix checkpoints every 250 requests, including request 0 and
+the terminal prefix. These are sampled **observations**, not a 250-request
+controller update interval. The feedback multiplier still changes per
+request. The terminal checkpoint omits the next multiplier because no
+subsequent auction occurs.
+
+Each checkpoint contains the completed request count, linear prefix target,
+settled spend, normalized deficit and next request's actual multiplier.
+The evidence is accumulated from the canonical settled-prefix callback;
+no extra predictions or counterfactual outcomes are consumed. Unit tests
+replay the same auction, reconstruct actual charges, validate all checkpoints
+and full-resolution weight-change statistics, and prove gain 0 is the fixed
+policy ablation. Integer ratios also cover zero and MaxInt64 budgets.
+
+Fresh independent evaluation seeds 807/808/809 use the same frozen gate
+(Identity), 48x anchor, gain 64, policy-validation seed 703 and 3B nano cap
+as above. Seed 804 was repeated for regression; conversions and spend
+match the previously recorded result exactly. New report fields change
+the JSON digest, not the underlying auction decisions.
+
+| Seed | Feedback conversions | Feedback spend (nano) | Utilization (BPS) | Quantile conversions | Quantile comparable delta | Weight changes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 807 | 370 | 2993089213 | 9976 | 204 | +166 | 9950 |
+| 808 | 367 | 2991109659 | 9970 | 181 | +186 | 9935 |
+| 809 | 373 | 2985557282 | 9951 | 191 | +182 | 9941 |
+
+All three meet the 1% realized-spend gate against the quantile policy,
+but not against the static shadow-price policy. Each trace has 41
+checkpoints. The maximum adjacent weight step is 470,000 BPS (47x) for
+all three; the controller varies on over 99% of adjacent requests.
+This is a concrete chattering/stability warning, not proof of control
+instability in a real auction. A rate-limited or windowed feedback
+candidate should be compared on new independent policy-validation and
+holdout seeds before adoption; no such policy is promoted here.
+
+Repeated seed 804 with the expanded report is byte-identical; new JSON
+SHA-256: `fe441911ea89add4a59228361ea6d102a2d9faac9637184aa1bf4eba9e08e4f1`
+(the earlier digest is historical).
+
+## Single-factor budget ablation (AD-ALG-009c)
+
+The gated budget report now includes `ablation` (`budget-ablation/v1`),
+with the following five ordered policies on the **same** evaluation
+requests, frozen response scorer, conversion value and independent equal
+synthetic caps:
+
+1. Existing scored context-only surplus (6 groups, 6 quantiles, cost 1x).
+2. Context-only surplus with 20 quantiles (change grid resolution only).
+3. Floor-conditioned surplus with 24 groups and the same 20 quantiles
+   (change the market conditioning only; current floor feasibility remains
+   enforced at every stage).
+4. The selected fixed cost weight from the independent policy-validation
+   run (change shadow price only).
+5. The selected causal feedback gain from the same policy-validation run
+   (change feedback only).
+
+Coarse/fine market digests bind the identical training prefix; common
+quantiles, counts and contexts are tested for equality. Stages 1, 4 and 5
+reuse the exact existing results, not a second clearing implementation.
+Each stage includes config, realized spend, conversions, utilization BPS,
+CPA (nano per conversion), ROAS (synthetic value/spend) and win metrics.
+CPA is null without conversions; ROAS is null without spend. Every
+adjacent comparison uses the 1% realized-spend gate and excludes
+conversion delta when incomparable. Equal caps alone are not matched spend.
+These are ordered controlled synthetic comparisons, not a full factorial
+interaction analysis or real-market causal inference.
+
+Executed the same gated CLI command with train seed 42, calibration 101,
+selection 701/702, policy validation 703, evaluation seeds 813/814/815 and
+10,000 requests. Each cap tunes its own weight/gain on validation, then
+freezes them, so this measures budget-scale sensitivity, not a single
+policy's out-of-distribution transfer. Identity was selected in all runs.
+
+| Budget cap (nano) | Seed | Coarse | Fine | Conditional 1x | Fixed weighted | Feedback | Fixed / feedback utilization (BPS) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,500,000,000 | 813 | 69 | 69 | 88 | 232 | 232 | 9996 / 9996 |
+| 1,500,000,000 | 814 | 68 | 68 | 88 | 226 | 226 | 9996 / 9996 |
+| 1,500,000,000 | 815 | 73 | 73 | 68 | 192 | 192 | 9995 / 9995 |
+| 3,000,000,000 | 813 | 154 | 154 | 176 | 382 | 379 | 9250 / 9989 |
+| 3,000,000,000 | 814 | 144 | 144 | 152 | 377 | 368 | 9413 / 9981 |
+| 3,000,000,000 | 815 | 151 | 151 | 128 | 329 | 321 | 9275 / 9963 |
+| 4,500,000,000 | 813 | 217 | 217 | 261 | 431 | 428 | 9192 / 9989 |
+| 4,500,000,000 | 814 | 212 | 212 | 223 | 425 | 416 | 9184 / 9972 |
+| 4,500,000,000 | 815 | 209 | 209 | 212 | 383 | 382 | 9112 / 9978 |
+
+Results are synthetic conversion counts. Validation picked 96x/0, 48x/64,
+and 24x/64 (fixed weight/gain) respectively. All nine feedback runs
+attained 99% of cap and were comparable to the market quantile baseline.
+No overspend. Coarse versus fine was identical in all nine holdouts;
+floor-conditioning was comparable but mixed (+19/+20/-5, +22/+8/-23,
++44/+11/+3). At the low cap the fixed weight yielded +144/+138/+124
+conversions versus the unweighted conditional market at matched spend,
+and validation retained gain 0. At the two higher caps, fixed versus
+unweighted and feedback versus fixed were **not** comparable. More
+consumption under feedback did not imply more conversions than fixed.
+Rate limiting/windowed feedback remains a separate follow-up experiment.
+
+The 3B/813 report was reproduced byte-for-byte:
+`7e11da4793650354d8d145704e3525247254c26938a72dd305e26c9416885a18`.
+No promotion, online serving, live traffic or financial authority.
+
+## Stability-constrained budget feedback (AD-ALG-009d)
+
+The gated budget report also contains `stability` (`budget-stability/v1`).
+It retains the original per-request proportional controller as a diagnostic
+and uses the **same** canonical settled-prefix auction callback and
+evidence collector. A bounded controller holds the multiplier until a
+completed-request block boundary, subtracts a 5 BPS deadband from the
+cumulative prefix deficit ratio, and moves toward the resulting target
+multiplier by at most the configured absolute step. The anchor and 1x
+floor remain hard bounds. The budget cap and first-price clearing are
+unchanged. This is sampled proportional control, not a full PID, sliding
+window estimator or dual optimizer.
+
+The fixed candidate grid contains static gain 0 and 12 combinations of
+gain 64/256, update interval 10/25/50 requests, and maximum step
+20,000/80,000 multiplier BPS (2x/8x). No holdout outcomes enter selection.
+Candidates attaining at least 99% of cap take priority; if none attain it,
+prefer greatest spend. Within that priority choose highest conversions,
+then lowest weight changes, maximum step, and spend, then fixed grid order.
+Gain 0 produces exactly the fixed policy. Report selected validation and
+holdout metrics, exact held-weight checkpoints, and matched-spend gates
+against fixed, original feedback, market quantile and scored surplus.
+
+Executed independent policy-validation seed 704 and holdouts 821/822/823
+using the prior gated CLI command with 10,000 requests per scenario,
+training 42, calibration 101, selection 701/702. Each cap is tuned
+independently before holdout. Identity calibration gate and conditional
+market fingerprints remain unchanged. These are synthetic experiments.
+
+| Cap (nano) | Seed | Original conversions | Stable conversions | Original utilization BPS | Stable utilization BPS | Original weight changes | Stable changes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,500,000,000 | 821 | 216 | 222 | 9993 | 9989 | 9991 | 0 |
+| 1,500,000,000 | 822 | 219 | 239 | 9995 | 9995 | 9993 | 0 |
+| 1,500,000,000 | 823 | 215 | 223 | 9992 | 9993 | 9993 | 0 |
+| 3,000,000,000 | 821 | 360 | 368 | 9959 | 9956 | 9934 | 396 |
+| 3,000,000,000 | 822 | 366 | 374 | 9985 | 9986 | 9943 | 390 |
+| 3,000,000,000 | 823 | 378 | 374 | 9935 | 9925 | 9945 | 391 |
+| 4,500,000,000 | 821 | 415 | 412 | 9976 | 9971 | 9739 | 195 |
+| 4,500,000,000 | 822 | 421 | 420 | 9995 | 9990 | 9744 | 190 |
+| 4,500,000,000 | 823 | 436 | 436 | 9956 | 9950 | 9743 | 196 |
+
+Validation chose anchors 96x, 48x, 24x respectively, with static gain 0,
+gain 64 / interval 25 / 2x max step, and gain 64 / interval 50 / 2x max
+step. Maximum adjacent step in original feedback was 95x/47x/23x;
+the bounded replay was 0x/2x/2x. All nine bounded runs attained 99% of the
+cap, stayed within the canonical hard budget and within 1% realized spend
+of original feedback and market quantile. Max prefix deficit was below
+0.75% of total cap. Conversion changes versus feedback are mixed:
++6/+20/+8, +8/+8/-4, -3/-1/0. Fixed comparisons remain incomparable at
+the two higher caps. This demonstrates reduced measured weight churn and
+a bounded adjacent step, not mathematical closed-loop stability or general
+conversion superiority. The five-stage ablation remains unchanged.
+
+Repeated 3B seed 821 report byte-for-byte:
+`a274917b2336bca999c1ef80a29876db6346db41bdf59aeaf9b454014ab79c42`.
+No serving promotion, live traffic, real funds or source-ledger changes.
+
+### Explicit stability acceptance audit (AD-ALG-009e)
+
+Candidate ranking and clearing remain unchanged. Every validation candidate,
+the selected validation result and the held-out evaluation now disclose
+six independent acceptance conditions: reference and candidate each
+attain at least 99% of cap, realized spend passes the existing 1% match
+gate, candidate conversions retain at least 95% of the reference, and
+both observed weight changes and maximum adjacent step strictly decrease.
+`passed` is their conjunction. This is an **offline evidence gate**, not
+an additional selection algorithm, and never authorizes serving. A
+best-effort underdelivery fallback, zero budget, or tie with an already
+static reference cannot pass. The validation assessment is frozen before
+holdout generation; the evaluation assessment never changes selection.
+
+New evaluation: train 42, calibration 101, gate selection 701/702,
+policy validation 720, holdouts 831/832/833, 10,000 requests, 3B nano cap.
+9/13 validation candidates passed the audit; the existing selector
+chose one of them (48x anchor, gain 64, update interval 50, maximum step
+20,000 BPS, deadband 5 BPS). The proportional reference also uses gain 64.
+
+| Seed | Proportional / bounded conversions | Bounded spend (nano) | Bounded utilization BPS | Weight changes (reference / bounded) | Audit |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 831 | 363 / 367 | 2983944334 | 9946 | 9944 / 196 | pass |
+| 832 | 337 / 338 | 2994025527 | 9980 | 9939 / 199 | pass |
+| 833 | 348 / 353 | 2994388272 | 9981 | 9944 / 197 | pass |
+
+Maximum adjacent step fell from 470,000 to 20,000 BPS (47x to 2x),
+but max prefix deficit increased from 15,567,984 / 18,504,517 /
+19,694,954 to 23,287,711 / 22,092,254 / 20,977,743 nano respectively.
+No overspend; all three paired conversion deltas are at comparable
+realized spend, not statistically established uplift. No delayed charge,
+traffic-drift or distributed control robustness is implied. Independent
+reconstruction of each request's bounded multiplier and actual charge
+tests each prefix, step/interval, checkpoint and aggregate evidence.
+Repeated seed 831 with the additive audit fields reproduced byte-for-byte
+SHA-256 `7b320bcecd40d2071ac725804c43baa62ae8b21ae3259915d872afc40bfe46c1`.
+Earlier JSON hashes are historical before the additive audit fields.
+
+### Projected windowed dual pacing candidate (AD-ALG-009f)
+
+The gated offline report now has an additive `dual` section. The existing
+fixed, proportional, stability and five-stage ablation reports and the
+ungated contract are unchanged. This is a projected dual-inspired update,
+not an optimality, convergence, regret or live-servability guarantee.
+
+Start from the validation-selected fixed cost multiplier. For each **fully
+settled** request block, calculate its target increment T and charged
+spend increment S from the previous sampled prefix. With BPS scale 10,000:
+
+```text
+error = clip((S - T) / T, -1, 1)    # T == 0: no update
+step  = sign(error) * min(2x, eta * max(abs(error) - 0.0005, 0))
+lambda_next = clip(lambda_current + step, 1x, 128x)
+```
+
+All calculations use integer BPS (round toward zero). The signed block
+error can become positive when a later block catches up an earlier
+deficit even though the hard cumulative prefix cap is never exceeded.
+Hold the multiplier between window boundaries; only completed blocks
+update it. The independent replay owns all state; no impression/click/
+conversion label, hidden market price, outstanding charge or future
+request enters the controller. The original auction, spend accounting and
+strict prefix cap remain authoritative. Zero-target windows advance the
+sampled prefix but do not move the multiplier.
+
+Validation grid fixed in advance: static zero step, plus 25/50/100-request
+intervals × eta 20,000/80,000/320,000 BPS; deadband 5 BPS and maximum
+adjacent step 20,000 BPS for all. Select by the bounded policy's existing
+ranking (99% attainment, spend if underattaining, conversions, change
+count, maximum step, spend, fixed grid order); freeze before generating
+holdout. Report all 10 validation candidates, selected validation and
+holdout, trace, weight bounds, utilization, CPA/ROAS and spend-gated
+comparisons against all five existing policies. No gain claim is made
+when spend is not comparable.
+
+Reproduction (synthetic only; amounts are nano units):
+```sh
+for cap in 1500000000 3000000000 4500000000; do
+  for seed in 831 832 833; do
+    go run ./cmd/rtb-sim -scenario-version rtb-sim/v2 -seed 42 \
+      -requests 10000 -budget-nano "$cap" -market-validation-seed 101 \
+      -market-eval-seed "$seed" -budget-weighted \
+      -calibration-selection-seeds 701,702 -budget-policy-validation-seed 705
+  done
+done
+```
+
+The selected interval is 50 for all caps. The validation anchors are 96x,
+48x, 24x; eta respectively 8x, 8x, 32x. Validation utilization is
+9996/9955/9947 BPS and conversions 217/359/398. Each configuration is
+identical across its three holdouts.
+
+| Cap (B nano) | Seed | Dual spend (nano) | Dual utilization BPS | Conversions (bounded / dual) | Weight changes (bounded / dual) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1.5 | 831 | 1498067817 | 9987 | 202 / 211 | 193 / 198 |
+| 1.5 | 832 | 1499280523 | 9995 | 195 / 207 | 181 / 199 |
+| 1.5 | 833 | 1499719532 | 9998 | 211 / 203 | 183 / 199 |
+| 3.0 | 831 | 2968457022 | 9894 | 367 / 375 | 196 / 198 |
+| 3.0 | 832 | 2995300761 | 9984 | 338 / 353 | 199 / 199 |
+| 3.0 | 833 | 2992017291 | 9973 | 353 / 363 | 197 / 198 |
+| 4.5 | 831 | 4495506699 | 9990 | 407 / 414 | 964 / 197 |
+| 4.5 | 832 | 4499769565 | 9999 | 391 / 380 | 957 / 197 |
+| 4.5 | 833 | 4499367360 | 9998 | 396 / 382 | 977 / 197 |
+
+No overspend in all nine scenarios, each with 10,000 requests. All nine
+dual/bounded comparisons satisfy the existing 1% realized-spend match.
+The candidate attains 99% in eight of nine, with six positive and three
+negative conversion deltas against bounded feedback. Compared with
+bounded control, the 3B cases have larger max prefix deficits (dual
+46,917,763/38,373,172/45,643,456 versus bounded
+23,287,711/22,092,254/20,977,743 nano). At 4.5B, weight changes fall but
+conversions fall on two of three holdouts. Against proportional feedback,
+all nine spends match but the conversion deltas are mixed; versus fixed,
+only the three 1.5B scenarios match and each has one fewer conversion.
+We do **not** promote the dual policy: neither consistent gain nor
+delivery/tracking robustness is established. The experiment is not an
+A/B significance test, and the hard cap masks production overspend risk.
+Delayed settlement, demand drift, multi-campaign coordination, and
+distributed control remain separate acceptance problems.
+
+Independent reconstruction of every settled prefix verifies the exact
+signed update, bounds, schedule, aggregate and terminal checkpoint.
+Zero-step output matches the fixed shadow-price policy (apart from the
+strategy label). Repeated 3B/831 output is byte-for-byte identical:
+SHA-256 `e9e2939d7f4ed791f6bcb4665595a8b68be3b9d732fbc360bd0b6279b94049ac`.
+Older JSON hashes refer to reports before the new additive field.
