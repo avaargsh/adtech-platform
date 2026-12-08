@@ -119,3 +119,13 @@ that lifecycle. A source receipt does not grant readiness by itself. Stop
 locally after an uncertain renewal, inspect the exact receipt and reconcile
 the two database revisions; never automatically retry or reuse an expired
 incarnation.
+
+## V0.4 controlled worker retirement (AD-REC-003d2)
+
+See the [operator retirement and recovery contract](../architecture/worker-retirement.md).
+For a leased Worker, drain local fresh admission and let entered calls
+finish, stop and join the exact supervisor, then commit source retirement
+and confirm its immutable REVOKE receipt before the control CAS. A failed
+control acknowledgement is unknown, not a successful revocation; inspect
+the authoritative state. Default Compose does not provision leased workers
+or automatically execute the operator lifecycle.

@@ -949,6 +949,7 @@ jobs:
       - name: Verify source-local worker lease enforcement and canonical history
         env:
           ADTECH_SOURCE_LEASE_ENFORCEMENT_TEST: '1'
+          ADTECH_PROJECTION_CONFIG_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
           ADTECH_PROJECTION_WRITER_DSN: postgres://adtech_projection_writer_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
           ADTECH_PROJECTION_READER_DSN: postgres://adtech_projection_reader_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
           ADTECH_PROJECTION_PUBLISHER_DSN: postgres://adtech_projection_publisher_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
