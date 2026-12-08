@@ -52,8 +52,14 @@ independent consumer schema 1. Lease enforcement requires explicit operator
 opt-in, separately provisioned lease identities, a lease projector and a
 per-incarnation trader. The existing projected worker supervisor can renew
 an already-issued and projected lease through the control/source evidence
-protocol; it does not issue, enable, revoke or recover leases automatically. The default
-preview does not provision lease identities, issue leases or enable
+protocol; it does not issue, enable, revoke or recover leases automatically.
+The trusted operator can explicitly drain admission, stop supervised renewal,
+retire source authority with an exact REVOKE receipt and then revoke control
+using its independent revision. Recovery of an uncertain source reply
+requires that receipt; control revocation may remain unconfirmed. Neither
+retirement nor lease expiry resolves an existing claim. No automatic restart,
+credential provisioning or listener management is provided.
+The default preview does not provision lease identities, issue leases or enable
 enforcement; it remains deliberately on the established non-leased
 synthetic path.
 
@@ -98,6 +104,7 @@ implementation is excluded from the product Docker build context.
 - [First-attempt reconciliation audit (schema18)](docs/runbooks/first-attempt-audit.md)
 - [Source worker lease fence](docs/architecture/source-worker-lease-fence.md)
 - [Projected worker lifecycle](docs/architecture/projected-worker-lifecycle.md)
+- [Controlled worker retirement](docs/architecture/worker-retirement.md)
 - [Campaign draft workflow](docs/architecture/campaign-draft-v1.md)
 
 CI covers Go validation, independent process smoke, PostgreSQL 15/16
@@ -115,6 +122,7 @@ schema 17 synthetic product),
 [#145](https://github.com/avaargsh/adtech-platform/pull/145) (source schema 19 lease evidence),
 [#146](https://github.com/avaargsh/adtech-platform/pull/146) (source schema 20 leased admission opt-in),
 [#149](https://github.com/avaargsh/adtech-platform/pull/149) (projected worker lease renewal),
+[#151](https://github.com/avaargsh/adtech-platform/pull/151) (controlled, source-first worker retirement),
 [#139](https://github.com/avaargsh/adtech-platform/pull/139) (read-only Campaign account/currency preflight),
 [#144](https://github.com/avaargsh/adtech-platform/pull/144) (Campaign publication intent), and
 [#147](https://github.com/avaargsh/adtech-platform/pull/147) (Campaign source projection). Each was merged with its tested tree

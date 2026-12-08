@@ -70,9 +70,10 @@ replay remains outside this gate. An intentional operator retirement must
 confirm the source terminal revoke before the control revoke, using
 explicit revisions from the two independently committed states; never
 assume they are equal on partial renewal. Do not cancel dispatched DSP
-work or equate a lease failure with a resolved claim. Automated
-retirement orchestration, process/listener teardown and deployment
-provisioning are a separate next slice (AD-REC-003d2).
+work or equate a lease failure with a resolved claim. The [controlled retirement contract](worker-retirement.md) (AD-REC-003d2)
+now provides the explicit drain, graceful supervisor stop and source-first
+retirement/recovery operations. Hosting, listener shutdown and credential
+provisioning remain outside the gate.
 
 ## Evidence
 
