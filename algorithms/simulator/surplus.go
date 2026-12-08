@@ -8,8 +8,8 @@ import (
 )
 
 const (
-	MarketSurplusExperimentVersion = "market-surplus-bidding/v1"
-	MarketSurplusPaced     Strategy = "market-surplus-paced-v1"
+	MarketSurplusExperimentVersion          = "market-surplus-bidding/v1"
+	MarketSurplusPaced             Strategy = "market-surplus-paced-v1"
 )
 
 type SurplusBid struct {
@@ -44,19 +44,25 @@ type SurplusPolicyResult struct {
 }
 
 type MarketSurplusExperiment struct {
-	Version                 string              `json:"version"`
-	Base                    MarketExperiment    `json:"base_market_experiment"`
-	Validation              SurplusPolicyResult `json:"validation"`
-	Evaluation              SurplusPolicyResult `json:"evaluation"`
-	SpendComparisonToMarket SpendComparison     `json:"spend_comparison_to_market"`
-	SpendComparisonToPaced  SpendComparison     `json:"spend_comparison_to_paced"`
+	Version                       string               `json:"version"`
+	Base                          MarketExperiment     `json:"base_market_experiment"`
+	Validation                    SurplusPolicyResult  `json:"validation"`
+	Evaluation                    SurplusPolicyResult  `json:"evaluation"`
+	SpendComparisonToMarket       SpendComparison      `json:"spend_comparison_to_market"`
+	GroupSurplusEvaluation        *SurplusPolicyResult `json:"group_surplus_evaluation,omitempty"`
+	SpendComparisonToGroupSurplus *SpendComparison     `json:"spend_comparison_to_group_surplus,omitempty"`
+	SpendComparisonToPaced        SpendComparison      `json:"spend_comparison_to_paced"`
 }
 
 // chooseSurplusBid maximizes P(win|bid, context) * (expected value - bid)
 // over the fixed training-only market quantile grid. It consumes no current
 // market, floor, response labels or holdout information.
 func chooseSurplusBid(expectedValue int64, group MarketGroup) (SurplusBid, error) {
-	if expectedValue < 0 || expectedValue > MaxConversionValueNano {
+	return chooseSurplusBidAtFloor(expectedValue, group, 0)
+}
+
+func chooseSurplusBidAtFloor(expectedValue int64, group MarketGroup, floor auction.Price) (SurplusBid, error) {
+	if expectedValue < 0 || expectedValue > MaxConversionValueNano || floor < 0 {
 		return SurplusBid{}, fmt.Errorf("invalid expected conversion value")
 	}
 	if group.Context.group() < 0 || group.Observations <= 0 || group.Observations > MaxRequests || len(group.Points) == 0 {
@@ -76,7 +82,7 @@ func chooseSurplusBid(expectedValue int64, group MarketGroup) (SurplusBid, error
 		previousQuantile, previousPrice, previousWins = point.Quantile, point.Price, point.Wins
 
 		price := int64(point.Price)
-		if expectedValue == 0 || price >= expectedValue || point.Wins == 0 {
+		if expectedValue == 0 || price >= expectedValue || point.Wins == 0 || point.Price < floor {
 			continue
 		}
 		// MaxRequests bounds observations at 10,000; this product is at most
@@ -87,7 +93,7 @@ func chooseSurplusBid(expectedValue int64, group MarketGroup) (SurplusBid, error
 		}
 		candidate := SurplusBid{
 			Quantile: point.Quantile, Price: point.Price,
-			WinProbabilityBPS: int64(point.Wins) * probabilityScale / int64(group.Observations),
+			WinProbabilityBPS:   int64(point.Wins) * probabilityScale / int64(group.Observations),
 			ExpectedSurplusNano: surplus,
 		}
 		if candidate.ExpectedSurplusNano > best.ExpectedSurplusNano ||
@@ -138,7 +144,7 @@ func summarizeWinMetrics(predictions []int64, outcomes []bool) (WinMetrics, erro
 		return WinMetrics{}, nil
 	}
 	type binAccum struct {
-		n, wins int
+		n, wins     int
 		probability float64
 	}
 	var bins [10]binAccum
@@ -184,29 +190,42 @@ func summarizeWinMetrics(predictions []int64, outcomes []bool) (WinMetrics, erro
 }
 
 func summarizeSurplus(cfg Config, scenario []fixture, model BidModel, market []MarketGroup) (SurplusPolicyResult, error) {
-	result, err := evaluateSurplus(cfg, scenario, model, market)
+	return summarizeSurplusPolicy(cfg, scenario, MarketSurplusPaced, func(input Traffic) (SurplusBid, error) {
+		group, err := marketGroupForContext(market, input.Context)
+		if err != nil {
+			return SurplusBid{}, err
+		}
+		value, err := model.candidate(input.Context, cfg.ConversionValueNano)
+		if err != nil {
+			return SurplusBid{}, err
+		}
+		return chooseSurplusBid(int64(value), group)
+	})
+}
+
+func summarizeSurplusPolicy(cfg Config, scenario []fixture, strategy Strategy, propose func(Traffic) (SurplusBid, error)) (SurplusPolicyResult, error) {
+	// Save the exact proposal used for clearing; never score again using
+	// post-auction evidence or an independently evaluated callback.
+	proposals := make([]SurplusBid, 0, len(scenario))
+	result, err := evaluatePolicy(cfg, strategy, scenario, func(input Traffic) (auction.Price, error) {
+		selected, err := propose(input)
+		if err != nil {
+			return 0, err
+		}
+		proposals = append(proposals, selected)
+		return selected.Price, nil
+	}, true)
 	if err != nil {
 		return SurplusPolicyResult{}, err
 	}
 	predictions := make([]int64, 0, len(result.Decisions))
 	outcomes := make([]bool, 0, len(result.Decisions))
 	var expectedSurplus int64
-	for _, decision := range result.Decisions {
+	for i, decision := range result.Decisions {
 		if decision.AdmittedMicroCPM <= 0 {
 			continue
 		}
-		group, err := marketGroupForContext(market, decision.Traffic.Context)
-		if err != nil {
-			return SurplusPolicyResult{}, err
-		}
-		value, err := model.candidate(decision.Traffic.Context, cfg.ConversionValueNano)
-		if err != nil {
-			return SurplusPolicyResult{}, err
-		}
-		selected, err := chooseSurplusBid(int64(value), group)
-		if err != nil {
-			return SurplusPolicyResult{}, err
-		}
+		selected := proposals[i]
 		if selected.Price != decision.AdmittedMicroCPM {
 			return SurplusPolicyResult{}, fmt.Errorf("admitted bid differs from frozen surplus proposal")
 		}
@@ -221,7 +240,7 @@ func summarizeSurplus(cfg Config, scenario []fixture, model BidModel, market []M
 	summary := policySummary(cfg, result)
 	return SurplusPolicyResult{
 		Strategy: result.Strategy, Summary: summary.Summary,
-		QuarterSpendNano: summary.QuarterSpendNano,
+		QuarterSpendNano:    summary.QuarterSpendNano,
 		ExpectedSurplusNano: expectedSurplus, WinMetrics: metrics,
 	}, nil
 }
@@ -256,6 +275,10 @@ func findMarketPolicy(results []MarketPolicyResult, strategy Strategy) (MarketPo
 // The nested market experiment retains the validation-selected quantile policy
 // as a baseline, not as an input to the surplus proposal.
 func RunMarketSurplusExperiment(cfg Config, validationSeed, evaluationSeed uint64) (MarketSurplusExperiment, error) {
+	return runMarketSurplusExperiment(cfg, validationSeed, evaluationSeed, nil)
+}
+
+func runMarketSurplusExperiment(cfg Config, validationSeed, evaluationSeed uint64, scorer ResponseScorer) (MarketSurplusExperiment, error) {
 	base, err := RunMarketExperiment(cfg, validationSeed, evaluationSeed)
 	if err != nil {
 		return MarketSurplusExperiment{}, err
@@ -278,11 +301,17 @@ func RunMarketSurplusExperiment(cfg Config, validationSeed, evaluationSeed uint6
 	if evaluationDigest != base.Evaluation.ScenarioSHA256 {
 		return MarketSurplusExperiment{}, fmt.Errorf("evaluation scenario digest mismatch")
 	}
-	validationResult, err := summarizeSurplus(validationCfg, validation, base.Model, base.Market)
+	summarize := func(c Config, scenario []fixture) (SurplusPolicyResult, error) {
+		if scorer == nil {
+			return summarizeSurplus(c, scenario, base.Model, base.Market)
+		}
+		return summarizeScoredSurplus(c, scenario, base.Market, scorer)
+	}
+	validationResult, err := summarize(validationCfg, validation)
 	if err != nil {
 		return MarketSurplusExperiment{}, err
 	}
-	evaluationResult, err := summarizeSurplus(evaluationCfg, evaluation, base.Model, base.Market)
+	evaluationResult, err := summarize(evaluationCfg, evaluation)
 	if err != nil {
 		return MarketSurplusExperiment{}, err
 	}
@@ -294,10 +323,21 @@ func RunMarketSurplusExperiment(cfg Config, validationSeed, evaluationSeed uint6
 	if err != nil {
 		return MarketSurplusExperiment{}, err
 	}
-	return MarketSurplusExperiment{
+	out := MarketSurplusExperiment{
 		Version: MarketSurplusExperimentVersion, Base: base,
 		Validation: validationResult, Evaluation: evaluationResult,
 		SpendComparisonToMarket: compareSpendAgainst(MarketPaced, marketBaseline.Summary, evaluationResult.Summary),
-		SpendComparisonToPaced: compareSpendAgainst(PacedValue, pacedBaseline.Summary, evaluationResult.Summary),
-	}, nil
+		SpendComparisonToPaced:  compareSpendAgainst(PacedValue, pacedBaseline.Summary, evaluationResult.Summary),
+	}
+	if scorer != nil {
+		out.Version = ScoredMarketSurplusExperimentVersion
+		group, err := summarizeSurplus(evaluationCfg, evaluation, base.Model, base.Market)
+		if err != nil {
+			return MarketSurplusExperiment{}, err
+		}
+		comparison := compareSpendAgainst(MarketSurplusPaced, group.Summary, evaluationResult.Summary)
+		out.GroupSurplusEvaluation = &group
+		out.SpendComparisonToGroupSurplus = &comparison
+	}
+	return out, nil
 }

@@ -93,6 +93,13 @@ func fitRTBModels(rows []simulator.DatasetRow) (RTBFit, error) {
 	if err != nil {
 		return RTBFit{}, fmt.Errorf("validation: %w", err)
 	}
+	return fitRTBExamples(tCTR, tCVR, vCTR, vCVR)
+}
+
+// fitRTBExamples is shared by the observed-policy benchmark and the
+// separately seeded calibrated decision artifact. Callers choose slices;
+// neither the test nor evaluation split is accepted by this fitter.
+func fitRTBExamples(tCTR, tCVR, vCTR, vCVR []example) (RTBFit, error) {
 	var fit RTBFit
 	for _, task := range []struct {
 		name              string
