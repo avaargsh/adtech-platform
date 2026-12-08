@@ -94,3 +94,18 @@ challenge/remaining-time bound, CAS, exact operation recovery and terminal
 source revoke. A source projection receipt is NOT permission to serve or a
 distributed revocation guarantee. Source-local claim/record enforcement
 and opt-in are a separate next migration.
+
+## V0.4 source lease enforcement (candidate source schema20)
+
+Fresh preview bootstrap applies schema20 but does not enable any tenant or
+provision leased credentials. The existing private loopback path remains
+unleased and uses the original fenced trader. No upgrade of existing
+volumes, production deployment or automated lease projection is implied.
+For the isolated test harness only, the operator prepares separate per-
+incarnation leased logins, stages the leased handler, activates and projects
+the selected generation, explicitly enables enforcement through its dedicated
+enabler and projects bounded lease evidence. An enabled tenant without a
+live exact source grant rejects new claims. No downgrade operation exists.
+History remains readable/completable using the existing canonical history
+path, including after source revocation. Preserve the source17–19 and
+control8–9 migration bytes. Use synthetic traffic and amounts only.

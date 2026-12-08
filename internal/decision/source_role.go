@@ -17,6 +17,8 @@ const (
 	sourceAdmissionObserver sourceRole = "adtech_budget_admission_observer"
 	sourceAdmissionResolver sourceRole = "adtech_budget_admission_resolver"
 	sourceLeaseProjector    sourceRole = "adtech_budget_lease_projector"
+	sourceLeasedTrader      sourceRole = "adtech_budget_leased_trader"
+	sourceLeaseEnabler      sourceRole = "adtech_budget_lease_enabler"
 )
 
 type sourceRoleQueryer interface {
@@ -33,6 +35,15 @@ func requireSourceRole(ctx context.Context, q sourceRoleQueryer, role sourceRole
 			"adtech_budget.record_claimed_auction(text,text,text,text,bigint,text,bigint,text,text,text,text,text,text,bigint)",
 			"adtech_budget.reserve_canonical_candidate(text,text,text,text,text,bigint,text,text,text)",
 		}
+	case sourceLeasedTrader:
+		functions = []string{
+			"adtech_budget.read_auction_decision(text,text,text,text,bigint,text)",
+			"adtech_budget.claim_leased_first_auction(text,text,text,text,bigint,text,bigint,text,text,text)",
+			"adtech_budget.record_leased_claimed_auction(text,text,text,text,bigint,text,bigint,text,text,text,text,text,text,text,bigint)",
+			"adtech_budget.reserve_canonical_candidate(text,text,text,text,text,bigint,text,text,text)",
+		}
+	case sourceLeaseEnabler:
+		functions = []string{"adtech_budget.enable_source_worker_lease_enforcement(text,bigint,text)"}
 	case sourceAdmissionObserver:
 		functions = []string{
 			"adtech_budget.observe_auction_admission(text,text,text,text,bigint)",
@@ -74,7 +85,7 @@ func requireSourceRole(ctx context.Context, q sourceRoleQueryer, role sourceRole
 		)
 		AND NOT EXISTS (
 			SELECT 1 FROM pg_auth_members am JOIN pg_roles r ON r.oid=am.member
-			WHERE r.rolname=current_user AND am.admin_option AND $1::text='adtech_budget_lease_projector'
+			WHERE r.rolname=current_user AND am.admin_option AND $1::text IN ('adtech_budget_lease_projector','adtech_budget_leased_trader','adtech_budget_lease_enabler')
 		)
 		AND has_schema_privilege(current_user,'adtech_budget','USAGE')
 		AND NOT has_schema_privilege(current_user,'adtech_budget','CREATE')

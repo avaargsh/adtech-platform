@@ -19,6 +19,7 @@ type StagedWorkerRuntime struct {
  worker string
  handler http.Handler
  sourceFenced bool
+ leaseID string // source20 stages require an exact lease-aware gate
 }
 
 func(p *PreparedPolicyRuntime) BuildAndStageWorkerRuntime(ctx context.Context,worker string,acker *configsnapshot.RuntimePreparationAcker,trader,delivery,billing *sql.DB)(*StagedWorkerRuntime,error){
@@ -65,6 +66,7 @@ func(g *EffectiveAuctionGate) receipt(ctx context.Context)(configsnapshot.Runtim
 func(g *EffectiveAuctionGate) matches(a configsnapshot.RuntimeActivation,s *StagedWorkerRuntime)bool{
  if s==nil||s.handler==nil||s.sourceFenced!=g.sourceFenced||s.identity.tenant!=g.tenant||s.worker!=g.worker||
   s.identity.generation!=a.Generation||s.identity.snapshotVersion!=a.SnapshotVersion||s.identity.runtimeVersion!=a.RuntimeVersion{return false}
+ if s.leaseID!=""&&(g.lease==nil||g.lease.key.LeaseID!=s.leaseID){return false}
  for _,worker:=range a.WorkerIDs{if worker==g.worker{return true}}
  return false
 }
