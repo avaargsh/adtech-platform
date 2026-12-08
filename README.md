@@ -2,7 +2,7 @@
 
 Reliable, agent-ready programmatic advertising infrastructure.
 
-## Synthetic reference implementation — V0.3 accepted product baseline
+## Synthetic reference implementation — V0.4 accepted synthetic product baseline
 
 This preview demonstrates a bounded deterministic first-price auction, durable budget reservation and policy authorization, signed synthetic impression billing, and recoverable event delivery. PostgreSQL is the financial authority. All money is simulated; this is not a live ad exchange or a production-ready deployment.
 
@@ -46,7 +46,7 @@ docker compose --profile monitoring up -d prometheus
 docker compose run --rm -T --no-deps client prometheus
 ```
 
-The V0.4 recovery candidate extends the V0.3 preview to source schema 18, a separate configuration database at schema 8, and an optional independent consumer at schema 1. The explicit configure command registers the fixed synthetic manifest, publishes and verifies its projection, waits for the worker's ACK, activates generation 1 and projects the source epoch. The policy process uses only the restricted claimed trader; historical replay and signed billing share the same HTTP service. The frozen V0.2 preview at ebd15a5 uses schema 14. No automatic upgrade of existing volumes is provided. No host port is published; all processes in the shared loopback namespace must be trusted. Keep the generated .env private and with its volumes.
+The accepted V0.4 preview extends the V0.3 trading authority to source schema 18, a separate configuration database at schema 8 (control-side lease increment; the default preview does not issue or enforce worker leases), and an optional independent consumer at schema 1. The explicit configure command registers the fixed synthetic manifest, publishes and verifies its projection, waits for the worker's ACK, activates generation 1 and projects the source epoch. The policy process uses only the restricted claimed trader; historical replay and signed billing share the same HTTP service. The frozen V0.2 preview at ebd15a5 uses schema 14. No automatic upgrade of existing volumes is provided. No host port is published; all processes in the shared loopback namespace must be trusted. Keep the generated .env private and with its volumes.
 
 ### Runtime and product boundaries
 
@@ -57,7 +57,7 @@ financial authorities. PostgreSQL source migrations, not a Go in-memory
 balance model, define committed financial transitions.
 
 The accepted schema17 trading authority, retained by the additive schema18
-recovery candidate, assembles those building blocks in the private
+recovery increment, assembles those building blocks in the private
 Compose process: publish and confirm the registered manifest, stage and ACK
 the actual worker, activate and project the exact source epoch, and serve
 through the history-first claimed-auction path. The fixed single generation
@@ -76,17 +76,19 @@ implementation is excluded from the product Docker build context.
 - [V0.2 preview acceptance and evidence boundary](docs/releases/v0.2-preview.md)
 - [Reservation exposure audit](ops/sql/reservation_backlog.sql)
 - [Outbox backlog audit](ops/sql/outbox_backlog.sql)
-- [First-attempt reconciliation audit (schema18 candidate)](docs/runbooks/first-attempt-audit.md)
+- [First-attempt reconciliation audit (schema18)](docs/runbooks/first-attempt-audit.md)
 
 CI covers Go validation, independent process smoke, PostgreSQL 15/16
 financial integration, the independent configuration registry matrix and
-the disposable Compose lifecycle. Accepted V0.3 increments:
+the disposable Compose lifecycle. Accepted product increments:
 [#85](https://github.com/avaargsh/adtech-platform/pull/85) (schema 15),
 [#98](https://github.com/avaargsh/adtech-platform/pull/98) (runtime registry
 and preparation ACK), [#106](https://github.com/avaargsh/adtech-platform/pull/106)
-(schema 16 and historical replay), and
+(schema 16 and historical replay),
 [#121](https://github.com/avaargsh/adtech-platform/pull/121) (canonical
-schema 17 synthetic product). Each was merged with its tested tree
+schema 17 synthetic product),
+[#136](https://github.com/avaargsh/adtech-platform/pull/136) (additive schema 18 terminal stale-claim recovery), and
+[#141](https://github.com/avaargsh/adtech-platform/pull/141) (control schema 8 incarnation lease; opt-in gate only, not source-local admission enforcement). Each was merged with its tested tree
 unchanged. V0.2 stays pinned to its original accepted SHA. Consult CI for
 the exact revision being used; newer code is not automatically accepted.
 See [configuration architecture](docs/architecture/config-snapshot-v1.md)
@@ -105,6 +107,13 @@ go run ./cmd/adtech-campaign-compile < campaign.json > compiled-campaign.json
 ADTECH_CONFIG_WRITER_DSN="$CONFIG_WRITER_DSN" go run ./cmd/adtech-campaign-register < compiled-campaign.json
 ```
 
-The registration command requires a trusted operator-provisioned config-writer capability. It stores only the immutable snapshot; it does not publish, project, activate, serve, or change budget balances. It is not tenant authentication. Account/currency existence remains checked by the source policy-installation transaction before policy rows are staged. Both authoring commands are excluded from the serving image.
+The registration command requires a trusted operator-provisioned config-writer capability. It stores only the immutable snapshot; it does not publish, project, activate, serve, or change budget balances. It is not tenant authentication. Inspect a registered snapshot's account/currency compatibility before requesting publication:
+
+```sh
+ADTECH_CONFIG_READER_DSN="$CONFIG_READER_DSN" ADTECH_CAMPAIGN_AUDITOR_DSN="$SOURCE_AUDITOR_DSN" \
+  go run ./cmd/adtech-campaign-preflight -tenant preview -version "$SNAPSHOT_VERSION"
+```
+
+Preflight is an operator-only, point-in-time read, not a publication gate or assurance of available funds. The source policy-installation transaction still checks account/currency existence before staging policy rows. All three campaign commands are excluded from the serving image. See the [Campaign draft workflow](docs/architecture/campaign-draft-v1.md) for statuses and exit codes.
 
 Development proceeds through small, tested pull requests.
