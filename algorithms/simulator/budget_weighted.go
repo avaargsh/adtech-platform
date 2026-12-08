@@ -48,6 +48,7 @@ type BudgetWeightedExperiment struct {
 	Feedback                       *BudgetFeedbackReport    `json:"feedback,omitempty"`
 	Ablation                       *BudgetAblationReport    `json:"ablation,omitempty"`
 	Stability                      *BudgetStabilityReport   `json:"stability,omitempty"`
+	Stress                         *BudgetStressReport      `json:"stress,omitempty"`
 }
 
 func floorBand(floor auction.Price) int {
@@ -166,14 +167,20 @@ func selectCostWeight(candidates []BudgetWeightCandidate) int {
 // gates remain the sole synthetic admission path. No adaptive control loop,
 // online traffic or financial authority is implied by the selected multiplier.
 func RunBudgetWeightedExperiment(cfg Config, validationSeed, evaluationSeed uint64, scorer ResponseScorer) (BudgetWeightedExperiment, error) {
-	return runBudgetWeightedExperiment(cfg, validationSeed, evaluationSeed, scorer, false)
+	return runBudgetWeightedExperiment(cfg, validationSeed, evaluationSeed, scorer, false, false)
 }
 
 func RunBudgetFeedbackExperiment(cfg Config, validationSeed, evaluationSeed uint64, scorer ResponseScorer) (BudgetWeightedExperiment, error) {
-	return runBudgetWeightedExperiment(cfg, validationSeed, evaluationSeed, scorer, true)
+	return runBudgetWeightedExperiment(cfg, validationSeed, evaluationSeed, scorer, true, false)
 }
 
-func runBudgetWeightedExperiment(cfg Config, validationSeed, evaluationSeed uint64, scorer ResponseScorer, feedback bool) (BudgetWeightedExperiment, error) {
+// RunBudgetFeedbackStressExperiment fits only the ordinary training and
+// validation scenarios before evaluating a fixed stress suite on the holdout.
+func RunBudgetFeedbackStressExperiment(cfg Config, validationSeed, evaluationSeed uint64, scorer ResponseScorer) (BudgetWeightedExperiment, error) {
+	return runBudgetWeightedExperiment(cfg, validationSeed, evaluationSeed, scorer, true, true)
+}
+
+func runBudgetWeightedExperiment(cfg Config, validationSeed, evaluationSeed uint64, scorer ResponseScorer, feedback, stress bool) (BudgetWeightedExperiment, error) {
 	if err := cfg.validate(); err != nil {
 		return BudgetWeightedExperiment{}, err
 	}
@@ -294,6 +301,12 @@ func runBudgetWeightedExperiment(cfg Config, validationSeed, evaluationSeed uint
 		stable.SpendComparisonToFixed = compareSpendAgainst(BudgetWeightedPaced, out.SelectedEvaluation.Summary, ss)
 		stable.SpendComparisonToMarket = compareSpendAgainst(MarketPaced, baseline.Summary, ss)
 		stable.SpendComparisonToScoredSurplus = compareSpendAgainst(ScoredMarketSurplusPaced, out.Baselines.Evaluation.Summary, ss)
+		if stress {
+			out.Stress, err = summarizeBudgetStress(evaluationCfg, evaluation, values, out)
+			if err != nil {
+				return BudgetWeightedExperiment{}, err
+			}
+		}
 		out.Ablation, err = summarizeBudgetAblation(evaluationCfg, evaluation, values, ablationMarkets, out)
 		if err != nil {
 			return BudgetWeightedExperiment{}, err

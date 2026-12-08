@@ -507,3 +507,88 @@ tests each prefix, step/interval, checkpoint and aggregate evidence.
 Repeated seed 831 with the additive audit fields reproduced byte-for-byte
 SHA-256 `7b320bcecd40d2071ac725804c43baa62ae8b21ae3259915d872afc40bfe46c1`.
 Earlier JSON hashes are historical before the additive audit fields.
+
+## Frozen-policy nonstationary stress suite (AD-ALG-010a)
+
+Opt in with `-budget-stress` in gated budget mode. The ordinary report is
+unchanged (including selection and five-stage ablation), and the additive
+`stress` report (`budget-stress/v1`) evaluates the same frozen scorer,
+conditional market, anchor, proportional gain and bounded controller.
+No stress outcome can influence fitting or selection. Every stressed
+case reuses the canonical auction and actual-spend prefix cap with three
+independent equal synthetic budgets (fixed, proportional, bounded).
+
+The fixed suite uses the evaluation seed's exact fixtures and scores:
+
+- Double all competitor offers in the second half of request order.
+- Double all competitor offers in the first half, then restore ordinary prices.
+- Stable-partition non-video requests before video requests; keep every
+  fixture, prebid feature, score and latent outcome paired. This is a
+  composition/order shift, **not** a wall-clock QPS burst.
+- Delay the controller observation by 100 completed requests.
+- Combine the late price shock with the same measurement delay.
+
+Fixture and baseline digests identify the paired market/composition
+transformation. Delay-only retains the identical fixture digest, because
+it changes controller knowledge, not traffic. Report the lag that
+distinguishes `observed_through_requests` and `observed_spend_nano` from
+the actual canonical spend at every 250-request checkpoint and terminal
+prefix, plus the maximum and terminal unobserved charge. The controller
+at request i receives the spend through max(0,i-D) completed requests;
+the admission constraint still sees all synthetic actual charges through
+i. The terminal measurement gap is before a final observation drain,
+not unsettled money. This is measurement staleness, not a simulation of
+asynchronous financial settlement, reservations, distributed workers or
+billable-event idempotency.
+
+Reproduce:
+
+```sh
+go run ./cmd/rtb-sim -scenario-version rtb-sim/v2 -seed 42 \
+  -requests 10000 -budget-nano 3000000000 \
+  -market-validation-seed 101 -calibration-selection-seeds 701,702 \
+  -budget-policy-validation-seed 721 -market-eval-seed 841 \
+  -budget-weighted -budget-stress
+```
+
+Two independent policy-selection runs use the same train/calibration/gate
+roles. Fresh validation 721 elected a 32x fixed anchor and gain 0 for both
+controllers; keep this negative result, do not discard it. Independently,
+the previous experiment's already-selected policy from validation 720
+(48x anchor, gain 64, bounded interval 50/step 2x/deadband 5 BPS) is
+stress-tested with disjoint fresh holdouts. No parameter retuning on
+the stressed holdouts. Results are not a comparison across validation
+seeds at matched traffic.
+
+| Case | Static selection 721: bounded utilization (seeds 841–843) | Active selection 720: bounded utilization (seeds 844–846) | Active audit pass |
+| --- | ---: | ---: | ---: |
+| Ordinary stationary (not a stress case) | 99.87–99.96% | 99.71–99.87% | 3/3 |
+| Market price up late | 53.91–54.28% | 61.00–61.55% | 0/3 |
+| Market price up early | 55.64–57.07% | 99.72–99.88% | 3/3 |
+| Video concentrated late | 99.97–99.99% | 99.97–99.99% | 3/3 |
+| Feedback delay 100 | 99.87–99.96% | 99.97–99.99% | 3/3 |
+| Combined late price and delay | 53.91–54.28% | 62.08–62.85% | 0/3 |
+
+All 30 paired stress cases (90 policy replays, each 10,000 requests)
+are within their hard budget. Static ties cannot strictly improve the
+chatter audit (0/15 pass). The active controller passes 9/15. Late
+competitor-price escalation remains an explicit failure: both controllers
+underdeliver, and their late-price realized spend is not comparable.
+The frozen historical price support and end-of-horizon constraints can
+limit adaptation; this experiment does not isolate their contributions.
+
+For the active selection the 100-request delayed bounded policy converts
+213/209/199 vs its paired delayed proportional reference 191/187/182
+(matched spend), yet the ordinary bounded policy converted 389/373/391
+on those same traffic seeds. Near-full spend is not proof of robustness:
+stale measurements can seriously degrade efficiency. The bounded
+controller's maximum unobserved spend in delay-only runs was
+35,655,261 / 37,313,274 / 40,647,755 nano. Combined late-price/delay
+fails attainment and the bounded controller changes weight 24 times vs
+proportional 1, so reduced chatter cannot be claimed. All bounded runs
+respect the configured step and interval irrespective of assessment.
+
+Final report with observed-prefix evidence reproduced byte-for-byte:
+721/841 SHA-256 `23ed1fe466340339a042413ee155f16bcd2e0a6623f164d4386494b43326d1d6`;
+720/844 SHA-256 `eee69ebb886962049ce8264034d80e829c90fecd92159274a36bedd862f569a4`.
+No production rollout, live traffic or financial authority.

@@ -29,6 +29,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	marketEvalSeed := flags.String("market-eval-seed", "", "evaluate the frozen market policy on a distinct holdout seed (v2 only)")
 
 	budgetWeighted := flags.Bool("budget-weighted", false, "evaluate validation-selected shadow price and conditional market (v2 only)")
+	budgetStress := flags.Bool("budget-stress", false, "evaluate frozen policies under synthetic market, composition and feedback-lag shocks (gated budget only)")
 	calibratedDecision := flags.Bool("calibrated-decision", false, "evaluate calibrated RTB response and historical-market surplus policy (v2 only)")
 	calibrationSelectionSeeds := flags.String("calibration-selection-seeds", "", "2–8 independent calibration selection seeds for gated decision or budget experiment")
 	policyValidationSeed := flags.String("budget-policy-validation-seed", "", "independent policy tuning seed for gated budget experiment")
@@ -63,6 +64,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	if policySeedSpecified != (*budgetWeighted && selectionSpecified) || (policySeedSpecified && *policyValidationSeed == "") {
 		fmt.Fprintln(stderr, "gated budget-weighted requires a separate budget-policy-validation-seed")
+		return 2
+	}
+	if *budgetStress && (!*budgetWeighted || !selectionSpecified || !policySeedSpecified) {
+		fmt.Fprintln(stderr, "budget-stress requires gated budget-weighted mode")
 		return 2
 	}
 	var report any
@@ -119,7 +124,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 					fmt.Fprintln(stderr, "invalid budget policy validation seed")
 					return 2
 				}
-				report, err = predict.RunRTBGatedBudgetExperiment(cfg, validation, seeds, policySeed, evaluation)
+				if *budgetStress {
+					report, err = predict.RunRTBGatedBudgetStressExperiment(cfg, validation, seeds, policySeed, evaluation)
+				} else {
+					report, err = predict.RunRTBGatedBudgetExperiment(cfg, validation, seeds, policySeed, evaluation)
+				}
 			} else {
 				report, err = predict.RunRTBGatedDecisionExperiment(cfg, validation, seeds, evaluation)
 			}
