@@ -52,7 +52,7 @@ Use new volumes and a fresh private .env for this candidate, including the new c
 ## V0.4 source recovery boundary (candidate)
 
 The only additive source migration is `0018_auction_admission_resolution.sql`;
-the selected schema17 bytes remain unchanged. Control schema8 appends the worker incarnation lease contract without provisioning lease roles in this preview. The new
+the selected schema17 bytes remain unchanged. Control schema8 appends the worker incarnation lease contract; schema9 adds a restricted observational evidence function. Neither provisions lease logins in this preview. The new
 function-only observer and resolver roles are **not** provisioned as Compose
 worker credentials. Existing historical claim times remain NULL. The separate
 operator API can seal an explicitly identified unresolved claim only after
