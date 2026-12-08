@@ -2,7 +2,7 @@
 
 Reliable, agent-ready programmatic advertising infrastructure.
 
-## Synthetic reference implementation — V0.4 accepted baseline with control evidence candidate
+## Synthetic reference implementation — V0.4 accepted baseline
 
 This preview demonstrates a bounded deterministic first-price auction, durable budget reservation and policy authorization, signed synthetic impression billing, and recoverable event delivery. PostgreSQL is the financial authority. All money is simulated; this is not a live ad exchange or a production-ready deployment.
 
@@ -46,7 +46,31 @@ docker compose --profile monitoring up -d prometheus
 docker compose run --rm -T --no-deps client prometheus
 ```
 
-This V0.4 successor candidate extends source schema 19 to 20 (monotonic tenant opt-in and source-local leased Claim/Record), retains control schema 9 and optional independent consumer schema 1. A separate operator enabler, lease projector and per-incarnation trader are required for opt-in. The default preview does not provision lease identities, issue leases or enable enforcement; it remains deliberately on the established non-leased synthetic path. The explicit configure command registers the fixed synthetic manifest, publishes and verifies its projection, waits for the worker's ACK, activates generation 1 and projects the source epoch. The policy process uses only the restricted claimed trader; historical replay and signed billing share the same HTTP service. The frozen V0.2 preview at ebd15a5 uses schema 14. No automatic upgrade of existing volumes is provided. No host port is published; all processes in the shared loopback namespace must be trusted. Keep the generated .env private and with its volumes.
+The accepted V0.4 baseline uses source schema 20 (monotonic tenant opt-in
+and source-local leased Claim/Record), control schema 9 and optional
+independent consumer schema 1. Lease enforcement requires explicit operator
+opt-in, separately provisioned lease identities, a lease projector and a
+per-incarnation trader. The existing projected worker supervisor can renew
+an already-issued and projected lease through the control/source evidence
+protocol; it does not issue, enable, revoke or recover leases automatically.
+The trusted operator can explicitly drain admission, stop supervised renewal,
+retire source authority with an exact REVOKE receipt and then revoke control
+using its independent revision. Recovery of an uncertain source reply
+requires that receipt; control revocation may remain unconfirmed. Neither
+retirement nor lease expiry resolves an existing claim. No automatic restart,
+credential provisioning or listener management is provided.
+The default preview does not provision lease identities, issue leases or enable
+enforcement; it remains deliberately on the established non-leased
+synthetic path.
+
+The explicit configure command registers the fixed synthetic manifest,
+publishes and verifies its projection, waits for the worker's ACK, activates
+generation 1 and projects the source epoch. The policy process uses only
+the restricted claimed trader; historical replay and signed billing share
+the same HTTP service. The frozen V0.2 preview at ebd15a5 uses schema 14.
+No automatic upgrade of existing volumes is provided. No host port is
+published; all processes in the shared loopback namespace must be trusted.
+Keep the generated .env private and with its volumes.
 
 ### Runtime and product boundaries
 
@@ -56,13 +80,14 @@ with the reclaimer and optional publisher/consumer. The candidate-only
 financial authorities. PostgreSQL source migrations, not a Go in-memory
 balance model, define committed financial transitions.
 
-The accepted schema17 trading authority, retained by the additive schema18
-recovery increment, assembles those building blocks in the private
+The accepted schema 17 trading authority, retained through additive source
+schemas 18–20, assembles those building blocks in the private
 Compose process: publish and confirm the registered manifest, stage and ACK
 the actual worker, activate and project the exact source epoch, and serve
 through the history-first claimed-auction path. The fixed single generation
-and worker are deliberate preview bounds. No dynamic rolling-update or
-worker-lease claim is made. Do not interpret an ACK or a registered manifest
+and worker are deliberate default preview bounds. The lease-capable path is
+explicitly opt-in; it is not a second trading authority or a claim of automated
+rolling updates. Do not interpret an ACK or a registered manifest
 alone as permission to serve. The normal product binary rejects the preceding-schema `legacy-policy`
 mode. Only the dedicated historical regression build
 (`go build -tags adtech_legacy_test ./cmd/adtech-demo`) includes it; the
@@ -77,6 +102,10 @@ implementation is excluded from the product Docker build context.
 - [Reservation exposure audit](ops/sql/reservation_backlog.sql)
 - [Outbox backlog audit](ops/sql/outbox_backlog.sql)
 - [First-attempt reconciliation audit (schema18)](docs/runbooks/first-attempt-audit.md)
+- [Source worker lease fence](docs/architecture/source-worker-lease-fence.md)
+- [Projected worker lifecycle](docs/architecture/projected-worker-lifecycle.md)
+- [Controlled worker retirement](docs/architecture/worker-retirement.md)
+- [Campaign draft workflow](docs/architecture/campaign-draft-v1.md)
 
 CI covers Go validation, independent process smoke, PostgreSQL 15/16
 financial integration, the independent configuration registry matrix and
@@ -88,8 +117,15 @@ and preparation ACK), [#106](https://github.com/avaargsh/adtech-platform/pull/10
 [#121](https://github.com/avaargsh/adtech-platform/pull/121) (canonical
 schema 17 synthetic product),
 [#136](https://github.com/avaargsh/adtech-platform/pull/136) (additive schema 18 terminal stale-claim recovery),
-[#141](https://github.com/avaargsh/adtech-platform/pull/141) (control schema 8 incarnation lease; opt-in gate only, not source-local admission enforcement), and
-[#139](https://github.com/avaargsh/adtech-platform/pull/139) (read-only Campaign account/currency preflight). Each was merged with its tested tree
+[#141](https://github.com/avaargsh/adtech-platform/pull/141) (control schema 8 incarnation lease; opt-in gate only),
+[#143](https://github.com/avaargsh/adtech-platform/pull/143) (control schema 9 lease evidence),
+[#145](https://github.com/avaargsh/adtech-platform/pull/145) (source schema 19 lease evidence),
+[#146](https://github.com/avaargsh/adtech-platform/pull/146) (source schema 20 leased admission opt-in),
+[#149](https://github.com/avaargsh/adtech-platform/pull/149) (projected worker lease renewal),
+[#151](https://github.com/avaargsh/adtech-platform/pull/151) (controlled, source-first worker retirement),
+[#139](https://github.com/avaargsh/adtech-platform/pull/139) (read-only Campaign account/currency preflight),
+[#144](https://github.com/avaargsh/adtech-platform/pull/144) (Campaign publication intent), and
+[#147](https://github.com/avaargsh/adtech-platform/pull/147) (Campaign source projection). Each was merged with its tested tree
 unchanged. V0.2 stays pinned to its original accepted SHA. Consult CI for
 the exact revision being used; newer code is not automatically accepted.
 See [configuration architecture](docs/architecture/config-snapshot-v1.md)
@@ -134,4 +170,17 @@ ADTECH_POLICY_VERIFIER_DSN="$VERIFIER_DSN" \
 
 This stages and verifies source policies and records a fenced confirmation; it does not select or register a runtime, acknowledge a worker, activate, project an epoch or change funds. An uncertain outcome may leave a binding or staged policies: retry only the same current target. All five campaign commands are excluded from the serving image. See the [Campaign draft workflow](docs/architecture/campaign-draft-v1.md) for statuses and exit codes.
 
-Development proceeds through small, tested pull requests.
+### Offline algorithm research
+
+The [synthetic simulator](algorithms/simulator/README.md) is an offline research
+and replay harness. It explores bidding, pacing, and delayed-feedback behavior
+without live traffic or money. The accepted [#148](https://github.com/avaargsh/adtech-platform/pull/148)
+stress and delay-alignment evidence includes both passing delay-only cases
+and failed combined late-price/delay cases. Simulated budgets and
+counterfactual results are not production authorization, financial evidence,
+or a second serving path. The source PostgreSQL hard cap, history-first decision and journal
+remain authoritative.
+
+Development proceeds from the accepted main branch through small, tested pull
+requests. Historical candidates and frozen release trees are evidence, not
+alternative product routes.
