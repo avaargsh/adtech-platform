@@ -206,3 +206,87 @@ func TestGatedBudgetAblationFrozenRoles(t *testing.T) {
 		}
 	}
 }
+
+func TestGatedBudgetStressOnlyTouchesHoldout(t *testing.T) {
+	cfg := decisionConfig()
+	cfg.Requests = 5000
+	a, err := RunRTBGatedBudgetStressExperiment(cfg, 101, []uint64{701, 702}, 721, 841)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := RunRTBGatedBudgetStressExperiment(cfg, 101, []uint64{701, 702}, 721, 842)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x, y := a.Decision.Stress, b.Decision.Stress
+	if x == nil || y == nil || x.Version != simulator.BudgetStressVersion || len(x.Cases) != 5 || len(y.Cases) != 5 ||
+		x.FrozenAnchorBPS != y.FrozenAnchorBPS || x.FrozenBoundedConfig != y.FrozenBoundedConfig ||
+		x.FrozenProportionalGain != y.FrozenProportionalGain || x.BaselineScenarioSHA256 == y.BaselineScenarioSHA256 ||
+		a.Artifact != b.Artifact || !reflect.DeepEqual(a.Gate, b.Gate) || a.Decision.MarketSHA256 != b.Decision.MarketSHA256 ||
+		!reflect.DeepEqual(a.Decision.Stability.ValidationCandidates, b.Decision.Stability.ValidationCandidates) {
+		t.Fatal("stress outcomes changed frozen policy")
+	}
+	for _, d := range []simulator.BudgetWeightedExperiment{a.Decision, b.Decision} {
+		s := d.Stress
+		if s.FrozenAnchorBPS != d.SelectedCostWeightBPS || s.FrozenBoundedConfig != d.Stability.SelectedConfig ||
+			s.FrozenProportionalGain != d.Feedback.SelectedGain || s.BaselineScenarioSHA256 != d.Evaluation.ScenarioSHA256 {
+			t.Fatal("incorrect frozen stress provenance")
+		}
+		for _, c := range s.Cases {
+			for _, r := range []simulator.SurplusPolicyResult{c.Fixed, c.Proportional.Feedback.Result, c.Bounded.Feedback.Result} {
+				if r.Summary.SpendNano+r.Summary.RemainingNano != cfg.BudgetNano || r.Summary.RemainingNano < 0 || r.QuarterSpendNano > cfg.BudgetNano/4 {
+					t.Fatal("stress bypassed hard budget", c.Spec.Name)
+				}
+			}
+			for _, r := range []simulator.StressFeedbackResult{c.Proportional, c.Bounded} {
+				if r.MaxUnobservedSpendNano < r.TerminalUnobservedSpendNano || r.MaxUnobservedSpendNano > r.Feedback.Result.Summary.SpendNano ||
+					(c.Spec.FeedbackDelayRequests == 0 && r.MaxUnobservedSpendNano != 0) {
+					t.Fatal("invalid observation gap", c.Spec.Name)
+				}
+			}
+			if c.Bounded.Feedback.MaxWeightStepBPS > s.FrozenBoundedConfig.MaxStepBPS ||
+				c.Bounded.Feedback.WeightChanges > (cfg.Requests-1)/s.FrozenBoundedConfig.IntervalRequests ||
+				c.Assessment.ComparableSpend != c.BoundedVsProportional.Comparable ||
+				c.BoundedVsProportional.Comparable != (c.BoundedVsProportional.ConversionDelta != nil) {
+				t.Fatal("invalid control/evidence", c.Spec.Name)
+			}
+			if (c.Spec.Name == "feedback-delay-100") != (c.ScenarioSHA256 == s.BaselineScenarioSHA256) {
+				t.Fatal("unexpected stress scenario identity", c.Spec.Name)
+			}
+			if c.Spec.Name == "feedback-delay-100" && !reflect.DeepEqual(c.Fixed, d.SelectedEvaluation) {
+				t.Fatal("observation delay affected fixed policy")
+			}
+			if (c.DelayCompensation != nil) != (c.Spec.FeedbackDelayRequests > 0) {
+				t.Fatal("compensation presence differs from delay", c.Spec.Name)
+			}
+			if comp := c.DelayCompensation; comp != nil {
+				aligned := comp.Aligned.Feedback
+				if comp.Version != simulator.BudgetDelayCompensationVersion ||
+					aligned.Result.Summary.SpendNano+aligned.Result.Summary.RemainingNano != cfg.BudgetNano ||
+					aligned.Result.Summary.RemainingNano < 0 || aligned.Result.QuarterSpendNano > cfg.BudgetNano/4 ||
+					aligned.MaxWeightStepBPS > s.FrozenBoundedConfig.MaxStepBPS ||
+					aligned.WeightChanges > (cfg.Requests-1)/s.FrozenBoundedConfig.IntervalRequests ||
+					comp.AlignedVsDelayed.Comparable != (comp.AlignedVsDelayed.ConversionDelta != nil) ||
+					comp.AlignedVsZeroLag.Comparable != (comp.AlignedVsZeroLag.ConversionDelta != nil) {
+					t.Fatal("aligned policy escaped bound or comparison gate", c.Spec.Name)
+				}
+				if c.Spec.Name == "feedback-delay-100" && comp.ZeroLagSummary != d.Stability.Evaluation.Result.Summary {
+					t.Fatal("zero-lag reference differs from ordinary bounded")
+				}
+				if c.Spec.Name == "combined-late-price-and-delay" {
+					if comp.ZeroLagSummary != s.Cases[0].Bounded.Feedback.Result.Summary || c.ScenarioSHA256 != s.Cases[0].ScenarioSHA256 {
+						t.Fatal("combined delay used wrong zero-lag traffic")
+					}
+				}
+			}
+		}
+	}
+	ordinary, err := RunRTBGatedBudgetExperiment(cfg, 101, []uint64{701, 702}, 721, 841)
+	if err != nil || ordinary.Decision.Stress != nil {
+		t.Fatal("ordinary mode changed", err)
+	}
+	a.Decision.Stress = nil
+	if !reflect.DeepEqual(a, ordinary) {
+		t.Fatal("stress changed baseline report")
+	}
+}

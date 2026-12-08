@@ -64,3 +64,37 @@ func TestGatedBudgetCLI(t *testing.T) {
 		}
 	}
 }
+
+func TestBudgetStressCLI(t *testing.T) {
+	for _, args := range [][]string{
+		{"-budget-stress"},
+		{"-budget-stress", "-budget-weighted", "-market-validation-seed", "101", "-market-eval-seed", "841"},
+		{"-budget-stress", "-calibrated-decision", "-market-validation-seed", "101", "-market-eval-seed", "841", "-calibration-selection-seeds", "701,702"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := run(args, nil, &stdout, &stderr); code == 0 || stdout.Len() != 0 {
+			t.Fatal("invalid stress mode accepted", args)
+		}
+	}
+	var stdout, stderr bytes.Buffer
+	args := []string{"-scenario-version", simulator.ContextVersion, "-requests", "5000", "-budget-nano", "0", "-market-validation-seed", "101", "-market-eval-seed", "841", "-budget-weighted", "-calibration-selection-seeds", "701,702", "-budget-policy-validation-seed", "721", "-budget-stress"}
+	if code := run(args, nil, &stdout, &stderr); code != 0 {
+		t.Fatalf("stress CLI: %d %s", code, stderr.String())
+	}
+	var got predict.RTBGatedBudgetExperiment
+	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Decision.Stress == nil || len(got.Decision.Stress.Cases) != 5 {
+		t.Fatal("stress report missing")
+	}
+	for _, c := range got.Decision.Stress.Cases {
+		if c.Assessment.Passed || c.Fixed.Summary.SpendNano != 0 || c.Proportional.Feedback.Result.Summary.SpendNano != 0 || c.Bounded.Feedback.Result.Summary.SpendNano != 0 ||
+			c.Bounded.MaxUnobservedSpendNano != 0 {
+			t.Fatal("zero cap or unattained comparison violated", c.Spec.Name)
+		}
+		if comp := c.DelayCompensation; comp != nil && (comp.Assessment.Passed || comp.Aligned.Feedback.Result.Summary.SpendNano != 0) {
+			t.Fatal("zero cap falsely accepted delay compensation", c.Spec.Name)
+		}
+	}
+}

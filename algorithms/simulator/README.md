@@ -596,3 +596,166 @@ Zero-step output matches the fixed shadow-price policy (apart from the
 strategy label). Repeated 3B/831 output is byte-for-byte identical:
 SHA-256 `e9e2939d7f4ed791f6bcb4665595a8b68be3b9d732fbc360bd0b6279b94049ac`.
 Older JSON hashes refer to reports before the new additive field.
+
+## Frozen-policy nonstationary stress suite (AD-ALG-010a)
+
+Opt in with `-budget-stress` in gated budget mode. The ordinary report is
+unchanged (including selection and five-stage ablation), and the additive
+`stress` report (`budget-stress/v1`) evaluates the same frozen scorer,
+conditional market, anchor, proportional gain and bounded controller.
+No stress outcome can influence fitting or selection. Every stressed
+case reuses the canonical auction and actual-spend prefix cap with three
+independent equal synthetic budgets (fixed, proportional, bounded).
+
+The fixed suite uses the evaluation seed's exact fixtures and scores:
+
+- Double all competitor offers in the second half of request order.
+- Double all competitor offers in the first half, then restore ordinary prices.
+- Stable-partition non-video requests before video requests; keep every
+  fixture, prebid feature, score and latent outcome paired. This is a
+  composition/order shift, **not** a wall-clock QPS burst.
+- Delay the controller observation by 100 completed requests.
+- Combine the late price shock with the same measurement delay.
+
+Fixture and baseline digests identify the paired market/composition
+transformation. Delay-only retains the identical fixture digest, because
+it changes controller knowledge, not traffic. Report the lag that
+distinguishes `observed_through_requests` and `observed_spend_nano` from
+the actual canonical spend at every 250-request checkpoint and terminal
+prefix, plus the maximum and terminal unobserved charge. The controller
+at request i receives the spend through max(0,i-D) completed requests;
+the admission constraint still sees all synthetic actual charges through
+i. The terminal measurement gap is before a final observation drain,
+not unsettled money. This is measurement staleness, not a simulation of
+asynchronous financial settlement, reservations, distributed workers or
+billable-event idempotency.
+
+Reproduce:
+
+```sh
+go run ./cmd/rtb-sim -scenario-version rtb-sim/v2 -seed 42 \
+  -requests 10000 -budget-nano 3000000000 \
+  -market-validation-seed 101 -calibration-selection-seeds 701,702 \
+  -budget-policy-validation-seed 721 -market-eval-seed 841 \
+  -budget-weighted -budget-stress
+```
+
+Two independent policy-selection runs use the same train/calibration/gate
+roles. Fresh validation 721 elected a 32x fixed anchor and gain 0 for both
+controllers; keep this negative result, do not discard it. Independently,
+the previous experiment's already-selected policy from validation 720
+(48x anchor, gain 64, bounded interval 50/step 2x/deadband 5 BPS) is
+stress-tested with disjoint fresh holdouts. No parameter retuning on
+the stressed holdouts. Results are not a comparison across validation
+seeds at matched traffic.
+
+| Case | Static selection 721: bounded utilization (seeds 841–843) | Active selection 720: bounded utilization (seeds 844–846) | Active audit pass |
+| --- | ---: | ---: | ---: |
+| Ordinary stationary (not a stress case) | 99.87–99.96% | 99.71–99.87% | 3/3 |
+| Market price up late | 53.91–54.28% | 61.00–61.55% | 0/3 |
+| Market price up early | 55.64–57.07% | 99.72–99.88% | 3/3 |
+| Video concentrated late | 99.97–99.99% | 99.97–99.99% | 3/3 |
+| Feedback delay 100 | 99.87–99.96% | 99.97–99.99% | 3/3 |
+| Combined late price and delay | 53.91–54.28% | 62.08–62.85% | 0/3 |
+
+All 30 paired stress cases (90 policy replays, each 10,000 requests)
+are within their hard budget. Static ties cannot strictly improve the
+chatter audit (0/15 pass). The active controller passes 9/15. Late
+competitor-price escalation remains an explicit failure: both controllers
+underdeliver, and their late-price realized spend is not comparable.
+The frozen historical price support and end-of-horizon constraints can
+limit adaptation; this experiment does not isolate their contributions.
+
+For the active selection the 100-request delayed bounded policy converts
+213/209/199 vs its paired delayed proportional reference 191/187/182
+(matched spend), yet the ordinary bounded policy converted 389/373/391
+on those same traffic seeds. Near-full spend is not proof of robustness:
+stale measurements can seriously degrade efficiency. The bounded
+controller's maximum unobserved spend in delay-only runs was
+35,655,261 / 37,313,274 / 40,647,755 nano. Combined late-price/delay
+fails attainment and the bounded controller changes weight 24 times vs
+proportional 1, so reduced chatter cannot be claimed. All bounded runs
+respect the configured step and interval irrespective of assessment.
+
+Final report with observed-prefix evidence reproduced byte-for-byte:
+721/841 SHA-256 `23ed1fe466340339a042413ee155f16bcd2e0a6623f164d4386494b43326d1d6`;
+720/844 SHA-256 `eee69ebb886962049ce8264034d80e829c90fecd92159274a36bedd862f569a4`.
+No production rollout, live traffic or financial authority.
+
+After integration with AD-ALG-009f, ordinary gated reports also include
+the independently evaluated `dual` diagnostic. The stress suite still
+uses only its three documented frozen policies. For validation seed 720 /
+holdout 844 the prior stress report is identical after removing only the
+additive `dual` field; the integrated full report SHA-256 is
+`9c0e9b8cfdc0e97902ff0036c0c1162dcf8fac604e6d9c972bc71bd381a72af3`.
+Without `-budget-stress`, the integrated 705/831 ordinary report is
+byte-identical to the dual-only report above.
+
+### Timestamp-aligned budget feedback (AD-ALG-010b)
+
+The earlier delayed controller receives spend through request prefix
+j = max(0, i-D), but compares it to the target through current prefix i.
+This treats the unobserved interval as a spend deficit and can saturate
+the multiplier at 1x even if actual spending is near target. The aligned
+candidate instead uses the **same observed prefix** for target and spend:
+
+```text
+j = max(0, completed_requests - delay_requests)
+observed_target = prefix_budget(total_budget, j, total_requests)
+desired = proportional_weight(anchor, gain, observed_target, observed_spend)
+weight = existing_bounded_update(current_request_index, desired)
+```
+
+No imputed or unobserved actual charges enter the controller. Update
+schedule, anchor, gain, rate limit, deadband, frozen response model and
+market are identical. The canonical actual-charge admission cap still
+applies at current prefix i+1. With no observation yet the target is
+zero and the controller stays at the anchor. This is timestamp alignment,
+not a predictive state observer or asynchronous financial settlement.
+
+In `-budget-stress` reports only, the two delayed cases now include
+`delay_compensation` (`observed-prefix-target/v1`): the aligned
+replay, same-transformed-traffic zero-lag summary, matched-spend
+comparisons and an explicit audit. The observation trace additionally
+records the exact historical target. The diagnostic reference and prior
+stress assessments remain unchanged; the ordinary report retains the
+upstream dual candidate. Historical stress JSON hashes predate the
+dual and alignment fields.
+
+The audit requires delayed, aligned and same-traffic zero-lag policies
+each attain at least 99% cap; spend be comparable to both references;
+aligned conversions strictly improve over delayed and retain >=95% of
+zero-lag conversions. No selection or serving authority follows. More
+weight changes than a saturated delayed controller can be expected;
+the same hard update interval and maximum step still apply.
+
+Executed the previous stress command with frozen policy-validation seed
+720 and fresh independent holdouts 851/852/853 (10,000 requests each,
+3B nano, 48x anchor, gain64, interval50, max step2x, deadband5 BPS);
+also static reference validation 721 / fresh holdout 854. No tuning on
+these outcomes.
+
+| Delay-only seed | Raw delayed conversions | Aligned conversions | Zero-lag conversions | Aligned utilization | Audit |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 851 | 210 | 393 | 397 | 99.41% | pass |
+| 852 | 197 | 363 | 367 | 99.93% | pass |
+| 853 | 183 | 324 | 325 | 99.32% | pass |
+| 854 (gain 0) | 385 | 385 | 385 | 99.91% | fail (tie) |
+
+All three active alignments pass the 1% spend gates against both
+references and retain 98.9%–99.7% of zero-lag conversions. Changes
+increase from 79–82 to 193–197; max adjacent step stays at 2x. This is
+recovery of synthetic efficiency, not fewer changes or general stability.
+In the combined late-price/delay case aligned utilization is only
+61.07–61.33% (active seeds); no audit passes, because all three
+references underdeliver. The same transformed zero-lag summary, not the
+unshocked ordinary run, is used for that audit. Static gain0 is unchanged
+and does not falsely pass. No budget overspend in any replay.
+
+Tests independently reconstruct all observed targets, charges, updates
+and trace checkpoints with lag 0, 1, 100 and the entire horizon; zero lag
+equals ordinary bounded policy, zero observations equal fixed anchor.
+The final seed 851 report repeated byte-for-byte:
+SHA-256 `a1848a198b67d4ebfb82e8376973f4c7113f4361b8ec62dc10481bec5726d666`.
+Market-support adaptation, unknown/variable delay, clock-based pacing,
+distributed observations and actual billing remain separate work.

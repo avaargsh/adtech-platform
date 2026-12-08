@@ -53,6 +53,16 @@ type RTBGatedBudgetExperiment struct {
 // RunRTBGatedBudgetExperiment freezes the model and gate before independent
 // policy tuning. The selected policy never observes evaluation outcomes.
 func RunRTBGatedBudgetExperiment(cfg simulator.Config, calibrationSeed uint64, selection []uint64, policySeed, evaluationSeed uint64) (RTBGatedBudgetExperiment, error) {
+	return runRTBGatedBudgetExperiment(cfg, calibrationSeed, selection, policySeed, evaluationSeed, false)
+}
+
+// RunRTBGatedBudgetStressExperiment keeps the gate and policy selection
+// unchanged and runs the stress suite only against frozen held-out policies.
+func RunRTBGatedBudgetStressExperiment(cfg simulator.Config, calibrationSeed uint64, selection []uint64, policySeed, evaluationSeed uint64) (RTBGatedBudgetExperiment, error) {
+	return runRTBGatedBudgetExperiment(cfg, calibrationSeed, selection, policySeed, evaluationSeed, true)
+}
+
+func runRTBGatedBudgetExperiment(cfg simulator.Config, calibrationSeed uint64, selection []uint64, policySeed, evaluationSeed uint64, stress bool) (RTBGatedBudgetExperiment, error) {
 	if err := gatedDecisionSeeds(cfg.Seed, calibrationSeed, evaluationSeed, selection); err != nil {
 		return RTBGatedBudgetExperiment{}, err
 	}
@@ -71,7 +81,11 @@ func RunRTBGatedBudgetExperiment(cfg simulator.Config, calibrationSeed uint64, s
 	if err != nil {
 		return RTBGatedBudgetExperiment{}, err
 	}
-	result, err := simulator.RunBudgetFeedbackExperiment(cfg, policySeed, evaluationSeed, score)
+	run := simulator.RunBudgetFeedbackExperiment
+	if stress {
+		run = simulator.RunBudgetFeedbackStressExperiment
+	}
+	result, err := run(cfg, policySeed, evaluationSeed, score)
 	if err != nil {
 		return RTBGatedBudgetExperiment{}, err
 	}
