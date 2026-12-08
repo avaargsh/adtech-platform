@@ -172,6 +172,66 @@ same database. It grants no projection/worker/activation/financial
 authority. Account compatibility remains rechecked in the existing
 source installation transaction when that separate operation is executed.
 
+## Reconcile the registered source projection
+
+The desired generation is separate from the registered complete synthetic
+runtime manifest. A trusted operator must first compile and register that
+manifest through the existing `configsnapshot.CompileRuntime` /
+`RuntimeRegistryWriter.Put` authority (as in the private Compose workflow).
+The campaign draft is not a runtime manifest; it does not supply endpoint,
+credential revision or runtime limits. This command never synthesizes or
+registers a manifest. The existing runtime compiler supports only a single
+mock route with explicitly constrained loopback endpoint and runtime fields.
+There is no standalone runtime-manifest registration CLI in this increment.
+
+Supply the exact tenant, desired generation, desired snapshot version
+and registered runtime version, plus independent capabilities:
+
+```sh
+ADTECH_CONFIG_READER_DSN="$CONFIG_READER_DSN" \
+ADTECH_RUNTIME_READER_DSN="$RUNTIME_READER_DSN" \
+ADTECH_PROJECTION_CONTROLLER_DSN="$CONTROLLER_DSN" \
+ADTECH_POLICY_INSTALLER_DSN="$INSTALLER_DSN" \
+ADTECH_POLICY_VERIFIER_DSN="$VERIFIER_DSN" \
+  go run ./cmd/adtech-campaign-reconcile-projection \
+  -tenant preview -version "$SNAPSHOT_VERSION" \
+  -generation "$DESIRED_GENERATION" -runtime-version "$RUNTIME_VERSION"
+```
+
+The first three DSNs must address the same trusted control database (roles
+`adtech_config_reader`, `adtech_config_runtime_reader`,
+`adtech_config_projection_reconciler`); the last two address the same
+trusted source database (roles `adtech_budget_policy_installer` and
+`adtech_budget_policy_verifier`). Provision separate least-privilege
+logins; the command does not independently attest database pairing or
+deployment ACLs. It is not tenant authorization.
+
+The adapter delegates to `ProjectionReconciler.ReconcileRegistered`:
+restore exact historical manifest and snapshot, fence the current desired
+generation, durably bind the registered target, install the immutable
+source rows with account/currency checks, read back the exact installation,
+and record fenced control confirmation. Binding, source installation and
+confirmation commit separately; there is no distributed transaction.
+Missing accounts or denied verification can leave an immutable binding or
+staged source rows without confirmation. After a lost response or failed
+attempt, inspect the desired identity and retry the same tuple only if
+it remains current. A superseded target cannot confirm as current;
+staged rows do not constitute evidence of activation. Never substitute a
+new target or infer a generation.
+
+Only a successful reconciliation returns a JSON receipt with tenant,
+generation, snapshot and runtime version. The receipt acknowledges the
+exact identity confirmed by the operation, not the current head at a later
+read. The binary exits 0 after confirmation and receipt write, 1 for
+operational/uncertain outcomes, 2 for incomplete or invalid arguments.
+The operation is bounded to 15 seconds and errors are sanitized. Failure
+does not prove rollback of earlier committed stages.
+
+No new source/control schema, writer, publisher, worker preparation ACK,
+activation, lease, lease-enforcement opt-in, admission epoch, decision, reservation or ledger path
+is introduced. The existing worker, activation and epoch workflow
+remains separate.
+
 ## Boundaries
 
 - No new table, migration, registry, active pointer or schema authority.
@@ -182,8 +242,8 @@ source installation transaction when that separate operation is executed.
 - A registered manifest alone is not permission to serve. The existing
   explicit publication, source projection, worker ACK and activation chain
   remains authoritative.
-- None of the four campaign commands is part of the serving image. Existing product
-  binaries, source schema 18, control schema 9 and consumer schema 1 are
+- None of the five campaign commands is part of the serving image. Existing product
+  binaries, source schema 20, control schema 9 and consumer schema 1 are
   unchanged.
 - Tenant ownership, user authentication and business-object authorization
   remain outside this operator CLI and require a separately reviewed
