@@ -137,3 +137,12 @@ jobs:
         run: |
           bash tests/postgres/schema8_worker_lease_upgrade.sh
           go test -count=1 -v ./internal/configsnapshot -run '^TestPostgresWorkerIncarnationLease$'
+
+      - name: Verify Campaign publication intent and exact replay
+        env:
+          ADTECH_CAMPAIGN_PUBLICATION_TEST: '1'
+          ADTECH_CONFIG_WRITER_DSN: postgres://adtech_config_writer_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_CONFIG_READER_DSN: postgres://adtech_config_reader_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_CONFIG_PUBLISHER_DSN: postgres://adtech_config_publisher_test:test-only@localhost:5432/adtech_config_test?sslmode=disable
+          ADTECH_CONFIG_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_config_test?sslmode=disable
+        run: go test -count=1 -race -v ./internal/campaign -run '^TestPostgresCampaignPublicationIntent$'

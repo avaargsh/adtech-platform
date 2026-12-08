@@ -114,6 +114,13 @@ ADTECH_CONFIG_READER_DSN="$CONFIG_READER_DSN" ADTECH_CAMPAIGN_AUDITOR_DSN="$SOUR
   go run ./cmd/adtech-campaign-preflight -tenant preview -version "$SNAPSHOT_VERSION"
 ```
 
-Preflight is an operator-only, point-in-time read, not a publication gate or assurance of available funds. The source policy-installation transaction still checks account/currency existence before staging policy rows. All three campaign commands are excluded from the serving image. See the [Campaign draft workflow](docs/architecture/campaign-draft-v1.md) for statuses and exit codes.
+Preflight is an operator-only, point-in-time read, not a publication gate or assurance of available funds. The source policy-installation transaction still checks account/currency existence before staging policy rows. To request a desired publication separately, supply an explicit operation ID and generation fence (0 only when creating the initial intent):
+
+```sh
+ADTECH_CONFIG_READER_DSN="$CONFIG_READER_DSN" ADTECH_CONFIG_PUBLISHER_DSN="$CONFIG_PUBLISHER_DSN" \
+  go run ./cmd/adtech-campaign-request-publication -tenant preview -version "$SNAPSHOT_VERSION" -operation initial-v1 -expected-generation 0
+```
+
+This records intent only; it does not install source policies, prepare a runtime, activate, serve or change funds. A receipt acknowledges the requested operation (including historical replay), not the current desired or effective head. All four campaign commands are excluded from the serving image. See the [Campaign draft workflow](docs/architecture/campaign-draft-v1.md) for statuses and exit codes.
 
 Development proceeds through small, tested pull requests.
