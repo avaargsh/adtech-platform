@@ -109,3 +109,13 @@ live exact source grant rejects new claims. No downgrade operation exists.
 History remains readable/completable using the existing canonical history
 path, including after source revocation. Preserve the source17–19 and
 control8–9 migration bytes. Use synthetic traffic and amounts only.
+
+## V0.4 projected renewal lifecycle (AD-REC-003d1)
+
+The [projected supervisor contract](../architecture/projected-worker-lifecycle.md)
+provides a controller-side renewal loop for explicitly opted-in source20
+tenants. The default preview remains unopted; it does not provision or run
+that lifecycle. A source receipt does not grant readiness by itself. Stop
+locally after an uncertain renewal, inspect the exact receipt and reconcile
+the two database revisions; never automatically retry or reuse an expired
+incarnation.

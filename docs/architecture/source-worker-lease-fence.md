@@ -1,6 +1,6 @@
 # AD-REC-003 — Source-local Worker Incarnation Lease fence
 
-**Status:** control evidence accepted (#143); source19 projection and terminal revocation candidate implemented. No claim/record enforcement or serving change.
+**Status:** control9 evidence (#143), source19 projection (#145) and source20 opt-in/transaction enforcement (#146) accepted. See [AD-REC-003d1](projected-worker-lifecycle.md) for the projected renewal lifecycle; deployment rollout remains pending.
 **Base:** AD-REC-002, PR #141, commit
 `9c42a2083b66749d1b040b8d83cf1936aadf2190`.
 **Prerequisites:** AD-REC-001 (source schema 18), AD-REC-002 (control schema

@@ -274,15 +274,29 @@ func TestPostgresSourceWorkerLeaseEnforcement(t *testing.T) {
 	if cl, err := bStore.Claim(ctx, request("renewed")); err != nil || cl != nil {
 		t.Fatalf("duplicate claim %v", err)
 	}
-	rev, err := control.Renew(ctx, a, 1, 60*time.Second)
+	supervisor, err := decision.NewProjectedWorkerLeaseSupervisor(a, "adtech_leased_trader_one", control, evidence, projector, 1, 60*time.Second, 10*time.Second, 3*time.Second)
 	must(err)
-	if rev != 2 {
-		t.Fatal("renew revision")
+	leaseCtx, stopLease := context.WithCancel(ctx)
+	leaseDone := make(chan error, 1)
+	defer stopLease()
+	go func() { leaseDone <- supervisor.Run(leaseCtx) }()
+	readyDeadline := time.Now().Add(3 * time.Second)
+	for !supervisor.Ready(a) {
+		select {
+		case err := <-leaseDone:
+			t.Fatalf("projected renewal failed: %v", err)
+		case <-time.After(5 * time.Millisecond):
+			if time.Now().After(readyDeadline) {
+				t.Fatal("projected renewal did not become ready")
+			}
+		}
 	}
-	obs, err := projector.Observe(ctx, evidence, a, "adtech_leased_trader_one", 1)
+	op := decision.ProjectedWorkerLeaseRenewalOperationID(a, 2)
+	receipt, found, err := projector.Receipt(ctx, a, op)
 	must(err)
-	_, err = projector.Apply(ctx, obs, "renew-a")
-	must(err)
+	if !found || receipt.Kind != "PROJECT" || receipt.ExpectedRevision != 1 || receipt.Revision != 2 {
+		t.Fatalf("local readiness without exact source receipt: %+v", receipt)
+	}
 	_, err = aStore.Commit(ctx, renewed, nil)
 	must(err)
 	// Stage must match exact lease key at control gate, no generic gate adoption.
@@ -294,7 +308,7 @@ func TestPostgresSourceWorkerLeaseEnforcement(t *testing.T) {
 	wrongLeased, err := NewLeasedSourceFencedEffectiveAuctionGate(another, rr, controlReader, time.Second)
 	must(err)
 	fail(wrongLeased.Adopt(ctx, stages[0]))
-	gate, err := NewLeasedSourceFencedEffectiveAuctionGate(a, rr, controlReader, time.Second)
+	gate, err := NewSupervisedSourceFencedEffectiveAuctionGate(a, rr, controlReader, supervisor, time.Second)
 	must(err)
 	must(gate.Adopt(ctx, stages[0]))
 	router, err := NewSourceFencedEffectivePolicyAuctionRouter(8, history, rr, oldDB, delivery, gate)
@@ -357,6 +371,13 @@ func TestPostgresSourceWorkerLeaseEnforcement(t *testing.T) {
 	if calls.Load() != 1 {
 		t.Fatal("revoked worker reached DSP")
 	}
+	stopLease()
+	if err := <-leaseDone; !errors.Is(err, context.Canceled) || supervisor.Ready(a) {
+		t.Fatalf("supervised gate did not stop: %v", err)
+	}
+	fail(supervisor.Run(ctx))
+	must(gate.Drain(ctx))
+	send(router, "after-supervisor-drain", 503)
 	_, err = control.Revoke(ctx, a, 2)
 	must(err)
 	replay := send(router, "winner", 200)
@@ -375,10 +396,54 @@ func TestPostgresSourceWorkerLeaseEnforcement(t *testing.T) {
 	rejectClaim(bStore, "renamed-login")
 	_, err = admin.ExecContext(ctx, "ALTER ROLE adtech_leased_trader_two_renamed RENAME TO adtech_leased_trader_two")
 	must(err)
+	// Hold the source lock before the projected renewal starts. A second
+	// controller advances control while the first waits for its challenge.
+	// The supervisor must reject the newer evidence, not skip a revision.
+	lockTx, err := admin.BeginTx(ctx, nil)
+	must(err)
+	defer lockTx.Rollback()
+	_, err = lockTx.ExecContext(ctx, "SELECT adtech_budget.lock_auction_admission($1)", tenant)
+	must(err)
+	racing, err := decision.NewProjectedWorkerLeaseSupervisor(b, "adtech_leased_trader_two", control, evidence, projector, 1, 60*time.Second, 10*time.Second, 3*time.Second)
+	must(err)
+	racingDone := make(chan error, 1)
+	go func() { racingDone <- racing.Run(ctx) }()
+	readyDeadline = time.Now().Add(2 * time.Second)
+	for {
+		e, found, err := evidence.Read(ctx, b)
+		must(err)
+		if found && e.Revision == 2 {
+			break
+		}
+		if time.Now().After(readyDeadline) {
+			t.Fatal("control renewal was not committed behind source lock")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if racing.Ready(b) {
+		t.Fatal("control-only confirmation made supervisor ready")
+	}
+	rev, err := control.Renew(ctx, b, 2, 60*time.Second)
+	must(err)
+	if rev != 3 {
+		t.Fatal("unexpected racing revision")
+	}
+	must(lockTx.Commit())
+	if err := <-racingDone; err == nil || !strings.Contains(err.Error(), "control revision changed") || racing.Ready(b) {
+		t.Fatalf("concurrent revision did not fail-stop: %v", err)
+	}
+	fail(racing.Run(ctx))
+	for _, want := range []int64{2, 3} {
+		_, found, err := projector.Receipt(ctx, b, decision.ProjectedWorkerLeaseRenewalOperationID(b, want))
+		must(err)
+		if found {
+			t.Fatal("superseded renewal unexpectedly projected")
+		}
+	}
 	bgate, err := NewLeasedSourceFencedEffectiveAuctionGate(b, rr, controlReader, time.Second)
 	must(err)
 	must(bgate.Adopt(ctx, stages[1]))
-	_, err = control.Revoke(ctx, b, 1)
+	_, err = control.Revoke(ctx, b, 3)
 	must(err)
 	send(bgate, "control-revoked-gate", 503)
 	if calls.Load() != 1 {
@@ -475,16 +540,36 @@ func TestPostgresSourceWorkerLeaseEnforcement(t *testing.T) {
 	must(<-revokeDone)
 	send(drouter, "record-wins", 200)
 	send(drouter, "after-record-revoke", 503)
+	// A source-tombstoned incarnation can still be renewed on independent
+	// control. This partial commit must be terminal, not retried or readied.
+	failed, err := decision.NewProjectedWorkerLeaseSupervisor(d, "adtech_leased_trader_four", control, evidence, projector, 1, 60*time.Second, 10*time.Second, 3*time.Second)
+	must(err)
+	if err := failed.Run(ctx); err == nil || !strings.Contains(err.Error(), "source observation") || failed.Ready(d) {
+		t.Fatalf("source failure did not fail-stop: %v", err)
+	}
+	fail(failed.Run(ctx))
+	e, found, err := evidence.Read(ctx, d)
+	must(err)
+	if !found || e.Revision != 2 {
+		t.Fatal("partial control commit not observed exactly once")
+	}
+	_, found, err = projector.Receipt(ctx, d, decision.ProjectedWorkerLeaseRenewalOperationID(d, 2))
+	must(err)
+	if found {
+		t.Fatal("failed source projection has a receipt")
+	}
+	_, err = control.Revoke(ctx, d, 2)
+	must(err)
 	// No extra financial effects for rejected/expired/cutover claims.
 	var grants, reserved, consumed, journal, drift, forbidden int
 	must(admin.QueryRowContext(ctx, `SELECT
  (SELECT count(*) FROM adtech_budget.delivery_authorization WHERE tenant_id=$1),reserved_nano,consumed_nano,
  (SELECT count(*) FROM adtech_budget.journal WHERE tenant_id=$1),
  (SELECT count(*) FROM adtech_budget.reconciliation_violations),
- (SELECT count(*) FROM adtech_budget.auction_admission_claim WHERE tenant_id=$1 AND auction_id IN ('claim-behind-revoke','after-source-revoke','old-bypass','expired','new-gen-legacy','renamed-login','recreated-login','after-record-revoke','control-revoked-gate'))
+ (SELECT count(*) FROM adtech_budget.auction_admission_claim WHERE tenant_id=$1 AND auction_id IN ('claim-behind-revoke','after-source-revoke','old-bypass','expired','new-gen-legacy','renamed-login','recreated-login','after-record-revoke','control-revoked-gate','after-supervisor-drain'))
  FROM adtech_budget.account WHERE tenant_id=$1 AND campaign_id='campaign'`, tenant).Scan(&grants, &reserved, &consumed, &journal, &drift, &forbidden))
 	if grants != 1 || reserved != 101 || consumed != 0 || journal != 0 || drift != 0 || forbidden != 0 || calls.Load() != 1 {
 		t.Fatalf("unexpected grant/reserved/consumed/journal/drift/forbidden/calls %d/%d/%d/%d/%d/%d/%d", grants, reserved, consumed, journal, drift, forbidden, calls.Load())
 	}
-	t.Log("PASS: real leased handler, monotonic opt-in, restricted login, two blocked source writes, renewal, source-only revoke, real expiry, history replay, epoch cutover and zero reconciliation drift")
+	t.Log("PASS: real leased handler, monotonic opt-in, restricted login, two blocked source writes, exact supervised renewal, concurrent control revision rejection, partial commit fail-stop, drain, source-only revoke, real expiry, history replay, epoch cutover and zero reconciliation drift")
 }
