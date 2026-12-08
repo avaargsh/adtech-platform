@@ -13,6 +13,7 @@ for migration in "${expected[@]}"; do
     exit 1
   fi
 done
+bash /verify-migrations.sh config /migrations/config "${expected[@]}"
 for role in WRITER READER PUBLISHER CONTROLLER RUNTIME_WRITER RUNTIME_READER ACK ACTIVATOR; do
   name="ADTECH_${role}_PASSWORD"
   if [[ ! "${!name:-}" =~ ^[a-f0-9]{64}$ ]]; then

@@ -24,6 +24,7 @@ if [[ "$actual_0017" != "$expected_0017_sha256" ]]; then
   printf 'Canonical source schema17 mismatch: expected %s, found %s\n' "$expected_0017_sha256" "$actual_0017" >&2
   exit 1
 fi
+bash /verify-migrations.sh source /migrations "${expected[@]}"
 # Validate every credential before mutating the database. Never print values.
 for name in ADTECH_TRADER_PASSWORD ADTECH_DELIVERY_PASSWORD ADTECH_BILLING_PASSWORD ADTECH_RECLAIMER_PASSWORD ADTECH_OUTBOX_PASSWORD ADTECH_HISTORY_PASSWORD ADTECH_INSTALLER_PASSWORD ADTECH_VERIFIER_PASSWORD ADTECH_PROJECTOR_PASSWORD ADTECH_AUDITOR_PASSWORD; do
   if [[ ! "${!name:-}" =~ ^[a-f0-9]{64}$ ]]; then
