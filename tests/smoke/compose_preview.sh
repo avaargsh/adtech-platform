@@ -209,6 +209,7 @@ client ready
 if diagnostic=$(docker run --rm --network none --read-only --entrypoint bash \
   -v "$PWD/migrations:/consumer:ro" \
   -v "$PWD/ops/preview/consumer-bootstrap.sh:/bootstrap.sh:ro" \
+  -v "$PWD/ops/preview/verify-migrations.sh:/verify-migrations.sh:ro" \
   postgres:16-bookworm /bootstrap.sh 2>&1); then
   echo 'consumer bootstrap accepted source migrations' >&2; exit 1
 fi
