@@ -128,6 +128,50 @@ zero-limit accounts). There is no cross-database atomic proof; accounts may
 change after observation. The source-side installation transaction must
 still check exact account and currency under its own locks.
 
+## Request a desired publication
+
+After operator review, use the exact registered tenant/version, a stable
+operation ID and the explicit expected desired generation (zero only for
+initial publication). The two independent capabilities must belong to the
+same trusted configuration database: the existing config reader and
+`adtech_config_publisher` login. No source DSN is read by this command.
+
+```sh
+ADTECH_CONFIG_READER_DSN="$CONFIG_READER_DSN" \
+ADTECH_CONFIG_PUBLISHER_DSN="$CONFIG_PUBLISHER_DSN" \
+  go run ./cmd/adtech-campaign-request-publication \
+  -tenant preview -version "$SNAPSHOT_VERSION" \
+  -operation initial-v1 -expected-generation 0
+```
+
+The command resolves exact registered bytes via the existing reader and
+delegates immutable operation identity, expected-generation CAS and commit
+to `configsnapshot.Publisher.Request`. It does not register a missing
+snapshot, infer an expected generation, choose a newer snapshot, consume a
+preflight report as authority, or automatically retry a stale publication.
+No new database function/role/permission is introduced.
+
+The JSON receipt contains only the tenant, snapshot version, operation ID,
+expected generation and requested generation. A successful operation may
+be a historical replay: its requested generation is not evidence of the
+current desired head, effective runtime, source epoch or permission to
+trade. Use the existing desired-read and effective-receipt paths for head
+observations. An exact retry after a lost acknowledgement must use the same
+tenant, version, operation ID and expected generation. Reusing an operation
+ID with different content or introducing a new operation with a stale
+fence fails. Review current desired state before choosing a new operation;
+do not blindly increment the expected generation.
+
+The binary exits 0 only after recording/acknowledging an intent and writing
+the receipt, 1 on an operational failure (including an uncertain commit or
+failed receipt write), and 2 for incomplete/invalid arguments. The CLI is
+bounded to 15 seconds and sanitizes driver errors; a missing receipt is not
+proof of rollback. It is a trusted operator command, not tenant
+authorization, and does not prove that the configured DSNs refer to the
+same database. It grants no projection/worker/activation/financial
+authority. Account compatibility remains rechecked in the existing
+source installation transaction when that separate operation is executed.
+
 ## Boundaries
 
 - No new table, migration, registry, active pointer or schema authority.
@@ -138,8 +182,8 @@ still check exact account and currency under its own locks.
 - A registered manifest alone is not permission to serve. The existing
   explicit publication, source projection, worker ACK and activation chain
   remains authoritative.
-- None of the three campaign commands is part of the serving image. Existing product
-  binaries, source schema 17, control schema 7 and consumer schema 1 are
+- None of the four campaign commands is part of the serving image. Existing product
+  binaries, source schema 18, control schema 9 and consumer schema 1 are
   unchanged.
 - Tenant ownership, user authentication and business-object authorization
   remain outside this operator CLI and require a separately reviewed
