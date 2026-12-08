@@ -69,7 +69,14 @@ exit "${SQL_EXIT:-0}"
         self.assertEqual(self.marker.read_text().splitlines(),
                          sorted(p.name for p in self.migrations.glob("*.sql")) + ["seed"])
         self.assertEqual(self.marker.read_text().splitlines()[-2],
-                         "0018_auction_admission_resolution.sql")
+                         "0019_source_worker_lease_projection.sql")
+
+    def test_missing_source_lease_projection_fails_before_sql(self):
+        (self.migrations / "0019_source_worker_lease_projection.sql").unlink()
+        result = self.bootstrap()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"migration count mismatch", result.stderr)
+        self.assertFalse(self.marker.exists())
 
     def test_bootstrap_modified_fails_before_sql(self):
         self.modify_migration()
