@@ -80,3 +80,17 @@ not upgraded to lease-enforced serving. A control read is not an atomic source
 claim fence. Do not infer abandonment, retry external demand, reissue a lease
 or modify financial authority from expiry. Authenticated heartbeat, process
 binding and source-transaction fencing remain separate future work.
+
+
+## V0.4 source lease projection (candidate source schema19)
+
+Source schema19 creates projection and immutable operation-receipt tables,
+a function-only operator projector role and an inert pending worker login
+group. No claim, decision or financial API has changed; no operator/worker
+lease login or projection row is provisioned by Compose. Readiness checks
+source19 and control9. Use a fresh disposable volume; no online upgrades.
+See [AD-REC-003](../architecture/source-worker-lease-fence.md) for the
+challenge/remaining-time bound, CAS, exact operation recovery and terminal
+source revoke. A source projection receipt is NOT permission to serve or a
+distributed revocation guarantee. Source-local claim/record enforcement
+and opt-in are a separate next migration.

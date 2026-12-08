@@ -16,6 +16,7 @@ const (
 	sourceFencedTrader      sourceRole = "adtech_budget_fenced_trader"
 	sourceAdmissionObserver sourceRole = "adtech_budget_admission_observer"
 	sourceAdmissionResolver sourceRole = "adtech_budget_admission_resolver"
+	sourceLeaseProjector    sourceRole = "adtech_budget_lease_projector"
 )
 
 type sourceRoleQueryer interface {
@@ -41,6 +42,13 @@ func requireSourceRole(ctx context.Context, q sourceRoleQueryer, role sourceRole
 		functions = []string{
 			"adtech_budget.resolve_stale_auction_claim(text,text,text,text,bigint,text,bigint,bigint,text)",
 		}
+	case sourceLeaseProjector:
+		functions = []string{
+			"adtech_budget.begin_source_worker_lease_observation(text,bigint,text,text,text,bigint)",
+			"adtech_budget.project_source_worker_lease(text,bigint,text,text,text,bigint,uuid,text,bigint,text,text,text,integer)",
+			"adtech_budget.revoke_source_worker_lease(text,bigint,text,text,bigint,text)",
+			"adtech_budget.read_source_worker_lease_receipt(text,bigint,text,text,text)",
+		}
 	default:
 		return errors.New("unknown source capability")
 	}
@@ -63,6 +71,10 @@ func requireSourceRole(ctx context.Context, q sourceRoleQueryer, role sourceRole
 		AND NOT EXISTS (
 			SELECT 1 FROM pg_roles r WHERE r.rolname NOT IN (current_user,$1::name)
 			AND pg_has_role(session_user,r.oid,'MEMBER')
+		)
+		AND NOT EXISTS (
+			SELECT 1 FROM pg_auth_members am JOIN pg_roles r ON r.oid=am.member
+			WHERE r.rolname=current_user AND am.admin_option AND $1::text='adtech_budget_lease_projector'
 		)
 		AND has_schema_privilege(current_user,'adtech_budget','USAGE')
 		AND NOT has_schema_privilege(current_user,'adtech_budget','CREATE')
