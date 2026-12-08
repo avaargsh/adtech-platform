@@ -205,12 +205,26 @@ func evaluatePolicy(cfg Config, strategy Strategy, scenario []fixture, proposal 
 // A feedback policy sees only the number of completed requests and actual
 // synthetic charges from the settled prefix, before proposing the next bid.
 func evaluatePolicyWithSpend(cfg Config, strategy Strategy, scenario []fixture, proposal func(Traffic, int64, int64) (auction.Price, error), paced bool) (Result, error) {
-	return evaluatePolicyWithObservation(cfg, strategy, scenario, proposal, paced, nil)
+	return evaluatePolicyWithObservation(cfg, strategy, scenario, proposal, paced, auctionObservationHooks{})
 }
 
-// The optional synthetic exchange observation runs only after clearing and
-// recording the completed decision. It never supplies labels to the policy.
-func evaluatePolicyWithObservation(cfg Config, strategy Strategy, scenario []fixture, proposal func(Traffic, int64, int64) (auction.Price, error), paced bool, observe func(Traffic) error) (Result, error) {
+// Distinct observation contracts: a simulator-only exchange oracle and
+// the DSP's own eligible bid/outcome. The latter has no competitor bids,
+// clearing price, other winner identity, or response labels.
+type bidOutcomeObservation struct {
+	Context             ObservableContext
+	FloorMicroCPM       auction.Price
+	EligibleBidMicroCPM auction.Price // zero for no eligible submitted bid
+	Won                 bool
+}
+
+type auctionObservationHooks struct {
+	exchangeMarket func(Traffic) error
+	bidOutcome     func(bidOutcomeObservation) error
+}
+
+// Observations run only after clearing and recording the decision.
+func evaluatePolicyWithObservation(cfg Config, strategy Strategy, scenario []fixture, proposal func(Traffic, int64, int64) (auction.Price, error), paced bool, hooks auctionObservationHooks) (Result, error) {
 	// This counter is synthetic experiment state, not a reservation or ledger.
 	var spent int64
 	r := Result{Strategy: strategy, Decisions: make([]Decision, 0, len(scenario))}
@@ -277,9 +291,22 @@ func evaluatePolicyWithObservation(cfg Config, strategy Strategy, scenario []fix
 		}
 		d.RemainingNano = cfg.BudgetNano - spent
 		r.Decisions = append(r.Decisions, d)
-		if observe != nil {
-			if err := observe(traffic); err != nil {
+		if hooks.exchangeMarket != nil {
+			if err := hooks.exchangeMarket(traffic); err != nil {
 				return Result{}, fmt.Errorf("observe completed %s: %w", f.Traffic.RequestID, err)
+			}
+		}
+		if hooks.bidOutcome != nil {
+			o := bidOutcomeObservation{FloorMicroCPM: f.Traffic.FloorMicroCPM}
+			if f.Traffic.Context != nil {
+				o.Context = *f.Traffic.Context
+			}
+			if d.AdmittedMicroCPM > 0 && d.AdmittedMicroCPM >= f.Traffic.FloorMicroCPM {
+				o.EligibleBidMicroCPM = d.AdmittedMicroCPM
+				o.Won = d.WinnerID == CampaignID
+			}
+			if err := hooks.bidOutcome(o); err != nil {
+				return Result{}, fmt.Errorf("observe eligible bid %s: %w", f.Traffic.RequestID, err)
 			}
 		}
 	}

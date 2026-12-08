@@ -97,10 +97,10 @@ func summarizeBudgetFeedback(cfg Config, scenario []fixture, market []Conditiona
 func summarizeBudgetFeedbackPolicy(cfg Config, scenario []fixture, market []ConditionalMarketGroup, values []auction.Price, base int64, strategy Strategy, weight func(prior, target, spent int64) int64) (BudgetFeedbackResult, error) {
 	return summarizeFeedbackWithObservation(cfg, scenario, values, base, strategy, weight, func(input Traffic, _ int64) (MarketGroup, error) {
 		return conditionalMarketGroup(market, input)
-	}, nil)
+	}, auctionObservationHooks{})
 }
 
-func summarizeFeedbackWithObservation(cfg Config, scenario []fixture, values []auction.Price, base int64, strategy Strategy, weight func(prior, target, spent int64) int64, marketFor func(Traffic, int64) (MarketGroup, error), observe func(Traffic) error) (BudgetFeedbackResult, error) {
+func summarizeFeedbackWithObservation(cfg Config, scenario []fixture, values []auction.Price, base int64, strategy Strategy, weight func(prior, target, spent int64) int64, marketFor func(Traffic, int64) (MarketGroup, error), hooks auctionObservationHooks) (BudgetFeedbackResult, error) {
 	if err := cfg.validate(); err != nil {
 		return BudgetFeedbackResult{}, err
 	}
@@ -140,7 +140,7 @@ func summarizeFeedbackWithObservation(cfg Config, scenario []fixture, values []a
 			return SurplusBid{}, err
 		}
 		return chooseWeightedSurplusBidAtFloor(int64(values[prior]), g, input.FloorMicroCPM, w)
-	}, observe)
+	}, hooks)
 	if err != nil {
 		return BudgetFeedbackResult{}, err
 	}

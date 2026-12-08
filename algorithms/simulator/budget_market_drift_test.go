@@ -123,7 +123,7 @@ func TestAdaptiveMarketNoCurrentOrFuturePriceLeakAndHardCap(t *testing.T) {
 				}
 				b, err := chooseWeightedSurplusBidAtFloor(int64(values[prior]), g, input.FloorMicroCPM, 10000)
 				return b.Price, err
-			}, true, m.observe)
+			}, true, auctionObservationHooks{exchangeMarket: m.observe})
 			if err != nil {
 				t.Fatal(err)
 			}

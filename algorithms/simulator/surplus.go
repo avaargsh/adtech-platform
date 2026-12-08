@@ -218,10 +218,10 @@ func summarizeSurplusPolicy(cfg Config, scenario []fixture, strategy Strategy, p
 }
 
 func summarizeSurplusPolicyWithSpend(cfg Config, scenario []fixture, strategy Strategy, propose func(Traffic, int64, int64) (SurplusBid, error)) (SurplusPolicyResult, error) {
-	return summarizeSurplusPolicyWithObservation(cfg, scenario, strategy, propose, nil)
+	return summarizeSurplusPolicyWithObservation(cfg, scenario, strategy, propose, auctionObservationHooks{})
 }
 
-func summarizeSurplusPolicyWithObservation(cfg Config, scenario []fixture, strategy Strategy, propose func(Traffic, int64, int64) (SurplusBid, error), observe func(Traffic) error) (SurplusPolicyResult, error) {
+func summarizeSurplusPolicyWithObservation(cfg Config, scenario []fixture, strategy Strategy, propose func(Traffic, int64, int64) (SurplusBid, error), hooks auctionObservationHooks) (SurplusPolicyResult, error) {
 	// Save the exact proposal used for clearing; never score again using
 	// post-auction evidence or an independently evaluated callback.
 	proposals := make([]SurplusBid, 0, len(scenario))
@@ -232,7 +232,7 @@ func summarizeSurplusPolicyWithObservation(cfg Config, scenario []fixture, strat
 		}
 		proposals = append(proposals, selected)
 		return selected.Price, nil
-	}, true, observe)
+	}, true, hooks)
 	if err != nil {
 		return SurplusPolicyResult{}, err
 	}

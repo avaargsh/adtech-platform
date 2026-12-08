@@ -832,3 +832,100 @@ full-horizon missing observations and zero-cap CLI reporting.
 Experiments are restricted to synthetic full-information fixtures.
 Censored win/loss-only market estimation, long/variable delays,
 statistical uncertainty and actual billing are future work.
+
+### AD-ALG-010d · Censored market-scale estimation
+
+`-budget-stress` also returns `censored_market`
+(`censored-market-scale/v1`). This is an incremental diagnostic rather
+than a new serving bidder. The canonical post-clear evaluator exposes
+a separate typed own-bid observation: observable context, known floor,
+own eligible submitted price, and focal win/loss. No competitor offers,
+clearing price, other winner identity or response labels enter this
+hook. Each completed request retains its position in the delay buffer;
+no-bids, budget/pacing refusals and below-floor offers have zero eligible
+price and contribute **no** likelihood sample. The simulation assumes
+complete and unambiguous win/loss notices for eligible submitted bids.
+
+The market estimator starts with the existing **full-information
+synthetic training curves**, so only the online update is censored.
+It does not train an arbitrary CDF from losses or assume the own
+winning first-price bid equals the competitor threshold. Instead it
+fits one common scale across the frozen conditional curves, keeping
+their shape and group structure fixed. The price support at a scale
+is multiplied by that scale (clamped to the group floor-band minimum
+and synthetic price ceiling); 1x is exactly the original curve.
+
+For a completed eligible bid b with known context g, the modeled
+win probability is F_g(b) on the scaled curve, interpolated between
+sampled empirical support points and clipped to [0.01, 0.99] for
+likelihood scoring. A duplicate price uses its rightmost CDF value.
+Wins contribute -log(p) and losses -log(1-p). All scale candidates
+are scored on the **same** visible own bid/outcome pairs, not on
+counterfactual outcomes. The prior grid is 0.5x, 0.75x, 1x, 1.25x,
+1.5x, 1.75x, 2x, 2.25x, 2.5x. Start at 1x; every 250 requests
+with a full trailing 1,000-request visible window and at least 50
+eligible bids, choose the scale closest to 1x among candidates
+within 0.005 nats/bid of the best mean log loss. Apply it only if
+it improves frozen mean log loss by at least 0.02 nats/bid;
+otherwise reset to 1x. Sparse windows also reset to 1x.
+Near-optimal candidate bounds describe likelihood sensitivity,
+**not** confidence intervals. All thresholds/grid were fixed before
+the new holdouts. Delay masks own outcome and spend observations
+identically; true clearing, the actual prefix cap, bounded budget
+controller and scores remain unchanged.
+
+Evidence includes eligible and winning sample counts, every assessed
+grid score, the near-optimal scale range, selected scale and active
+CDF digest at each visible-prefix checkpoint. The typed observation
+boundary and tests ensure changing hidden thresholds without
+changing own eligible bids/outcomes cannot change estimation.
+The report compares separately to the same frozen/target-aligned
+reference and the completed full-information diagnostic. Conversion
+deltas are omitted when actual spend differs beyond 1%.
+
+Run the previous command with the same frozen training42/calibration101/
+gate701,702/policy720 (10,000 requests, 3B nano; anchor48x, gain64,
+interval50, max step2x, deadband5), and fresh holdouts 871/872/873:
+
+| Stress | Seed | Frozen utilization | Censored utilization | Full-info utilization | Frozen / censored / full-info conversions |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Late price 2x | 871 | 61.33% | 99.95% | 99.93% | 189 / 262 / 262 |
+| Late price 2x | 872 | 61.77% | 99.82% | 99.95% | 221 / 285 / 290 |
+| Late price 2x | 873 | 61.91% | 99.89% | 99.91% | 187 / 240 / 246 |
+| Early price 2x | 871 | 99.83% | 99.81% | 99.82% | 225 / 273 / 280 |
+| Early price 2x | 872 | 99.69% | 99.68% | 99.68% | 226 / 260 / 262 |
+| Early price 2x | 873 | 99.67% | 99.68% | 99.68% | 183 / 238 / 250 |
+| Late price 2x + delay100 | 871 | 61.15% | 99.95% | 99.95% | 188 / 250 / 250 |
+| Late price 2x + delay100 | 872 | 61.69% | 99.80% | 99.92% | 212 / 279 / 288 |
+| Late price 2x + delay100 | 873 | 61.71% | 99.90% | 99.95% | 186 / 238 / 245 |
+
+All six late/combined runs recover >=99% cap, but their conversions
+are not comparable at matched spend against the underdelivering
+frozen reference. All 15 runs (including early shock and both negative
+controls) are within the existing 1% spend comparison tolerance of
+the full-information diagnostic and retain >=95% of its realized
+conversions. Early-shock comparisons to frozen are also matched-spend.
+Video-last and delay-only controls never select a non-unit scale and
+have identical summaries to frozen. The first non-unit selection in
+each late/combined shock occurs at request prefix 5500; the visible
+prefix is respectively 5500 and 5400, and the shock starts at 5000.
+All 15 adaptive runs conserve the cap and keep the configured weight
+step bound. These small, synthetic, pre-specified uniform shock
+experiments are not statistical evidence of real uplift.
+
+Full seed871 report repeated byte-for-byte; SHA-256
+`b8fd2465ce5ebeb7a30cb65ca2ab426eaded8d0c72dfd305ad0658710b243c89`.
+Tests cover exact admission-to-observation projection, monotone CDF
+and duplicate support, known scale sensitivity, ambiguous all-loss
+support, sparse fallback, delayed visible windows, hidden-price and
+label invariance, independent canonical replay counts and prefix cap,
+future-shock isolation, entire-horizon delay, zero-budget CLI, and
+ordinary-vs-stress report isolation.
+
+Scope limitations: the training prior still uses an exchange oracle;
+a single multiplicative scale cannot represent nonuniform or shape
+drift. No-bid traffic provides no price information, and unobserved
+bid-price regions are not identified. No controlled exploration,
+missing/ambiguous notices, real exchange protocol, billing, or serving
+integration. A censored-only training prior and context-local shifts
+with bounded exploration are separate experiments, not product gates.

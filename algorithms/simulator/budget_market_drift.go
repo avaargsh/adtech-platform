@@ -193,7 +193,7 @@ func summarizeAdaptiveMarket(cfg Config, scenario []fixture, values []auction.Pr
 			target := prefixBudget(cfg.BudgetNano, max(0, int(prior)-delay), cfg.Requests)
 			current = stableWeight(base, bounded, prior, target, observed, current)
 			return current
-		}, m.marketFor, m.observe)
+		}, m.marketFor, auctionObservationHooks{exchangeMarket: m.observe})
 	if err != nil {
 		return nil, err
 	}
