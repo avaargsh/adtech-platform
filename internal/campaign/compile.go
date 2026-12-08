@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 
 	"github.com/avaargsh/adtech-platform/internal/configsnapshot"
 )
@@ -35,6 +34,22 @@ type routeDraft struct {
 	TTLSeconds      *int   `json:"ttl_seconds"`
 }
 
+// The draft schema uses only ASCII lowercase snake_case field names. Unicode
+// case folding (for example, long s) can alias an ASCII JSON struct field
+// even when strings.ToLower would leave the spelling unchanged.
+func canonicalDraftKey(key string) bool {
+	if len(key) == 0 {
+		return false
+	}
+	for i := 0; i < len(key); i++ {
+		c := key[i]
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' {
+			return false
+		}
+	}
+	return true
+}
+
 // inspectJSON rejects duplicate or aliased keys before the typed Go decoder
 // can silently overwrite them. The schema is only five containers deep.
 func inspectJSON(d *json.Decoder, depth int) error {
@@ -54,7 +69,7 @@ func inspectJSON(d *json.Decoder, depth int) error {
 				return err
 			}
 			key, ok := tok.(string)
-			if !ok || key != strings.ToLower(key) || seen[key] {
+			if !ok || !canonicalDraftKey(key) || seen[key] {
 				return errors.New("duplicate or noncanonical campaign draft field")
 			}
 			seen[key] = true
