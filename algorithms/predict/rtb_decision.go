@@ -70,10 +70,7 @@ func evaluateRTBResponse(a RTBCalibratedArtifact, ds simulator.Dataset) (RTBDeci
 		return RTBDecisionExperiment{}, fmt.Errorf("RTB holdout digest overlaps fitting data")
 	}
 	out := RTBDecisionExperiment{Version: RTBDecisionExperimentVersion, Artifact: a, Holdout: source}
-	fit := RTBFit{
-		CTR: RTBFitTask{Model: a.CTR, Calibration: a.CTRCalibration, TrainN: a.Training.CTRN, CalibrationN: a.Calibration.CTRN},
-		CVR: RTBFitTask{Model: a.CVR, Calibration: a.CVRCalibration, TrainN: a.Training.CVRN, CalibrationN: a.Calibration.CVRN},
-	}
+	fit := artifactRTBFit(a)
 	for _, task := range []struct {
 		dst      *RTBResponseEvaluation
 		evaluate func() (RTBMetricComparison, error)

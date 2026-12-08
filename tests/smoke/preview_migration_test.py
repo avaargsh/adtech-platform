@@ -22,7 +22,20 @@ class PreviewMigrationTest(unittest.TestCase):
         self.marker = self.root / "sql-invoked"
         psql = self.root / "psql"
         # No real credentials or SQL execution: any invocation leaves evidence.
-        psql.write_text('#!/bin/sh\nprintf "called\\n" >> "$SQL_MARKER"\ncat >/dev/null\nexit "${SQL_EXIT:-0}"\n')
+        psql.write_text('''#!/bin/sh
+migration=seed
+while [ "$#" -gt 0 ]; do
+    if [ "$1" = "-f" ]; then
+        shift
+        migration=${1##*/}
+        break
+    fi
+    shift
+done
+printf '%s\\n' "$migration" >> "$SQL_MARKER"
+cat >/dev/null
+exit "${SQL_EXIT:-0}"
+''')
         psql.chmod(0o700)
         self.env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}",
                         SQL_MARKER=str(self.marker), POSTGRES_USER="preview-fixture",
@@ -53,7 +66,10 @@ class PreviewMigrationTest(unittest.TestCase):
     def test_bootstrap_canonical_reaches_sql(self):
         result = self.bootstrap()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(self.marker.read_text().splitlines()), 18)
+        self.assertEqual(self.marker.read_text().splitlines(),
+                         sorted(p.name for p in self.migrations.glob("*.sql")) + ["seed"])
+        self.assertEqual(self.marker.read_text().splitlines()[-2],
+                         "0018_auction_admission_resolution.sql")
 
     def test_bootstrap_modified_fails_before_sql(self):
         self.modify_migration()
@@ -72,6 +88,78 @@ class PreviewMigrationTest(unittest.TestCase):
         result = self.upgrade()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(b"Canonical source schema17 mismatch", result.stderr)
+        self.assertFalse(self.marker.exists())
+
+
+
+class PreviewConfigLeaseMigrationTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.migrations = self.root / "config"
+        shutil.copytree(ROOT / "migrations/config", self.migrations)
+        self.marker = self.root / "sql-invoked"
+        self.seed = self.root / "seed.sql"
+        psql = self.root / "psql"
+        psql.write_text('''#!/bin/sh
+while [ "$#" -gt 0 ]; do
+    if [ "$1" = "-f" ]; then
+        shift
+        printf '%s\\n' "${1##*/}" >> "$SQL_MARKER"
+        exit 0
+    fi
+    shift
+done
+printf '%s\\n' seed >> "$SQL_MARKER"
+cat > "$SEED_SQL"
+''')
+        psql.chmod(0o700)
+        self.env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}",
+                        SQL_MARKER=str(self.marker), SEED_SQL=str(self.seed),
+                        POSTGRES_USER="preview-fixture", POSTGRES_DB="preview-fixture")
+        for name in ("WRITER", "READER", "PUBLISHER", "CONTROLLER",
+                     "RUNTIME_WRITER", "RUNTIME_READER", "ACK", "ACTIVATOR"):
+            self.env[f"ADTECH_{name}_PASSWORD"] = "0" * 64
+
+    def bootstrap(self):
+        script = self.root / "config-bootstrap.sh"
+        script.write_text((ROOT / "ops/preview/config-bootstrap.sh").read_text()
+                          .replace("/migrations/config/", f"{self.migrations}/"))
+        return subprocess.run(["bash", str(script)], cwd=self.root, env=self.env,
+                              input=b"", capture_output=True, timeout=15)
+
+    def test_schema8_sequence_and_no_lease_identity(self):
+        result = self.bootstrap()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.marker.read_text().splitlines(),
+                         sorted(p.name for p in self.migrations.glob("*.sql")) + ["seed"])
+        self.assertEqual(self.marker.read_text().splitlines()[-2],
+                         "0008_worker_incarnation_lease.sql")
+        self.assertIn("schema_version=8", self.seed.read_text())
+        self.assertNotIn("worker_lease_controller", self.seed.read_text())
+        self.assertNotIn("worker_lease_reader", self.seed.read_text())
+
+    def test_missing_lease_migration_fails_before_sql(self):
+        (self.migrations / "0008_worker_incarnation_lease.sql").unlink()
+        result = self.bootstrap()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"migration count mismatch", result.stderr)
+        self.assertFalse(self.marker.exists())
+
+    def test_competing_schema8_fails_before_sql(self):
+        (self.migrations / "0008_worker_incarnation_lease.sql").rename(
+            self.migrations / "0008_competing.sql")
+        result = self.bootstrap()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"Missing required preview config migration", result.stderr)
+        self.assertFalse(self.marker.exists())
+
+    def test_incomplete_credentials_fail_before_sql(self):
+        self.env.pop("ADTECH_ACTIVATOR_PASSWORD")
+        result = self.bootstrap()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"ADTECH_ACTIVATOR_PASSWORD", result.stderr)
         self.assertFalse(self.marker.exists())
 
 

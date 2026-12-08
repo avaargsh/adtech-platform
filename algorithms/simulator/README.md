@@ -166,6 +166,33 @@ This is a reproducible negative result, not a rollout recommendation:
 the remaining challenge is market resolution / budget allocation rather than
 assuming a better response model necessarily produces better bids.
 
+### Gate the actual RTB response scorer before offline bidding
+
+```sh
+go run ./cmd/rtb-sim -scenario-version rtb-sim/v2 -seed 42 -requests 10000 \
+  -budget-nano 3000000000 -market-validation-seed 101 -market-eval-seed 801 \
+  -calibrated-decision -calibration-selection-seeds 701,702
+```
+
+The `rtb-gated-decision/v1` report reuses the actual independent-seed
+`rtb-calibrated-model/v1` artifact, not the censored-observation benchmark
+model. Isotonic is fitted on exactly the same calibration rows as Platt
+(the source digest and counts must match). The shared AD-ALG-013b gate
+compares identity, Platt and isotonic on 2–8 independent selection seeds
+which must differ from the model-training, calibration/market-validation
+and final evaluation seeds. The selected CTR/CVR pair and every metric
+violation are bound to the model and calibration fingerprints, selection
+row digests and fitted isotonic maps. The gate fingerprint detects
+inconsistency, not authenticity.
+
+Only the selected frozen pair is used by the typed prebid scorer; identity
+fallback submits raw predictions, rounded down to BPS. The same scorer
+drives the existing surplus/first-price/pacing/budget path. The final
+response evaluation reports identity and selected metrics without
+changing selection. Omitting selection seeds retains the original
+**ungated research diagnostic**, not a promotion or serving path. The gate
+is an offline experiment, not a signed artifact or real-money approval.
+
 ## Budget-weighted conditional market (AD-ALG-009a)
 
 ```sh
