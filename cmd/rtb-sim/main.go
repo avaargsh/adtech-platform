@@ -8,7 +8,9 @@ import (
 	"io"
 	"os"
 	"strconv"
+	"strings"
 
+	"github.com/avaargsh/adtech-platform/algorithms/predict"
 	"github.com/avaargsh/adtech-platform/algorithms/simulator"
 	"github.com/avaargsh/adtech-platform/internal/auction"
 )
@@ -25,6 +27,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	flags.StringVar(&cfg.ScenarioVersion, "scenario-version", "", "scenario version (default rtb-sim/v1; opt-in rtb-sim/v2)")
 	marketValidationSeed := flags.String("market-validation-seed", "", "select market quantile on a distinct validation seed")
 	marketEvalSeed := flags.String("market-eval-seed", "", "evaluate the frozen market policy on a distinct holdout seed (v2 only)")
+	calibratedDecision := flags.Bool("calibrated-decision", false, "evaluate RTB response and historical-market surplus policy (v2 only)")
+	calibrationSelectionSeeds := flags.String("calibration-selection-seeds", "", "2–8 independent calibration selection seeds for gated calibrated-decision")
 	marketSurplus := flags.Bool("market-surplus", false, "evaluate historical win probability and expected-surplus bidding (v2 only)")
 	bidEvalSeed := flags.String("bid-eval-seed", "", "run learned bidding and prefix pacing on an independent seed (v2 only)")
 	holdoutSeed := flags.String("holdout-seed", "", "fit context baseline and evaluate on independent seed (v2 only)")
@@ -41,6 +45,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 	cfg.FixedBidMicroCPM = auction.Price(*fixed)
+	selectionSpecified := false
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "calibration-selection-seeds" {
+			selectionSpecified = true
+		}
+	})
+	if selectionSpecified && (!*calibratedDecision || *calibrationSelectionSeeds == "") {
+		fmt.Fprintln(stderr, "calibration-selection-seeds requires calibrated-decision and a nonempty seed list")
+		return 2
+	}
 	var report any
 	var err error
 	if *reportStdin {
@@ -63,8 +77,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if err == nil {
 			report, err = simulator.BuildDatasetFromReport(source, simulator.Strategy(*datasetStrategy))
 		}
-	} else if *marketValidationSeed != "" || *marketEvalSeed != "" || *marketSurplus {
-		if *marketValidationSeed == "" || *marketEvalSeed == "" || *bidEvalSeed != "" || *holdoutSeed != "" || *datasetStrategy != "" {
+	} else if *marketValidationSeed != "" || *marketEvalSeed != "" || *marketSurplus || *calibratedDecision {
+		if *marketSurplus && *calibratedDecision || *marketValidationSeed == "" || *marketEvalSeed == "" || *bidEvalSeed != "" || *holdoutSeed != "" || *datasetStrategy != "" {
 			fmt.Fprintln(stderr, "market experiment requires both seeds and excludes other experiment/export modes")
 			return 2
 		}
@@ -74,7 +88,24 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "invalid market validation or evaluation seed")
 			return 2
 		}
-		if *marketSurplus {
+		if selectionSpecified {
+			parts := strings.Split(*calibrationSelectionSeeds, ",")
+			if len(parts) < 2 || len(parts) > 8 {
+				fmt.Fprintln(stderr, "require 2 to 8 calibration selection seeds")
+				return 2
+			}
+			seeds := make([]uint64, len(parts))
+			for i, part := range parts {
+				seeds[i], err = strconv.ParseUint(strings.TrimSpace(part), 10, 64)
+				if err != nil {
+					fmt.Fprintln(stderr, "invalid calibration selection seed")
+					return 2
+				}
+			}
+			report, err = predict.RunRTBGatedDecisionExperiment(cfg, validation, seeds, evaluation)
+		} else if *calibratedDecision {
+			report, err = predict.RunRTBDecisionExperiment(cfg, validation, evaluation)
+		} else if *marketSurplus {
 			report, err = simulator.RunMarketSurplusExperiment(cfg, validation, evaluation)
 		} else {
 			report, err = simulator.RunMarketExperiment(cfg, validation, evaluation)
