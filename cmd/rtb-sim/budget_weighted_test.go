@@ -35,3 +35,32 @@ func TestBudgetWeightedCLI(t *testing.T) {
 		t.Fatal("missing seeds accepted")
 	}
 }
+
+func TestGatedBudgetCLI(t *testing.T) {
+	args := []string{"-scenario-version", simulator.ContextVersion, "-requests", "5000", "-budget-nano", "3000000000", "-market-validation-seed", "101", "-market-eval-seed", "801", "-budget-weighted"}
+	var stdout, stderr bytes.Buffer
+	valid := append(append([]string{}, args...), "-calibration-selection-seeds", "701,702", "-budget-policy-validation-seed", "703")
+	if code := run(valid, nil, &stdout, &stderr); code != 0 {
+		t.Fatalf("gated budget CLI: %d %s", code, stderr.String())
+	}
+	var got predict.RTBGatedBudgetExperiment
+	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Version != predict.RTBGatedBudgetVersion || got.Gate.ModelSHA256 != got.Artifact.ModelSHA256 || got.Decision.Feedback == nil || got.Decision.Validation.Seed != 703 {
+		t.Fatal("invalid gated budget report")
+	}
+	for _, extra := range [][]string{
+		{"-calibration-selection-seeds", "701,702"}, {"-budget-policy-validation-seed", "703"},
+		{"-calibration-selection-seeds", "", "-budget-policy-validation-seed", "703"},
+		{"-calibration-selection-seeds", "701,702", "-budget-policy-validation-seed", ""},
+		{"-calibration-selection-seeds", "701,702", "-budget-policy-validation-seed", "701"},
+		{"-calibration-selection-seeds", "701,702", "-budget-policy-validation-seed", "bad"},
+	} {
+		stdout.Reset()
+		stderr.Reset()
+		if code := run(append(append([]string{}, args...), extra...), nil, &stdout, &stderr); code == 0 || stdout.Len() != 0 {
+			t.Fatal("accepted invalid gate configuration", extra)
+		}
+	}
+}

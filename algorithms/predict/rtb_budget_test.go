@@ -61,3 +61,49 @@ func TestRTBBudgetRejectsInvalidSeeds(t *testing.T) {
 		}
 	}
 }
+
+func TestGatedBudgetFeedbackIsolation(t *testing.T) {
+	cfg := decisionConfig()
+	cfg.Requests = 5000
+	a, err := RunRTBGatedBudgetExperiment(cfg, 101, []uint64{701, 702}, 703, 801)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := RunRTBGatedBudgetExperiment(cfg, 101, []uint64{701, 702}, 703, 802)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x, y := a.Decision, b.Decision
+	if a.Version != RTBGatedBudgetVersion || a.Artifact != b.Artifact || !reflect.DeepEqual(a.Gate, b.Gate) || x.MarketSHA256 != y.MarketSHA256 || !reflect.DeepEqual(x.ValidationCandidates, y.ValidationCandidates) || x.SelectedCostWeightBPS != y.SelectedCostWeightBPS || x.Feedback == nil || y.Feedback == nil ||
+		!reflect.DeepEqual(x.Feedback.ValidationCandidates, y.Feedback.ValidationCandidates) || x.Feedback.SelectedGain != y.Feedback.SelectedGain || !reflect.DeepEqual(x.Feedback.SelectedValidation, y.Feedback.SelectedValidation) || x.Evaluation.ScenarioSHA256 == y.Evaluation.ScenarioSHA256 {
+		t.Fatal("holdout affected frozen gate, policy or controller")
+	}
+	for _, r := range []RTBGatedBudgetExperiment{a, b} {
+		d := r.Decision
+		f := d.Feedback
+		if f.ValidationCandidates[0].Gain != 0 || f.ValidationCandidates[0].Summary != d.SelectedValidation.Summary {
+			t.Fatal("zero gain differs from static policy")
+		}
+		if d.Validation.Seed != 703 || r.Artifact.Calibration.Seed != 101 || len(f.ValidationCandidates) != 6 || f.Evaluation.Result.Strategy != simulator.BudgetFeedbackPaced {
+			t.Fatal("invalid provenance")
+		}
+		for _, e := range []simulator.BudgetFeedbackResult{f.SelectedValidation, f.Evaluation} {
+			if e.Result.Summary.RemainingNano < 0 || e.Result.Summary.SpendNano+e.Result.Summary.RemainingNano != cfg.BudgetNano || e.Result.QuarterSpendNano > cfg.BudgetNano/4 || e.MinWeightBPS < 10000 || e.MaxWeightBPS > d.SelectedCostWeightBPS || e.MaxPrefixDeficitNano < e.Result.Summary.RemainingNano {
+				t.Fatal("invalid feedback budget result")
+			}
+		}
+		for _, c := range []simulator.SpendComparison{f.SpendComparisonToFixed, f.SpendComparisonToMarket, f.SpendComparisonToScoredSurplus} {
+			if c.Comparable != (c.ConversionDelta != nil) {
+				t.Fatal("matched spend gate bypass")
+			}
+		}
+	}
+}
+func TestGatedBudgetRejectsPolicySeedOverlap(t *testing.T) {
+	cfg := decisionConfig()
+	for _, policy := range []uint64{42, 101, 701, 702, 801} {
+		if r, err := RunRTBGatedBudgetExperiment(cfg, 101, []uint64{701, 702}, policy, 801); err == nil || !reflect.DeepEqual(r, RTBGatedBudgetExperiment{}) {
+			t.Fatal("accepted overlapping policy seed", policy)
+		}
+	}
+}

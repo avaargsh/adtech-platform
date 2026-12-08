@@ -118,3 +118,69 @@ func TestWeightSelectionDeterministicConversionSpendTie(t *testing.T) {
 		t.Fatal("must prefer lower weight on exact tie")
 	}
 }
+
+func TestFeedbackWeightBoundsAndCausality(t *testing.T) {
+	const base = int64(480000)
+	for _, c := range []struct{ target, spent, gain, want int64 }{
+		{0, 0, 16, base}, {100000, 100000, 16, base},
+		{100000, 99000, 4, 461200}, {100000, 90000, 16, probabilityScale},
+		{100000, 0, 0, base}, {9223372036854775807, 0, 1024, probabilityScale},
+	} {
+		if got := feedbackWeight(base, c.gain, c.target, c.spent); got != c.want {
+			t.Fatalf("feedback %+v: got %d", c, got)
+		}
+	}
+}
+
+func TestFeedbackSelectionPrefersComparableSpendThenConversions(t *testing.T) {
+	candidates := []BudgetFeedbackCandidate{
+		{Gain: 0, Summary: Summary{SpendNano: 900, Conversions: 99}},
+		{Gain: 4, Summary: Summary{SpendNano: 990, Conversions: 20}},
+		{Gain: 16, Summary: Summary{SpendNano: 999, Conversions: 21}},
+		{Gain: 64, Summary: Summary{SpendNano: 1000, Conversions: 21}},
+	}
+	if selectFeedback(candidates, 1000) != 2 {
+		t.Fatal("must select comparable spend then conversions and lower spend")
+	}
+	if selectFeedback(candidates[:1], 1000) != 0 {
+		t.Fatal("must retain best attainable spend")
+	}
+	if selectFeedback(candidates[:2], 2000) != 1 {
+		t.Fatal("fallback must prioritize spend attainment")
+	}
+}
+
+func TestFeedbackOnlySeesSettledPrefix(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.ScenarioVersion = ContextVersion
+	cfg.Requests = 5000
+	scenario, _, _, err := scenarioForConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var previousSpend int64
+	var observed []int64
+	seen := 0
+	r, err := evaluatePolicyWithSpend(cfg, BudgetFeedbackPaced, scenario, func(_ Traffic, prior, spent int64) (auction.Price, error) {
+		if prior != int64(seen) || spent < previousSpend || spent > prefixBudget(cfg.BudgetNano, seen, len(scenario)) {
+			t.Fatal("future or invalid budget state")
+		}
+		previousSpend = spent
+		observed = append(observed, spent)
+		seen++
+		return 400000, nil
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settled int64
+	for i, d := range r.Decisions {
+		if observed[i] != settled {
+			t.Fatal("proposal saw current or future charge")
+		}
+		settled += d.ChargeNano
+	}
+	if seen != cfg.Requests || r.Summary.SpendNano > cfg.BudgetNano {
+		t.Fatal("invalid replay")
+	}
+}

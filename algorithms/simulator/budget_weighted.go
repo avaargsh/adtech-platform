@@ -45,6 +45,7 @@ type BudgetWeightedExperiment struct {
 	Baselines                      MarketSurplusExperiment  `json:"baselines"`
 	SpendComparisonToScoredSurplus SpendComparison          `json:"spend_comparison_to_scored_surplus"`
 	SpendComparisonToMarket        SpendComparison          `json:"spend_comparison_to_market"`
+	Feedback                       *BudgetFeedbackReport    `json:"feedback,omitempty"`
 }
 
 func floorBand(floor auction.Price) int {
@@ -163,6 +164,14 @@ func selectCostWeight(candidates []BudgetWeightCandidate) int {
 // gates remain the sole synthetic admission path. No adaptive control loop,
 // online traffic or financial authority is implied by the selected multiplier.
 func RunBudgetWeightedExperiment(cfg Config, validationSeed, evaluationSeed uint64, scorer ResponseScorer) (BudgetWeightedExperiment, error) {
+	return runBudgetWeightedExperiment(cfg, validationSeed, evaluationSeed, scorer, false)
+}
+
+func RunBudgetFeedbackExperiment(cfg Config, validationSeed, evaluationSeed uint64, scorer ResponseScorer) (BudgetWeightedExperiment, error) {
+	return runBudgetWeightedExperiment(cfg, validationSeed, evaluationSeed, scorer, true)
+}
+
+func runBudgetWeightedExperiment(cfg Config, validationSeed, evaluationSeed uint64, scorer ResponseScorer, feedback bool) (BudgetWeightedExperiment, error) {
 	if err := cfg.validate(); err != nil {
 		return BudgetWeightedExperiment{}, err
 	}
@@ -212,7 +221,13 @@ func RunBudgetWeightedExperiment(cfg Config, validationSeed, evaluationSeed uint
 	best := selectCostWeight(out.ValidationCandidates)
 	out.SelectedCostWeightBPS = out.ValidationCandidates[best].CostWeightBPS
 	out.SelectedValidation = results[best]
-	// Nothing from this point can change market, fitting or selected weight.
+	if feedback {
+		out.Feedback, err = fitFeedback(validationCfg, validation, market, values, out.SelectedCostWeightBPS)
+		if err != nil {
+			return BudgetWeightedExperiment{}, err
+		}
+	}
+	// Nothing from this point can change market, fitting, selected weight or gain.
 	evaluationCfg := cfg
 	evaluationCfg.Seed = evaluationSeed
 	evaluation, _, evaluationDigest, err := scenarioForConfig(evaluationCfg)
@@ -244,5 +259,16 @@ func RunBudgetWeightedExperiment(cfg Config, validationSeed, evaluationSeed uint
 	}
 	out.SpendComparisonToScoredSurplus = compareSpendAgainst(ScoredMarketSurplusPaced, out.Baselines.Evaluation.Summary, out.SelectedEvaluation.Summary)
 	out.SpendComparisonToMarket = compareSpendAgainst(MarketPaced, baseline.Summary, out.SelectedEvaluation.Summary)
+	if out.Feedback != nil {
+		f := out.Feedback
+		f.Evaluation, err = summarizeBudgetFeedback(evaluationCfg, evaluation, market, values, out.SelectedCostWeightBPS, f.SelectedGain)
+		if err != nil {
+			return BudgetWeightedExperiment{}, err
+		}
+		feedbackSummary := f.Evaluation.Result.Summary
+		f.SpendComparisonToFixed = compareSpendAgainst(BudgetWeightedPaced, out.SelectedEvaluation.Summary, feedbackSummary)
+		f.SpendComparisonToMarket = compareSpendAgainst(MarketPaced, baseline.Summary, feedbackSummary)
+		f.SpendComparisonToScoredSurplus = compareSpendAgainst(ScoredMarketSurplusPaced, out.Baselines.Evaluation.Summary, feedbackSummary)
+	}
 	return out, nil
 }

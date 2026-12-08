@@ -244,3 +244,64 @@ fully observed synthetic market/response evidence, not production traffic.
 A dynamic feedback/pacing controller and matched-spend evaluation on fresh
 holdouts are follow-up work; no online admission or financial authority
 has changed.
+
+## Gated shadow price and causal budget feedback (AD-ALG-009b)
+
+```sh
+go run ./cmd/rtb-sim -scenario-version rtb-sim/v2 -seed 42 -requests 10000 \
+  -budget-nano 3000000000 -market-validation-seed 101 -market-eval-seed 804 \
+  -budget-weighted -calibration-selection-seeds 701,702 \
+  -budget-policy-validation-seed 703
+```
+
+The `rtb-gated-budget/v1` report requires five mutually exclusive provenance
+roles: training (42), response calibration (101), gate selection (701/702),
+budget policy validation (703), and final evaluation (804 etc.). The legacy
+`-market-validation-seed` flag denotes **response calibration** in this mode;
+both market quantile and budget controller selection use the separate
+`-budget-policy-validation-seed`. The gate and actual model/scorer are
+shared with AD-ALG-008; the prior ungated fixed-price experiment is retained
+as a research diagnostic. Missing, empty or overlapping seed roles fail.
+
+The existing 24-group conditional market and fixed shadow-price grid are
+unchanged. After choosing the fixed weight on policy validation, the
+feedback controller relaxes the multiplier using the prior settled prefix:
+
+- target = floor(budget * completed requests / total requests);
+- deficit BPS = floor(10000 * (target - settled spend) / target), or 0
+  when target is 0;
+- effective multiplier = base - (base - 1x) * min(gain * deficit BPS, 10000) / 10000
+  (integer BPS arithmetic).
+
+The fixed gain grid is 0, 4, 16, 64, 256, 1024 (gain 0 reproduces the fixed
+policy). Prefer validation candidates attaining at least 99% of the cap,
+then maximize conversions, lower spend, and lower gain; if none attain
+99%, prefer greatest spend and mark comparability only from actual
+holdout spend. The gain is frozen before evaluation. The original
+per-request prefix cap and total budget remain authoritative. No current
+or future competitor prices or response outcomes enter the controller.
+This is proportional feedback, **not full PID or a learned dual optimizer**.
+
+Executed 10,000 requests per scenario with the command above, holdout seeds
+804/805/806, and independent 3B nano caps. Gate selects Identity; gate SHA
+`2b2c35e213894f88768a869a771e45ce7a0a3596cbe9aaa22e0cfe279f095056`.
+The fixed weight is 48x; selected gain is 64 (371 validation conversions,
+2,993,957,656 nano spend). Market and gate fingerprints, selected weight,
+and gain remain unchanged across holdouts.
+
+| Seed | Fixed weight conversions / spend (nano) | Feedback conversions / spend (nano) | Quantile conversions / spend (nano) | Matched spend delta vs quantile |
+| --- | ---: | ---: | ---: | ---: |
+| 804 | 385 / 2763633927 | 380 / 2983191399 | 185 / 2999388323 | +195 |
+| 805 | 358 / 2767265784 | 353 / 2986452690 | 170 / 2997555647 | +183 |
+| 806 | 396 / 2749928959 | 388 / 2990723935 | 197 / 2999687454 | +191 |
+
+All feedback/quantile and feedback/scored-surplus comparisons pass the
+existing 1% realized-spend gate. Maximum prefix deficit is below 0.73% of
+total budget on all three feedback runs; no overspend. All feedback/fixed
+comparisons remain **not comparable**: fixed spends less and yields more
+conversions on these fixtures. Thus feedback solves the budget-attainment
+experiment and provides matched-spend evidence versus the older quantile
+and surplus baselines; it does not establish superiority over the fixed
+48x policy. No production or causal single-component lift claim.
+Repeat seed 804 output SHA-256:
+`27a5f3a7fd1f9f10eb53dfb4ed0f74632f3093e85ec8ed66a436a5b0a412ba8b`.
