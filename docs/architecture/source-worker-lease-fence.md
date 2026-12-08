@@ -1,6 +1,6 @@
 # AD-REC-003 — Source-local Worker Incarnation Lease fence
 
-**Status:** proposed successor contract; control evidence read implemented as a candidate. No source grant or serving change.
+**Status:** control evidence accepted (#143); source19 projection and terminal revocation candidate implemented. No claim/record enforcement or serving change.
 **Base:** AD-REC-002, PR #141, commit
 `9c42a2083b66749d1b040b8d83cf1936aadf2190`.
 **Prerequisites:** AD-REC-001 (source schema 18), AD-REC-002 (control schema
@@ -114,9 +114,11 @@ source timestamps without a clock contract. Proposed bounded handoff:
    accept only a positive bounded lifetime (<=60s) and strictly newer
    control revision for a renewal. Source deadline is at most
    **challenge creation time + conservative remaining control lifetime**
-   (floor and subtract a safety margin for clock-rate uncertainty). Specify the challenge timeout, integer rounding
-   and margin before implementation; require positive residual lifetime
-   after the margin and never silently substitute a default.
+   (floor and subtract a safety margin for clock-rate uncertainty). Source19 uses a fixed five-second observation challenge, whole control
+   milliseconds and a 1000ms margin (accept 1001–60000ms, max source
+   lifetime 59s from the challenge). The timing bound depends on combined
+   elapsed-time uncertainty below the margin, not synchronized clocks.
+   Require positive residual lifetime with no silent default.
    Reject if already elapsed at source, even for a first grant. The budget
    for a round trip counts against the deadline; receipt never creates a
    fresh TTL. A single-use challenge and exact operation receipt prevent
@@ -129,7 +131,11 @@ source timestamps without a clock contract. Proposed bounded handoff:
    the same incarnation/generation. Recovery needs deliberate generation
    transition, not automatic issuance or lease-ID replacement.
 5. The source projector is trusted to perform the fresh read after the
-   challenge, using separate restricted pools. The source database cannot
+   challenge, using separate restricted pools. The typed Observe method
+   commits before reading control, and returns an opaque attempt for Apply.
+   Exact operation replay or independent Receipt lookup recovers a durable
+   result, never liveness. New pending source login identities have no
+   schema/function privileges in source19. The source database cannot
    itself prove an assertion about a different database. Time bounds rely
    on healthy monotonic elapsed-time behavior of the database clocks
    over a short interval and a documented conservative rate margin; a
@@ -196,10 +202,10 @@ that DSP never ran. No automatic stale recovery or new attempts here.
 
 ## Rollout and migration boundary
 
-Implement only after parent acceptance, as an additive source migration
-and independent control read extension; preserve the selected source17
-and source18 blobs and existing control8 lease history. No speculative
-migration numbers in this contract. New tables/columns and grants start
+The accepted parent #143 provides control9. The additive source19 migration
+implements projection state only; preserve selected source17 and source18
+blobs and control8/9 lease history. The opt-in and leased claim/record
+enforcement remain a distinct future migration. New tables/columns and grants start
 empty; no previous claims/decisions/financial rows are rewritten. The old
 unleased tenant path is retained only for tenants without the explicit
 marker. Enable is an operator cutover after draining old workers and after
@@ -215,7 +221,7 @@ state/counts to operators; do not log DSNs, lease tokens, raw claim tokens
 or transaction credentials. No remote heartbeat, external broker, real
 money, live traffic or production clock/HA guarantee is implied.
 
-## Required acceptance matrix (not yet executed on a fence implementation)
+## Required acceptance matrix (projection subset implemented; enforcement pending)
 
 | Gate | Required evidence |
 | --- | --- |
