@@ -305,3 +305,48 @@ and surplus baselines; it does not establish superiority over the fixed
 48x policy. No production or causal single-component lift claim.
 Repeat seed 804 output SHA-256:
 `27a5f3a7fd1f9f10eb53dfb4ed0f74632f3093e85ec8ed66a436a5b0a412ba8b`.
+
+### Feedback control evidence and stability diagnostics
+
+The proportional feedback law is unchanged. The report now records the
+realized utilization in BPS, explicit 99%-of-cap attainment (false for a
+zero budget), absolute 1x floor-weight request count, number of adjacent
+weight changes, maximum absolute adjacent weight step in BPS, and
+settled-prefix checkpoints every 250 requests, including request 0 and
+the terminal prefix. These are sampled **observations**, not a 250-request
+controller update interval. The feedback multiplier still changes per
+request. The terminal checkpoint omits the next multiplier because no
+subsequent auction occurs.
+
+Each checkpoint contains the completed request count, linear prefix target,
+settled spend, normalized deficit and next request's actual multiplier.
+The evidence is accumulated from the canonical settled-prefix callback;
+no extra predictions or counterfactual outcomes are consumed. Unit tests
+replay the same auction, reconstruct actual charges, validate all checkpoints
+and full-resolution weight-change statistics, and prove gain 0 is the fixed
+policy ablation. Integer ratios also cover zero and MaxInt64 budgets.
+
+Fresh independent evaluation seeds 807/808/809 use the same frozen gate
+(Identity), 48x anchor, gain 64, policy-validation seed 703 and 3B nano cap
+as above. Seed 804 was repeated for regression; conversions and spend
+match the previously recorded result exactly. New report fields change
+the JSON digest, not the underlying auction decisions.
+
+| Seed | Feedback conversions | Feedback spend (nano) | Utilization (BPS) | Quantile conversions | Quantile comparable delta | Weight changes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 807 | 370 | 2993089213 | 9976 | 204 | +166 | 9950 |
+| 808 | 367 | 2991109659 | 9970 | 181 | +186 | 9935 |
+| 809 | 373 | 2985557282 | 9951 | 191 | +182 | 9941 |
+
+All three meet the 1% realized-spend gate against the quantile policy,
+but not against the static shadow-price policy. Each trace has 41
+checkpoints. The maximum adjacent weight step is 470,000 BPS (47x) for
+all three; the controller varies on over 99% of adjacent requests.
+This is a concrete chattering/stability warning, not proof of control
+instability in a real auction. A rate-limited or windowed feedback
+candidate should be compared on new independent policy-validation and
+holdout seeds before adoption; no such policy is promoted here.
+
+Repeated seed 804 with the expanded report is byte-identical; new JSON
+SHA-256: `fe441911ea89add4a59228361ea6d102a2d9faac9637184aa1bf4eba9e08e4f1`
+(the earlier digest is historical).
