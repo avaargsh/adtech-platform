@@ -25,6 +25,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	flags.StringVar(&cfg.ScenarioVersion, "scenario-version", "", "scenario version (default rtb-sim/v1; opt-in rtb-sim/v2)")
 	marketValidationSeed := flags.String("market-validation-seed", "", "select market quantile on a distinct validation seed")
 	marketEvalSeed := flags.String("market-eval-seed", "", "evaluate the frozen market policy on a distinct holdout seed (v2 only)")
+	marketSurplus := flags.Bool("market-surplus", false, "evaluate historical win probability and expected-surplus bidding (v2 only)")
 	bidEvalSeed := flags.String("bid-eval-seed", "", "run learned bidding and prefix pacing on an independent seed (v2 only)")
 	holdoutSeed := flags.String("holdout-seed", "", "fit context baseline and evaluate on independent seed (v2 only)")
 	reportStdin := flags.Bool("report-stdin", false, "verify an existing paired report from stdin and export one dataset strategy")
@@ -62,7 +63,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if err == nil {
 			report, err = simulator.BuildDatasetFromReport(source, simulator.Strategy(*datasetStrategy))
 		}
-	} else if *marketValidationSeed != "" || *marketEvalSeed != "" {
+	} else if *marketValidationSeed != "" || *marketEvalSeed != "" || *marketSurplus {
 		if *marketValidationSeed == "" || *marketEvalSeed == "" || *bidEvalSeed != "" || *holdoutSeed != "" || *datasetStrategy != "" {
 			fmt.Fprintln(stderr, "market experiment requires both seeds and excludes other experiment/export modes")
 			return 2
@@ -73,7 +74,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "invalid market validation or evaluation seed")
 			return 2
 		}
-		report, err = simulator.RunMarketExperiment(cfg, validation, evaluation)
+		if *marketSurplus {
+			report, err = simulator.RunMarketSurplusExperiment(cfg, validation, evaluation)
+		} else {
+			report, err = simulator.RunMarketExperiment(cfg, validation, evaluation)
+		}
 	} else if *bidEvalSeed != "" {
 		if *holdoutSeed != "" || *datasetStrategy != "" {
 			fmt.Fprintln(stderr, "bid-eval-seed, holdout-seed and dataset-strategy are mutually exclusive")
