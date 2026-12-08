@@ -18,4 +18,5 @@ cmd/adtech-demo/legacy_policy.go
 cmd/adtech-campaign-compile/
 cmd/adtech-campaign-register/
 cmd/adtech-campaign-preflight/
+cmd/adtech-campaign-request-publication/
 internal/campaign/
