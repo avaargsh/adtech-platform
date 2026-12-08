@@ -120,12 +120,22 @@ func TestGatedBudgetAblationFrozenRoles(t *testing.T) {
 		t.Fatal(err)
 	}
 	u, v := a.Decision.Stability, b.Decision.Stability
-	if u == nil || v == nil || u.SelectedConfig != v.SelectedConfig || !reflect.DeepEqual(u.ValidationCandidates, v.ValidationCandidates) || !reflect.DeepEqual(u.SelectedValidation, v.SelectedValidation) {
+	if u == nil || v == nil || u.SelectedConfig != v.SelectedConfig || u.ValidationAssessment != v.ValidationAssessment || !reflect.DeepEqual(u.ValidationCandidates, v.ValidationCandidates) || !reflect.DeepEqual(u.SelectedValidation, v.SelectedValidation) {
 		t.Fatal("holdout influenced stable policy")
 	}
 	for _, r := range []*simulator.BudgetStabilityReport{u, v} {
 		c := r.SelectedConfig
 		e := r.Evaluation
+		found := false
+		for _, candidate := range r.ValidationCandidates {
+			if candidate.Config == c {
+				found = candidate.Assessment == r.ValidationAssessment
+			}
+		}
+		if !found || r.EvaluationAssessment.ComparableSpend != r.SpendComparisonToFeedback.Comparable ||
+			r.EvaluationAssessment.CandidateAttained99Percent != e.Attained99Percent {
+			t.Fatal("assessment provenance mismatch")
+		}
 		if e.WeightChanges > (cfg.Requests-1)/c.IntervalRequests || e.MaxWeightStepBPS > c.MaxStepBPS || e.Result.Summary.SpendNano+e.Result.Summary.RemainingNano != cfg.BudgetNano || e.Result.Summary.RemainingNano < 0 {
 			t.Fatal("stability or budget invariant")
 		}

@@ -469,3 +469,41 @@ conversion superiority. The five-stage ablation remains unchanged.
 Repeated 3B seed 821 report byte-for-byte:
 `a274917b2336bca999c1ef80a29876db6346db41bdf59aeaf9b454014ab79c42`.
 No serving promotion, live traffic, real funds or source-ledger changes.
+
+### Explicit stability acceptance audit (AD-ALG-009e)
+
+Candidate ranking and clearing remain unchanged. Every validation candidate,
+the selected validation result and the held-out evaluation now disclose
+six independent acceptance conditions: reference and candidate each
+attain at least 99% of cap, realized spend passes the existing 1% match
+gate, candidate conversions retain at least 95% of the reference, and
+both observed weight changes and maximum adjacent step strictly decrease.
+`passed` is their conjunction. This is an **offline evidence gate**, not
+an additional selection algorithm, and never authorizes serving. A
+best-effort underdelivery fallback, zero budget, or tie with an already
+static reference cannot pass. The validation assessment is frozen before
+holdout generation; the evaluation assessment never changes selection.
+
+New evaluation: train 42, calibration 101, gate selection 701/702,
+policy validation 720, holdouts 831/832/833, 10,000 requests, 3B nano cap.
+9/13 validation candidates passed the audit; the existing selector
+chose one of them (48x anchor, gain 64, update interval 50, maximum step
+20,000 BPS, deadband 5 BPS). The proportional reference also uses gain 64.
+
+| Seed | Proportional / bounded conversions | Bounded spend (nano) | Bounded utilization BPS | Weight changes (reference / bounded) | Audit |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 831 | 363 / 367 | 2983944334 | 9946 | 9944 / 196 | pass |
+| 832 | 337 / 338 | 2994025527 | 9980 | 9939 / 199 | pass |
+| 833 | 348 / 353 | 2994388272 | 9981 | 9944 / 197 | pass |
+
+Maximum adjacent step fell from 470,000 to 20,000 BPS (47x to 2x),
+but max prefix deficit increased from 15,567,984 / 18,504,517 /
+19,694,954 to 23,287,711 / 22,092,254 / 20,977,743 nano respectively.
+No overspend; all three paired conversion deltas are at comparable
+realized spend, not statistically established uplift. No delayed charge,
+traffic-drift or distributed control robustness is implied. Independent
+reconstruction of each request's bounded multiplier and actual charge
+tests each prefix, step/interval, checkpoint and aggregate evidence.
+Repeated seed 831 with the additive audit fields reproduced byte-for-byte
+SHA-256 `7b320bcecd40d2071ac725804c43baa62ae8b21ae3259915d872afc40bfe46c1`.
+Earlier JSON hashes are historical before the additive audit fields.

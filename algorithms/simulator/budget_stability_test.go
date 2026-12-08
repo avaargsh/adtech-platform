@@ -104,3 +104,131 @@ func TestStableCandidateSelection(t *testing.T) {
 		t.Fatal("under-attainment fallback", i)
 	}
 }
+
+// Reconstruct the held multiplier and exact canonical charges independently
+// of the stability policy/collector. In particular, check every prefix,
+// not just aggregate quarter spend and the sparse sampled trace.
+func TestStableFeedbackSettledPrefixEvidence(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.ScenarioVersion = ContextVersion
+	cfg.Requests = 5001
+	scenario, _, _, err := scenarioForConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	market, err := fitConditionalMarket(scenario[:3000])
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := make([]auction.Price, cfg.Requests)
+	for i := range values {
+		values[i] = 8_000_000
+	}
+	const base = int64(480000)
+	c := BudgetStableConfig{Gain: 64, IntervalRequests: 25, MaxStepBPS: 20000, DeadbandBPS: 5}
+	got, err := summarizeStableBudgetFeedback(cfg, scenario, market, values, base, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := base
+	var weights []int64
+	replay, err := evaluatePolicyWithSpend(cfg, BudgetStableFeedbackPaced, scenario, func(input Traffic, prior, spent int64) (auction.Price, error) {
+		if prior > 0 && prior%25 == 0 {
+			target := prefixBudget(cfg.BudgetNano, int(prior), cfg.Requests)
+			gap := feedbackRatioBPS(target-spent, target)
+			desired := base - (base-probabilityScale)*min(max(gap-5, 0)*64, probabilityScale)/probabilityScale
+			switch {
+			case desired > w+20000:
+				w += 20000
+			case desired < w-20000:
+				w -= 20000
+			default:
+				w = desired
+			}
+		}
+		weights = append(weights, w)
+		group, err := conditionalMarketGroup(market, input)
+		if err != nil {
+			return 0, err
+		}
+		b, err := chooseWeightedSurplusBidAtFloor(int64(values[prior]), group, input.FloorMicroCPM, w)
+		return b.Price, err
+	}, true)
+	if err != nil || replay.Summary != got.Result.Summary {
+		t.Fatal("independent replay differs", err)
+	}
+	var spend, maxStep, maxDeficit int64
+	changes, checkpoint, saturated := 0, 0, 0
+	for i, d := range replay.Decisions {
+		w := weights[i]
+		if w < probabilityScale || w > base {
+			t.Fatal("weight escaped bounds", i)
+		}
+		if w == probabilityScale {
+			saturated++
+		}
+		target := prefixBudget(cfg.BudgetNano, i, cfg.Requests)
+		maxDeficit = max(maxDeficit, target-spend)
+		if i > 0 && w != weights[i-1] {
+			if i%25 != 0 {
+				t.Fatal("weight moved between update boundaries", i)
+			}
+			changes++
+			maxStep = max(maxStep, max(w-weights[i-1], weights[i-1]-w))
+		}
+		if i%feedbackTraceIntervalRequests == 0 {
+			cp := got.Trace[checkpoint]
+			if cp.CompletedRequests != i || cp.TargetNano != target || cp.SpentNano != spend || cp.NextWeightBPS == nil || *cp.NextWeightBPS != w ||
+				cp.DeficitBPS != feedbackRatioBPS(target-spend, target) {
+				t.Fatal("bounded trace differs from canonical replay", i)
+			}
+			checkpoint++
+		}
+		spend += d.ChargeNano
+		if spend > prefixBudget(cfg.BudgetNano, i+1, cfg.Requests) {
+			t.Fatal("hard prefix cap bypassed", i)
+		}
+	}
+	last := got.Trace[checkpoint]
+	if checkpoint != len(got.Trace)-1 || last.CompletedRequests != cfg.Requests || last.SpentNano != spend ||
+		last.TargetNano != cfg.BudgetNano || last.NextWeightBPS != nil {
+		t.Fatal("terminal checkpoint mismatch")
+	}
+	if changes != got.WeightChanges || maxStep != got.MaxWeightStepBPS || maxStep > c.MaxStepBPS ||
+		changes > (cfg.Requests-1)/c.IntervalRequests || saturated != got.FloorWeightRequests ||
+		got.MaxPrefixDeficitNano != max(maxDeficit, cfg.BudgetNano-spend) {
+		t.Fatal("bounded aggregate differs from replay")
+	}
+}
+
+func TestStableFeedbackAssessmentBoundaries(t *testing.T) {
+	makeResult := func(conversions, changes int, step, spend int64) BudgetFeedbackResult {
+		return BudgetFeedbackResult{
+			Result:            SurplusPolicyResult{Summary: Summary{Conversions: conversions, SpendNano: spend}},
+			Attained99Percent: attainedBudget99(spend, 10000), WeightChanges: changes, MaxWeightStepBPS: step,
+		}
+	}
+	ref := makeResult(100, 90, 100, 10000)
+	for _, tc := range []struct {
+		result BudgetFeedbackResult
+		want   bool
+	}{
+		{makeResult(95, 89, 99, 9900), true},
+		{makeResult(94, 89, 99, 9900), false},
+		{makeResult(100, 90, 99, 9900), false},
+		{makeResult(100, 89, 100, 9900), false},
+		{makeResult(100, 89, 99, 9899), false},
+	} {
+		if got := assessStableFeedback(ref, tc.result); got.Passed != tc.want {
+			t.Fatal("invalid acceptance boundary", tc, got)
+		}
+	}
+	zero := BudgetFeedbackResult{}
+	if got := assessStableFeedback(zero, zero); got.Passed || got.ComparableSpend || got.ReferenceAttained99Percent || got.CandidateAttained99Percent {
+		t.Fatal("zero budget falsely accepted", got)
+	}
+	static := makeResult(100, 0, 0, 10000)
+	if got := assessStableFeedback(static, static); got.Passed || got.ReducedWeightChanges || got.ReducedMaxWeightStep {
+		t.Fatal("static tie falsely accepted", got)
+	}
+}

@@ -228,7 +228,7 @@ func runBudgetWeightedExperiment(cfg Config, validationSeed, evaluationSeed uint
 		if err != nil {
 			return BudgetWeightedExperiment{}, err
 		}
-		out.Stability, err = fitStableFeedback(validationCfg, validation, market, values, out.SelectedCostWeightBPS)
+		out.Stability, err = fitStableFeedback(validationCfg, validation, market, values, out.SelectedCostWeightBPS, out.Feedback.SelectedValidation)
 		if err != nil {
 			return BudgetWeightedExperiment{}, err
 		}
@@ -289,6 +289,7 @@ func runBudgetWeightedExperiment(cfg Config, validationSeed, evaluationSeed uint
 		}
 		ss := stable.Evaluation.Result.Summary
 		stable.EvaluationMetrics = ablationMetrics(ss, evaluationCfg.BudgetNano)
+		stable.EvaluationAssessment = assessStableFeedback(f.Evaluation, stable.Evaluation)
 		stable.SpendComparisonToFeedback = compareSpendAgainst(BudgetFeedbackPaced, feedbackSummary, ss)
 		stable.SpendComparisonToFixed = compareSpendAgainst(BudgetWeightedPaced, out.SelectedEvaluation.Summary, ss)
 		stable.SpendComparisonToMarket = compareSpendAgainst(MarketPaced, baseline.Summary, ss)

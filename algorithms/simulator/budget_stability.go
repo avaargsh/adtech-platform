@@ -25,24 +25,56 @@ func (c BudgetStableConfig) validate() error {
 	return nil
 }
 
+// BudgetStabilityAssessment is a conservative offline acceptance audit,
+// separate from candidate ranking. A false Passed is never a promotion
+// signal; in particular a static reference cannot strictly improve churn.
+type BudgetStabilityAssessment struct {
+	ReferenceAttained99Percent  bool `json:"reference_attained_99_percent"`
+	CandidateAttained99Percent  bool `json:"candidate_attained_99_percent"`
+	ComparableSpend             bool `json:"comparable_spend"`
+	Retains95PercentConversions bool `json:"retains_95_percent_conversions"`
+	ReducedWeightChanges        bool `json:"reduced_weight_changes"`
+	ReducedMaxWeightStep        bool `json:"reduced_max_weight_step"`
+	Passed                      bool `json:"passed"`
+}
+
+func assessStableFeedback(reference, candidate BudgetFeedbackResult) BudgetStabilityAssessment {
+	comparison := compareSpendAgainst(BudgetFeedbackPaced, reference.Result.Summary, candidate.Result.Summary)
+	conversions := reference.Result.Summary.Conversions
+	out := BudgetStabilityAssessment{
+		ReferenceAttained99Percent:  reference.Attained99Percent,
+		CandidateAttained99Percent:  candidate.Attained99Percent,
+		ComparableSpend:             comparison.Comparable,
+		Retains95PercentConversions: candidate.Result.Summary.Conversions >= conversions-conversions/20,
+		ReducedWeightChanges:        candidate.WeightChanges < reference.WeightChanges,
+		ReducedMaxWeightStep:        candidate.MaxWeightStepBPS < reference.MaxWeightStepBPS,
+	}
+	out.Passed = out.ReferenceAttained99Percent && out.CandidateAttained99Percent && out.ComparableSpend &&
+		out.Retains95PercentConversions && out.ReducedWeightChanges && out.ReducedMaxWeightStep
+	return out
+}
+
 type BudgetStableCandidate struct {
-	Config           BudgetStableConfig `json:"config"`
-	Summary          Summary            `json:"summary"`
-	WeightChanges    int                `json:"weight_changes"`
-	MaxWeightStepBPS int64              `json:"max_weight_step_bps"`
+	Config           BudgetStableConfig        `json:"config"`
+	Summary          Summary                   `json:"summary"`
+	WeightChanges    int                       `json:"weight_changes"`
+	MaxWeightStepBPS int64                     `json:"max_weight_step_bps"`
+	Assessment       BudgetStabilityAssessment `json:"assessment"`
 }
 
 type BudgetStabilityReport struct {
-	Version                        string                  `json:"version"`
-	ValidationCandidates           []BudgetStableCandidate `json:"validation_candidates"`
-	SelectedConfig                 BudgetStableConfig      `json:"selected_config"`
-	SelectedValidation             BudgetFeedbackResult    `json:"selected_validation"`
-	Evaluation                     BudgetFeedbackResult    `json:"evaluation"`
-	EvaluationMetrics              BudgetAblationMetrics   `json:"evaluation_metrics"`
-	SpendComparisonToFeedback      SpendComparison         `json:"spend_comparison_to_feedback"`
-	SpendComparisonToFixed         SpendComparison         `json:"spend_comparison_to_fixed"`
-	SpendComparisonToMarket        SpendComparison         `json:"spend_comparison_to_market"`
-	SpendComparisonToScoredSurplus SpendComparison         `json:"spend_comparison_to_scored_surplus"`
+	Version                        string                    `json:"version"`
+	ValidationCandidates           []BudgetStableCandidate   `json:"validation_candidates"`
+	SelectedConfig                 BudgetStableConfig        `json:"selected_config"`
+	SelectedValidation             BudgetFeedbackResult      `json:"selected_validation"`
+	ValidationAssessment           BudgetStabilityAssessment `json:"validation_assessment"`
+	EvaluationAssessment           BudgetStabilityAssessment `json:"evaluation_assessment"`
+	Evaluation                     BudgetFeedbackResult      `json:"evaluation"`
+	EvaluationMetrics              BudgetAblationMetrics     `json:"evaluation_metrics"`
+	SpendComparisonToFeedback      SpendComparison           `json:"spend_comparison_to_feedback"`
+	SpendComparisonToFixed         SpendComparison           `json:"spend_comparison_to_fixed"`
+	SpendComparisonToMarket        SpendComparison           `json:"spend_comparison_to_market"`
+	SpendComparisonToScoredSurplus SpendComparison           `json:"spend_comparison_to_scored_surplus"`
 }
 
 // Only a completed block can change the held multiplier. At a boundary,
@@ -133,7 +165,7 @@ func selectStableCandidate(candidates []BudgetStableCandidate, budget int64) int
 	return best
 }
 
-func fitStableFeedback(cfg Config, scenario []fixture, market []ConditionalMarketGroup, values []auction.Price, base int64) (*BudgetStabilityReport, error) {
+func fitStableFeedback(cfg Config, scenario []fixture, market []ConditionalMarketGroup, values []auction.Price, base int64, reference BudgetFeedbackResult) (*BudgetStabilityReport, error) {
 	out := &BudgetStabilityReport{Version: BudgetStabilityVersion}
 	var results []BudgetFeedbackResult
 	for _, c := range stableConfigs() {
@@ -142,10 +174,11 @@ func fitStableFeedback(cfg Config, scenario []fixture, market []ConditionalMarke
 			return nil, err
 		}
 		results = append(results, r)
-		out.ValidationCandidates = append(out.ValidationCandidates, BudgetStableCandidate{Config: c, Summary: r.Result.Summary, WeightChanges: r.WeightChanges, MaxWeightStepBPS: r.MaxWeightStepBPS})
+		out.ValidationCandidates = append(out.ValidationCandidates, BudgetStableCandidate{Config: c, Summary: r.Result.Summary, WeightChanges: r.WeightChanges, MaxWeightStepBPS: r.MaxWeightStepBPS, Assessment: assessStableFeedback(reference, r)})
 	}
 	i := selectStableCandidate(out.ValidationCandidates, cfg.BudgetNano)
 	out.SelectedConfig = out.ValidationCandidates[i].Config
 	out.SelectedValidation = results[i]
+	out.ValidationAssessment = out.ValidationCandidates[i].Assessment
 	return out, nil
 }
