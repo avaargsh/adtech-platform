@@ -350,3 +350,65 @@ holdout seeds before adoption; no such policy is promoted here.
 Repeated seed 804 with the expanded report is byte-identical; new JSON
 SHA-256: `fe441911ea89add4a59228361ea6d102a2d9faac9637184aa1bf4eba9e08e4f1`
 (the earlier digest is historical).
+
+## Single-factor budget ablation (AD-ALG-009c)
+
+The gated budget report now includes `ablation` (`budget-ablation/v1`),
+with the following five ordered policies on the **same** evaluation
+requests, frozen response scorer, conversion value and independent equal
+synthetic caps:
+
+1. Existing scored context-only surplus (6 groups, 6 quantiles, cost 1x).
+2. Context-only surplus with 20 quantiles (change grid resolution only).
+3. Floor-conditioned surplus with 24 groups and the same 20 quantiles
+   (change the market conditioning only; current floor feasibility remains
+   enforced at every stage).
+4. The selected fixed cost weight from the independent policy-validation
+   run (change shadow price only).
+5. The selected causal feedback gain from the same policy-validation run
+   (change feedback only).
+
+Coarse/fine market digests bind the identical training prefix; common
+quantiles, counts and contexts are tested for equality. Stages 1, 4 and 5
+reuse the exact existing results, not a second clearing implementation.
+Each stage includes config, realized spend, conversions, utilization BPS,
+CPA (nano per conversion), ROAS (synthetic value/spend) and win metrics.
+CPA is null without conversions; ROAS is null without spend. Every
+adjacent comparison uses the 1% realized-spend gate and excludes
+conversion delta when incomparable. Equal caps alone are not matched spend.
+These are ordered controlled synthetic comparisons, not a full factorial
+interaction analysis or real-market causal inference.
+
+Executed the same gated CLI command with train seed 42, calibration 101,
+selection 701/702, policy validation 703, evaluation seeds 813/814/815 and
+10,000 requests. Each cap tunes its own weight/gain on validation, then
+freezes them, so this measures budget-scale sensitivity, not a single
+policy's out-of-distribution transfer. Identity was selected in all runs.
+
+| Budget cap (nano) | Seed | Coarse | Fine | Conditional 1x | Fixed weighted | Feedback | Fixed / feedback utilization (BPS) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,500,000,000 | 813 | 69 | 69 | 88 | 232 | 232 | 9996 / 9996 |
+| 1,500,000,000 | 814 | 68 | 68 | 88 | 226 | 226 | 9996 / 9996 |
+| 1,500,000,000 | 815 | 73 | 73 | 68 | 192 | 192 | 9995 / 9995 |
+| 3,000,000,000 | 813 | 154 | 154 | 176 | 382 | 379 | 9250 / 9989 |
+| 3,000,000,000 | 814 | 144 | 144 | 152 | 377 | 368 | 9413 / 9981 |
+| 3,000,000,000 | 815 | 151 | 151 | 128 | 329 | 321 | 9275 / 9963 |
+| 4,500,000,000 | 813 | 217 | 217 | 261 | 431 | 428 | 9192 / 9989 |
+| 4,500,000,000 | 814 | 212 | 212 | 223 | 425 | 416 | 9184 / 9972 |
+| 4,500,000,000 | 815 | 209 | 209 | 212 | 383 | 382 | 9112 / 9978 |
+
+Results are synthetic conversion counts. Validation picked 96x/0, 48x/64,
+and 24x/64 (fixed weight/gain) respectively. All nine feedback runs
+attained 99% of cap and were comparable to the market quantile baseline.
+No overspend. Coarse versus fine was identical in all nine holdouts;
+floor-conditioning was comparable but mixed (+19/+20/-5, +22/+8/-23,
++44/+11/+3). At the low cap the fixed weight yielded +144/+138/+124
+conversions versus the unweighted conditional market at matched spend,
+and validation retained gain 0. At the two higher caps, fixed versus
+unweighted and feedback versus fixed were **not** comparable. More
+consumption under feedback did not imply more conversions than fixed.
+Rate limiting/windowed feedback remains a separate follow-up experiment.
+
+The 3B/813 report was reproduced byte-for-byte:
+`7e11da4793650354d8d145704e3525247254c26938a72dd305e26c9416885a18`.
+No promotion, online serving, live traffic or financial authority.

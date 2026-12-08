@@ -28,7 +28,7 @@ func TestRTBBudgetIndependentHoldoutIsolation(t *testing.T) {
 	}
 	for _, r := range []RTBBudgetExperiment{a, b} {
 		d := r.Decision
-		if r.Version != RTBBudgetExperimentVersion || d.Version != simulator.BudgetWeightedExperimentVersion || len(d.ValidationCandidates) != 12 || len(d.Market) != 24 {
+		if r.Version != RTBBudgetExperimentVersion || d.Version != simulator.BudgetWeightedExperimentVersion || d.Ablation != nil || len(d.ValidationCandidates) != 12 || len(d.Market) != 24 {
 			t.Fatal("invalid report")
 		}
 		for _, candidate := range d.ValidationCandidates {
@@ -104,6 +104,51 @@ func TestGatedBudgetRejectsPolicySeedOverlap(t *testing.T) {
 	for _, policy := range []uint64{42, 101, 701, 702, 801} {
 		if r, err := RunRTBGatedBudgetExperiment(cfg, 101, []uint64{701, 702}, policy, 801); err == nil || !reflect.DeepEqual(r, RTBGatedBudgetExperiment{}) {
 			t.Fatal("accepted overlapping policy seed", policy)
+		}
+	}
+}
+
+func TestGatedBudgetAblationFrozenRoles(t *testing.T) {
+	cfg := decisionConfig()
+	cfg.Requests = 5000
+	a, err := RunRTBGatedBudgetExperiment(cfg, 101, []uint64{701, 702}, 703, 811)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := RunRTBGatedBudgetExperiment(cfg, 101, []uint64{701, 702}, 703, 812)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x, y := a.Decision.Ablation, b.Decision.Ablation
+	if x == nil || y == nil || len(x.Stages) != 5 || len(y.Stages) != 5 || len(x.AdjacentComparisons) != 4 || len(y.AdjacentComparisons) != 4 {
+		t.Fatal("incomplete ablation")
+	}
+	for i, s := range x.Stages {
+		z := y.Stages[i]
+		if s.Config != z.Config {
+			t.Fatal("holdout influenced ablation fit", i)
+		}
+		for _, stage := range []simulator.BudgetAblationStage{s, z} {
+			if stage.Result.Summary.SpendNano+stage.Result.Summary.RemainingNano != cfg.BudgetNano || stage.Result.Summary.RemainingNano < 0 || stage.Result.QuarterSpendNano > cfg.BudgetNano/4 {
+				t.Fatal("ablation escaped budget cap", i)
+			}
+			if stage.Metrics.CPANano == nil && stage.Result.Summary.Conversions > 0 || stage.Metrics.ROAS == nil && stage.Result.Summary.SpendNano > 0 {
+				t.Fatal("missing efficiency metric", i)
+			}
+		}
+	}
+	for _, d := range []simulator.BudgetWeightedExperiment{a.Decision, b.Decision} {
+		x := d.Ablation
+		if !reflect.DeepEqual(x.Stages[0].Result, d.Baselines.Evaluation) || !reflect.DeepEqual(x.Stages[3].Result, d.SelectedEvaluation) || !reflect.DeepEqual(x.Stages[4].Result, d.Feedback.Evaluation.Result) {
+			t.Fatal("ablation diverges from canonical existing results")
+		}
+		if x.Stages[0].Config.Groups != 6 || x.Stages[1].Config.Groups != 6 || x.Stages[2].Config.Groups != 24 || x.Stages[0].Config.Quantiles != 6 || x.Stages[1].Config.Quantiles != 20 || x.Stages[2].Config.Quantiles != 20 {
+			t.Fatal("wrong ablation shape")
+		}
+		for i, c := range x.AdjacentComparisons {
+			if c.Reference != x.Stages[i].Result.Strategy || c.Comparable != (c.ConversionDelta != nil) {
+				t.Fatal("adjacent comparison contract")
+			}
 		}
 	}
 }

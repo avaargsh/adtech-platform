@@ -96,6 +96,10 @@ func winningThreshold(t Traffic) (auction.Price, error) {
 }
 
 func fitMarket(scenario []fixture) ([]MarketGroup, error) {
+	return fitMarketWithQuantiles(scenario, marketQuantiles[:])
+}
+
+func fitMarketWithQuantiles(scenario []fixture, quantiles []int) ([]MarketGroup, error) {
 	groups := make([]MarketGroup, 0, len(placements)*len(devices))
 	for _, p := range placements {
 		for _, d := range devices {
@@ -119,7 +123,7 @@ func fitMarket(scenario []fixture) ([]MarketGroup, error) {
 			return nil, fmt.Errorf("insufficient historical market observations for %+v", groups[i].Context)
 		}
 		groups[i].Observations = len(values)
-		groups[i].Points = empiricalMarketPoints(values, marketQuantiles[:])
+		groups[i].Points = empiricalMarketPoints(values, quantiles)
 	}
 	return groups, nil
 }

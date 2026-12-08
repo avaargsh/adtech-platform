@@ -184,3 +184,71 @@ func TestFeedbackOnlySeesSettledPrefix(t *testing.T) {
 		t.Fatal("invalid replay")
 	}
 }
+
+func TestAblationEfficiencyUndefinedDenominators(t *testing.T) {
+	for _, c := range []struct {
+		s         Summary
+		cap       int64
+		cpa, roas bool
+	}{
+		{Summary{}, 0, false, false},
+		{Summary{SpendNano: 50}, 100, false, true},
+		{Summary{SpendNano: 60, Conversions: 3, ValueNano: 300}, 100, true, true},
+	} {
+		got := ablationMetrics(c.s, c.cap)
+		if (got.CPANano != nil) != c.cpa || (got.ROAS != nil) != c.roas {
+			t.Fatal("undefined denominator mishandled", got)
+		}
+		if c.cpa && *got.CPANano != 20 || c.roas && c.s.Conversions > 0 && *got.ROAS != 5 {
+			t.Fatal("incorrect ratio", got)
+		}
+	}
+}
+
+func TestAblationMarketGridOnly(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.ScenarioVersion = ContextVersion
+	cfg.Requests = 5000
+	f, _, _, err := scenarioForConfig(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := cfg.Requests * 3 / 5
+	base, err := fitMarket(f[:n])
+	if err != nil {
+		t.Fatal(err)
+	}
+	fitted, err := fitBudgetAblationMarkets(f[:n])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(base) != len(fitted.fine) || fitted.coarseSHA == fitted.fineSHA {
+		t.Fatal("invalid grid refinement")
+	}
+	for i, g := range base {
+		fine := fitted.fine[i]
+		if g.Context != fine.Context || g.Observations != fine.Observations {
+			t.Fatal("refinement altered groups or observations")
+		}
+		for _, p := range g.Points {
+			found := false
+			for _, q := range fine.Points {
+				if p == q {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatal("refinement changed shared quantile", p)
+			}
+		}
+	}
+	for i := n; i < len(f); i++ {
+		f[i].Traffic.Context = nil
+		f[i].Traffic.Market = nil
+	}
+	again, err := fitBudgetAblationMarkets(f[:n])
+	if err != nil || !reflect.DeepEqual(fitted, again) {
+		t.Fatal("holdout rows influenced both grid fits", err)
+	}
+}

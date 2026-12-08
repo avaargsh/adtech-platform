@@ -46,6 +46,7 @@ type BudgetWeightedExperiment struct {
 	SpendComparisonToScoredSurplus SpendComparison          `json:"spend_comparison_to_scored_surplus"`
 	SpendComparisonToMarket        SpendComparison          `json:"spend_comparison_to_market"`
 	Feedback                       *BudgetFeedbackReport    `json:"feedback,omitempty"`
+	Ablation                       *BudgetAblationReport    `json:"ablation,omitempty"`
 }
 
 func floorBand(floor auction.Price) int {
@@ -227,6 +228,13 @@ func runBudgetWeightedExperiment(cfg Config, validationSeed, evaluationSeed uint
 			return BudgetWeightedExperiment{}, err
 		}
 	}
+	var ablationMarkets budgetAblationMarkets
+	if feedback {
+		ablationMarkets, err = fitBudgetAblationMarkets(train[:count])
+		if err != nil {
+			return BudgetWeightedExperiment{}, err
+		}
+	}
 	// Nothing from this point can change market, fitting, selected weight or gain.
 	evaluationCfg := cfg
 	evaluationCfg.Seed = evaluationSeed
@@ -269,6 +277,10 @@ func runBudgetWeightedExperiment(cfg Config, validationSeed, evaluationSeed uint
 		f.SpendComparisonToFixed = compareSpendAgainst(BudgetWeightedPaced, out.SelectedEvaluation.Summary, feedbackSummary)
 		f.SpendComparisonToMarket = compareSpendAgainst(MarketPaced, baseline.Summary, feedbackSummary)
 		f.SpendComparisonToScoredSurplus = compareSpendAgainst(ScoredMarketSurplusPaced, out.Baselines.Evaluation.Summary, feedbackSummary)
+		out.Ablation, err = summarizeBudgetAblation(evaluationCfg, evaluation, values, ablationMarkets, out)
+		if err != nil {
+			return BudgetWeightedExperiment{}, err
+		}
 	}
 	return out, nil
 }
