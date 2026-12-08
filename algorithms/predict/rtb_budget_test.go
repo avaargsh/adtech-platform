@@ -28,7 +28,7 @@ func TestRTBBudgetIndependentHoldoutIsolation(t *testing.T) {
 	}
 	for _, r := range []RTBBudgetExperiment{a, b} {
 		d := r.Decision
-		if r.Version != RTBBudgetExperimentVersion || d.Version != simulator.BudgetWeightedExperimentVersion || d.Ablation != nil || len(d.ValidationCandidates) != 12 || len(d.Market) != 24 {
+		if r.Version != RTBBudgetExperimentVersion || d.Version != simulator.BudgetWeightedExperimentVersion || d.Ablation != nil || d.Stability != nil || len(d.ValidationCandidates) != 12 || len(d.Market) != 24 {
 			t.Fatal("invalid report")
 		}
 		for _, candidate := range d.ValidationCandidates {
@@ -118,6 +118,22 @@ func TestGatedBudgetAblationFrozenRoles(t *testing.T) {
 	b, err := RunRTBGatedBudgetExperiment(cfg, 101, []uint64{701, 702}, 703, 812)
 	if err != nil {
 		t.Fatal(err)
+	}
+	u, v := a.Decision.Stability, b.Decision.Stability
+	if u == nil || v == nil || u.SelectedConfig != v.SelectedConfig || !reflect.DeepEqual(u.ValidationCandidates, v.ValidationCandidates) || !reflect.DeepEqual(u.SelectedValidation, v.SelectedValidation) {
+		t.Fatal("holdout influenced stable policy")
+	}
+	for _, r := range []*simulator.BudgetStabilityReport{u, v} {
+		c := r.SelectedConfig
+		e := r.Evaluation
+		if e.WeightChanges > (cfg.Requests-1)/c.IntervalRequests || e.MaxWeightStepBPS > c.MaxStepBPS || e.Result.Summary.SpendNano+e.Result.Summary.RemainingNano != cfg.BudgetNano || e.Result.Summary.RemainingNano < 0 {
+			t.Fatal("stability or budget invariant")
+		}
+		for _, comparison := range []simulator.SpendComparison{r.SpendComparisonToFeedback, r.SpendComparisonToFixed, r.SpendComparisonToMarket} {
+			if comparison.Comparable != (comparison.ConversionDelta != nil) {
+				t.Fatal("comparability gate bypassed")
+			}
+		}
 	}
 	x, y := a.Decision.Ablation, b.Decision.Ablation
 	if x == nil || y == nil || len(x.Stages) != 5 || len(y.Stages) != 5 || len(x.AdjacentComparisons) != 4 || len(y.AdjacentComparisons) != 4 {

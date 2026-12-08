@@ -86,20 +86,32 @@ func attainedBudget99(spent, budget int64) bool {
 }
 
 func summarizeBudgetFeedback(cfg Config, scenario []fixture, market []ConditionalMarketGroup, values []auction.Price, base, gain int64) (BudgetFeedbackResult, error) {
+	if gain < 0 || gain > feedbackGains[len(feedbackGains)-1] {
+		return BudgetFeedbackResult{}, fmt.Errorf("invalid feedback gain")
+	}
+	return summarizeBudgetFeedbackPolicy(cfg, scenario, market, values, base, BudgetFeedbackPaced, func(_, target, spent int64) int64 { return feedbackWeight(base, gain, target, spent) })
+}
+
+// Collect exactly the same settled-prefix and canonical auction evidence for
+// both the per-request proportional diagnostic and the bounded controller.
+func summarizeBudgetFeedbackPolicy(cfg Config, scenario []fixture, market []ConditionalMarketGroup, values []auction.Price, base int64, strategy Strategy, weight func(prior, target, spent int64) int64) (BudgetFeedbackResult, error) {
 	if err := cfg.validate(); err != nil {
 		return BudgetFeedbackResult{}, err
 	}
-	if len(scenario) != cfg.Requests || len(scenario) != len(values) || base < probabilityScale || base > MaxCostWeightBPS || gain < 0 || gain > feedbackGains[len(feedbackGains)-1] {
+	if len(scenario) != cfg.Requests || len(scenario) != len(values) || base < probabilityScale || base > MaxCostWeightBPS || weight == nil {
 		return BudgetFeedbackResult{}, fmt.Errorf("invalid feedback policy configuration")
 	}
 	out := BudgetFeedbackResult{MinWeightBPS: base, TraceIntervalRequests: feedbackTraceIntervalRequests}
 	var previousWeight int64
-	result, err := summarizeSurplusPolicyWithSpend(cfg, scenario, BudgetFeedbackPaced, func(input Traffic, prior, spent int64) (SurplusBid, error) {
+	result, err := summarizeSurplusPolicyWithSpend(cfg, scenario, strategy, func(input Traffic, prior, spent int64) (SurplusBid, error) {
 		target := prefixBudget(cfg.BudgetNano, int(prior), len(scenario))
 		if spent < 0 || spent > target {
 			return SurplusBid{}, fmt.Errorf("invalid prior spend")
 		}
-		w := feedbackWeight(base, gain, target, spent)
+		w := weight(prior, target, spent)
+		if w < probabilityScale || w > base {
+			return SurplusBid{}, fmt.Errorf("feedback weight outside anchor bounds")
+		}
 		out.MinWeightBPS = min(out.MinWeightBPS, w)
 		out.MaxWeightBPS = max(out.MaxWeightBPS, w)
 		out.MaxPrefixDeficitNano = max(out.MaxPrefixDeficitNano, target-spent)

@@ -412,3 +412,60 @@ Rate limiting/windowed feedback remains a separate follow-up experiment.
 The 3B/813 report was reproduced byte-for-byte:
 `7e11da4793650354d8d145704e3525247254c26938a72dd305e26c9416885a18`.
 No promotion, online serving, live traffic or financial authority.
+
+## Stability-constrained budget feedback (AD-ALG-009d)
+
+The gated budget report also contains `stability` (`budget-stability/v1`).
+It retains the original per-request proportional controller as a diagnostic
+and uses the **same** canonical settled-prefix auction callback and
+evidence collector. A bounded controller holds the multiplier until a
+completed-request block boundary, subtracts a 5 BPS deadband from the
+cumulative prefix deficit ratio, and moves toward the resulting target
+multiplier by at most the configured absolute step. The anchor and 1x
+floor remain hard bounds. The budget cap and first-price clearing are
+unchanged. This is sampled proportional control, not a full PID, sliding
+window estimator or dual optimizer.
+
+The fixed candidate grid contains static gain 0 and 12 combinations of
+gain 64/256, update interval 10/25/50 requests, and maximum step
+20,000/80,000 multiplier BPS (2x/8x). No holdout outcomes enter selection.
+Candidates attaining at least 99% of cap take priority; if none attain it,
+prefer greatest spend. Within that priority choose highest conversions,
+then lowest weight changes, maximum step, and spend, then fixed grid order.
+Gain 0 produces exactly the fixed policy. Report selected validation and
+holdout metrics, exact held-weight checkpoints, and matched-spend gates
+against fixed, original feedback, market quantile and scored surplus.
+
+Executed independent policy-validation seed 704 and holdouts 821/822/823
+using the prior gated CLI command with 10,000 requests per scenario,
+training 42, calibration 101, selection 701/702. Each cap is tuned
+independently before holdout. Identity calibration gate and conditional
+market fingerprints remain unchanged. These are synthetic experiments.
+
+| Cap (nano) | Seed | Original conversions | Stable conversions | Original utilization BPS | Stable utilization BPS | Original weight changes | Stable changes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,500,000,000 | 821 | 216 | 222 | 9993 | 9989 | 9991 | 0 |
+| 1,500,000,000 | 822 | 219 | 239 | 9995 | 9995 | 9993 | 0 |
+| 1,500,000,000 | 823 | 215 | 223 | 9992 | 9993 | 9993 | 0 |
+| 3,000,000,000 | 821 | 360 | 368 | 9959 | 9956 | 9934 | 396 |
+| 3,000,000,000 | 822 | 366 | 374 | 9985 | 9986 | 9943 | 390 |
+| 3,000,000,000 | 823 | 378 | 374 | 9935 | 9925 | 9945 | 391 |
+| 4,500,000,000 | 821 | 415 | 412 | 9976 | 9971 | 9739 | 195 |
+| 4,500,000,000 | 822 | 421 | 420 | 9995 | 9990 | 9744 | 190 |
+| 4,500,000,000 | 823 | 436 | 436 | 9956 | 9950 | 9743 | 196 |
+
+Validation chose anchors 96x, 48x, 24x respectively, with static gain 0,
+gain 64 / interval 25 / 2x max step, and gain 64 / interval 50 / 2x max
+step. Maximum adjacent step in original feedback was 95x/47x/23x;
+the bounded replay was 0x/2x/2x. All nine bounded runs attained 99% of the
+cap, stayed within the canonical hard budget and within 1% realized spend
+of original feedback and market quantile. Max prefix deficit was below
+0.75% of total cap. Conversion changes versus feedback are mixed:
++6/+20/+8, +8/+8/-4, -3/-1/0. Fixed comparisons remain incomparable at
+the two higher caps. This demonstrates reduced measured weight churn and
+a bounded adjacent step, not mathematical closed-loop stability or general
+conversion superiority. The five-stage ablation remains unchanged.
+
+Repeated 3B seed 821 report byte-for-byte:
+`a274917b2336bca999c1ef80a29876db6346db41bdf59aeaf9b454014ab79c42`.
+No serving promotion, live traffic, real funds or source-ledger changes.
