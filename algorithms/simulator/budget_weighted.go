@@ -48,6 +48,7 @@ type BudgetWeightedExperiment struct {
 	Feedback                       *BudgetFeedbackReport    `json:"feedback,omitempty"`
 	Ablation                       *BudgetAblationReport    `json:"ablation,omitempty"`
 	Stability                      *BudgetStabilityReport   `json:"stability,omitempty"`
+	Dual                           *BudgetDualReport        `json:"dual,omitempty"`
 }
 
 func floorBand(floor auction.Price) int {
@@ -232,6 +233,10 @@ func runBudgetWeightedExperiment(cfg Config, validationSeed, evaluationSeed uint
 		if err != nil {
 			return BudgetWeightedExperiment{}, err
 		}
+		out.Dual, err = fitDualFeedback(validationCfg, validation, market, values, out.SelectedCostWeightBPS)
+		if err != nil {
+			return BudgetWeightedExperiment{}, err
+		}
 	}
 	var ablationMarkets budgetAblationMarkets
 	if feedback {
@@ -294,6 +299,18 @@ func runBudgetWeightedExperiment(cfg Config, validationSeed, evaluationSeed uint
 		stable.SpendComparisonToFixed = compareSpendAgainst(BudgetWeightedPaced, out.SelectedEvaluation.Summary, ss)
 		stable.SpendComparisonToMarket = compareSpendAgainst(MarketPaced, baseline.Summary, ss)
 		stable.SpendComparisonToScoredSurplus = compareSpendAgainst(ScoredMarketSurplusPaced, out.Baselines.Evaluation.Summary, ss)
+		dual := out.Dual
+		dual.Evaluation, err = summarizeDualBudgetFeedback(evaluationCfg, evaluation, market, values, out.SelectedCostWeightBPS, dual.SelectedConfig)
+		if err != nil {
+			return BudgetWeightedExperiment{}, err
+		}
+		ds := dual.Evaluation.Result.Summary
+		dual.EvaluationMetrics = ablationMetrics(ds, evaluationCfg.BudgetNano)
+		dual.SpendComparisonToStability = compareSpendAgainst(BudgetStableFeedbackPaced, ss, ds)
+		dual.SpendComparisonToFeedback = compareSpendAgainst(BudgetFeedbackPaced, feedbackSummary, ds)
+		dual.SpendComparisonToFixed = compareSpendAgainst(BudgetWeightedPaced, out.SelectedEvaluation.Summary, ds)
+		dual.SpendComparisonToMarket = compareSpendAgainst(MarketPaced, baseline.Summary, ds)
+		dual.SpendComparisonToScoredSurplus = compareSpendAgainst(ScoredMarketSurplusPaced, out.Baselines.Evaluation.Summary, ds)
 		out.Ablation, err = summarizeBudgetAblation(evaluationCfg, evaluation, values, ablationMarkets, out)
 		if err != nil {
 			return BudgetWeightedExperiment{}, err

@@ -47,7 +47,7 @@ func TestGatedBudgetCLI(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Version != predict.RTBGatedBudgetVersion || got.Gate.ModelSHA256 != got.Artifact.ModelSHA256 || got.Decision.Feedback == nil || got.Decision.Stability == nil || len(got.Decision.Stability.ValidationCandidates) != 13 || got.Decision.Ablation == nil || len(got.Decision.Ablation.Stages) != 5 || got.Decision.Validation.Seed != 703 {
+	if got.Version != predict.RTBGatedBudgetVersion || got.Gate.ModelSHA256 != got.Artifact.ModelSHA256 || got.Decision.Feedback == nil || got.Decision.Stability == nil || len(got.Decision.Stability.ValidationCandidates) != 13 || got.Decision.Dual == nil || len(got.Decision.Dual.ValidationCandidates) != 10 || got.Decision.Ablation == nil || len(got.Decision.Ablation.Stages) != 5 || got.Decision.Validation.Seed != 703 {
 		t.Fatal("invalid gated budget report")
 	}
 	for _, extra := range [][]string{
