@@ -188,3 +188,35 @@ func (p *SourceWorkerLeaseProjector) Receipt(ctx context.Context, key configsnap
 	}
 	return got, true, nil
 }
+
+// SourceLeaseEnabler has only the monotonic tenant cutover capability.
+// A lost reply is unknown; retry only the identical generation/operation.
+type SourceLeaseEnabler struct{ db *sql.DB }
+
+func NewSourceLeaseEnabler(db *sql.DB) (*SourceLeaseEnabler, error) {
+	if db == nil {
+		return nil, errors.New("source lease enabler database required")
+	}
+	return &SourceLeaseEnabler{db: db}, nil
+}
+func (e *SourceLeaseEnabler) Enable(ctx context.Context, tenant string, generation int64, operation string) error {
+	if e == nil || e.db == nil || !validID(tenant) || generation <= 0 || !validID(operation) {
+		return errors.New("invalid source lease enable")
+	}
+	tx, err := e.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := requireSourceRole(ctx, tx, sourceLeaseEnabler); err != nil {
+		return err
+	}
+	var got int64
+	if err := tx.QueryRowContext(ctx, "SELECT adtech_budget.enable_source_worker_lease_enforcement($1,$2,$3)", tenant, generation, operation).Scan(&got); err != nil {
+		return fmt.Errorf("enable source lease enforcement: %w", err)
+	}
+	if got != generation {
+		return errors.New("unexpected source lease enable receipt")
+	}
+	return commitSourceLease(ctx, tx)
+}
