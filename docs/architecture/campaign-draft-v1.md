@@ -183,7 +183,7 @@ source installation transaction when that separate operation is executed.
   explicit publication, source projection, worker ACK and activation chain
   remains authoritative.
 - None of the four campaign commands is part of the serving image. Existing product
-  binaries, source schema 18, control schema 8 and consumer schema 1 are
+  binaries, source schema 18, control schema 9 and consumer schema 1 are
   unchanged.
 - Tenant ownership, user authentication and business-object authorization
   remain outside this operator CLI and require a separately reviewed

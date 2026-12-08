@@ -249,3 +249,51 @@ against an optimized commercial DSP, calibrated win probability, or evidence
 of causal advertising effectiveness. A fresh synthetic holdout and eventually
 authorized logged auction feedback with censoring-aware estimation would be
 needed for stronger conclusions.
+
+
+## Expected-surplus bidding from the empirical win curve (AD-ALG-007)
+
+Run the offline experiment with independent validation and evaluation seeds:
+
+```sh
+go run ./cmd/rtb-sim -scenario-version rtb-sim/v2 -seed 42 -requests 10000 \
+  -budget-nano 3000000000 -market-validation-seed 101 -market-eval-seed 202 \
+  -market-surplus > market-surplus-202.json
+```
+
+This experiment reuses the train-only response estimator and six-context
+historical market distribution from AD-ALG-003b. For each context, it
+estimates the win probability at each of the fixed historical quantile
+prices as `historical_wins_at_price / observations`. It selects the candidate
+with maximum expected surplus:
+
+```text
+expected_surplus(bid) = P(win | bid, context) * (modeled_conversion_value - bid)
+```
+
+The model evaluates only the fixed 10/25/50/75/90/100 quantile candidates.
+This is a six-point empirical CDF, not a continuous or independently
+calibrated commercial-exchange win model. Ties choose the lower bid, then the
+lower quantile. A candidate with no positive expected surplus abstains.
+
+The proposal reads only the frozen training response model, historical
+market curve, pre-auction placement/device context and conversion value. The
+response value is the simulator's smoothed six-group `BidModel`; it does not
+consume the separate calibrated logistic `predict.CalibratedArtifact` from
+#132 because the two feature schemas are not yet aligned. No calibration or
+model-artifact interoperability is claimed.
+Current competitor offers, current floor, current outcomes, oracle response
+probabilities and validation/test labels do not enter the proposal. Existing
+first-price clearing, global budget and request-prefix pacing remain the
+synthetic evaluation gates. Win-probability Brier, log loss and ten-bin ECE
+are reported on bids admitted by those gates, separately for validation and
+independent evaluation. The nested baseline report retains fixed, learned-
+paced and validation-selected market-quantile comparisons; the surplus
+policy itself has no validation-fitted parameter.
+
+All values remain deterministic synthetic evidence. The experiment does not
+establish real-exchange win-probability calibration, causal conversion lift,
+commercial DSP superiority, online readiness, budget reservation, delivery
+or billing authority. Real use would require authorized auction logs,
+consistent bid/floor/clearing semantics, exploration or propensity evidence,
+and censoring-aware evaluation before any serving integration.
