@@ -199,6 +199,12 @@ func evaluate(cfg Config, strategy Strategy, scenario []fixture) (Result, error)
 }
 
 func evaluatePolicy(cfg Config, strategy Strategy, scenario []fixture, proposal func(Traffic) (auction.Price, error), paced bool) (Result, error) {
+	return evaluatePolicyWithSpend(cfg, strategy, scenario, func(input Traffic, _, _ int64) (auction.Price, error) { return proposal(input) }, paced)
+}
+
+// A feedback policy sees only the number of completed requests and actual
+// synthetic charges from the settled prefix, before proposing the next bid.
+func evaluatePolicyWithSpend(cfg Config, strategy Strategy, scenario []fixture, proposal func(Traffic, int64, int64) (auction.Price, error), paced bool) (Result, error) {
 	// This counter is synthetic experiment state, not a reservation or ledger.
 	var spent int64
 	r := Result{Strategy: strategy, Decisions: make([]Decision, 0, len(scenario))}
@@ -216,7 +222,7 @@ func evaluatePolicy(cfg Config, strategy Strategy, scenario []fixture, proposal 
 		if traffic.Market != nil {
 			traffic.Market = append(make([]MarketBid, 0, len(traffic.Market)), traffic.Market...)
 		}
-		candidate, err := proposal(features)
+		candidate, err := proposal(features, int64(i), spent)
 		if err != nil {
 			return Result{}, fmt.Errorf("propose %s: %w", f.Traffic.RequestID, err)
 		}
