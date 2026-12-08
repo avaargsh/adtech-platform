@@ -77,4 +77,3 @@ func TestAggregateHoldoutMetricsUsesPopulationDeviation(t *testing.T) {
 	check("CVR raw AUC", got.CVR.Raw.AUC, .6, math.Sqrt(.08/3), .4, .8)
 	check("CVR calibrated ECE", got.CVR.Calibrated.ECE, .06, math.Sqrt(.0008/3), .04, .08)
 }
-
