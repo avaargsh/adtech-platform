@@ -2,7 +2,7 @@
 
 Reliable, agent-ready programmatic advertising infrastructure.
 
-## Synthetic reference implementation — V0.4 accepted synthetic product baseline
+## Synthetic reference implementation — V0.4 accepted baseline with control evidence candidate
 
 This preview demonstrates a bounded deterministic first-price auction, durable budget reservation and policy authorization, signed synthetic impression billing, and recoverable event delivery. PostgreSQL is the financial authority. All money is simulated; this is not a live ad exchange or a production-ready deployment.
 
@@ -46,7 +46,7 @@ docker compose --profile monitoring up -d prometheus
 docker compose run --rm -T --no-deps client prometheus
 ```
 
-The accepted V0.4 preview extends the V0.3 trading authority to source schema 18, a separate configuration database at schema 8 (control-side lease increment; the default preview does not issue or enforce worker leases), and an optional independent consumer at schema 1. The explicit configure command registers the fixed synthetic manifest, publishes and verifies its projection, waits for the worker's ACK, activates generation 1 and projects the source epoch. The policy process uses only the restricted claimed trader; historical replay and signed billing share the same HTTP service. The frozen V0.2 preview at ebd15a5 uses schema 14. No automatic upgrade of existing volumes is provided. No host port is published; all processes in the shared loopback namespace must be trusted. Keep the generated .env private and with its volumes.
+This V0.4 successor candidate retains the accepted source schema 18 and optional independent consumer schema 1, and extends the separate control database from schema 8 to schema 9 (restricted control-side lease evidence only; the default preview does not issue or enforce worker leases, and source-local grant enforcement is not implemented). The explicit configure command registers the fixed synthetic manifest, publishes and verifies its projection, waits for the worker's ACK, activates generation 1 and projects the source epoch. The policy process uses only the restricted claimed trader; historical replay and signed billing share the same HTTP service. The frozen V0.2 preview at ebd15a5 uses schema 14. No automatic upgrade of existing volumes is provided. No host port is published; all processes in the shared loopback namespace must be trusted. Keep the generated .env private and with its volumes.
 
 ### Runtime and product boundaries
 
@@ -87,8 +87,9 @@ and preparation ACK), [#106](https://github.com/avaargsh/adtech-platform/pull/10
 (schema 16 and historical replay),
 [#121](https://github.com/avaargsh/adtech-platform/pull/121) (canonical
 schema 17 synthetic product),
-[#136](https://github.com/avaargsh/adtech-platform/pull/136) (additive schema 18 terminal stale-claim recovery), and
-[#141](https://github.com/avaargsh/adtech-platform/pull/141) (control schema 8 incarnation lease; opt-in gate only, not source-local admission enforcement). Each was merged with its tested tree
+[#136](https://github.com/avaargsh/adtech-platform/pull/136) (additive schema 18 terminal stale-claim recovery),
+[#141](https://github.com/avaargsh/adtech-platform/pull/141) (control schema 8 incarnation lease; opt-in gate only, not source-local admission enforcement), and
+[#139](https://github.com/avaargsh/adtech-platform/pull/139) (read-only Campaign account/currency preflight). Each was merged with its tested tree
 unchanged. V0.2 stays pinned to its original accepted SHA. Consult CI for
 the exact revision being used; newer code is not automatically accepted.
 See [configuration architecture](docs/architecture/config-snapshot-v1.md)
