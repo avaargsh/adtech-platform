@@ -12,6 +12,7 @@ if [[ ! -f "/consumer/$expected" ]]; then
   printf 'Missing required preview consumer migration: %s\n' "$expected" >&2
   exit 1
 fi
+bash /verify-migrations.sh consumer /consumer "$expected"
 if [[ ! "${ADTECH_INBOX_PASSWORD:-}" =~ ^[a-f0-9]{64}$ ]]; then
   printf 'Missing or invalid preview consumer credential: ADTECH_INBOX_PASSWORD\n' >&2
   exit 1
