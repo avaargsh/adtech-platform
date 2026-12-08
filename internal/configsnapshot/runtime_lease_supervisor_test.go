@@ -181,3 +181,79 @@ func TestBoundedWorkerLeaseSupervisorDeadline(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkerLeaseSupervisorStopBeforeRun(t *testing.T) {
+	key := WorkerLeaseKey{TenantID: "tenant", Generation: 1, WorkerID: "worker", LeaseID: "lease"}
+	calls := 0
+	s, err := NewWorkerLeaseSupervisor(key, leaseRenewFunc(func(context.Context, WorkerLeaseKey, int64, time.Duration) (int64, error) {
+		calls++
+		return 2, nil
+	}), 1, 3*time.Second, time.Second, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Stop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Stop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Run(context.Background()); err == nil || s.Ready(key) || calls != 0 {
+		t.Fatal("stopped, never-started supervisor ran")
+	}
+}
+
+func TestWorkerLeaseSupervisorStopJoinsAdmittedRenewal(t *testing.T) {
+	key := WorkerLeaseKey{TenantID: "tenant", Generation: 1, WorkerID: "worker", LeaseID: "lease"}
+	entered := make(chan context.Context, 1)
+	release := make(chan struct{})
+	calls := 0
+	r := leaseRenewFunc(func(ctx context.Context, _ WorkerLeaseKey, revision int64, _ time.Duration) (int64, error) {
+		calls++
+		if calls == 1 {
+			return revision + 1, nil
+		}
+		entered <- ctx
+		select {
+		case <-release:
+			return revision + 1, nil
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		}
+	})
+	s, err := NewWorkerLeaseSupervisor(key, r, 1, 6*time.Second, 200*time.Millisecond, 200*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- s.Run(ctx) }()
+	var renewalCtx context.Context
+	select {
+	case renewalCtx = <-entered:
+	case <-ctx.Done():
+		t.Fatal("second renewal not admitted")
+	}
+	if !s.Ready(key) {
+		t.Fatal("previous confirmed renewal unavailable")
+	}
+	wait, stop := context.WithCancel(ctx)
+	stop()
+	if err := s.Stop(wait); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Stop should still be waiting for renewal: %v", err)
+	}
+	if s.Ready(key) || renewalCtx.Err() != nil {
+		t.Fatal("stop retained readiness or canceled an admitted renewal")
+	}
+	close(release)
+	if err := s.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("graceful stop interrupted renewal: %v", err)
+	}
+	if calls != 2 || s.Ready(key) || s.Run(ctx) == nil {
+		t.Fatal("stopped renewal loop resumed")
+	}
+}

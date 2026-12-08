@@ -31,6 +31,8 @@ type WorkerLeaseSupervisor struct {
 	ttl, interval, timeout time.Duration
 	mu                     sync.Mutex
 	started, stopped       bool
+	stopRequested          bool
+	stop, done             chan struct{}
 	ctx                    context.Context
 	validUntil             time.Time
 }
@@ -65,16 +67,56 @@ func newWorkerLeaseSupervisor(key WorkerLeaseKey, renew leaseRenewal, revision i
 	if interval <= 0 || interval > ttl/3 || timeout <= 0 || timeout > interval {
 		return nil, errors.New("invalid lease renewal cadence")
 	}
-	return &WorkerLeaseSupervisor{key: key, renew: renew, initialRevision: revision, ttl: ttl, interval: interval, timeout: timeout}, nil
+	return &WorkerLeaseSupervisor{key: key, renew: renew, initialRevision: revision, ttl: ttl, interval: interval, timeout: timeout, stop: make(chan struct{}), done: make(chan struct{})}, nil
+}
+
+// Owns identifies this immutable local lifecycle, not a database grant.
+func (s *WorkerLeaseSupervisor) Owns(key WorkerLeaseKey) bool {
+	return s != nil && s.renew != nil && key == s.key
 }
 
 func (s *WorkerLeaseSupervisor) Ready(key WorkerLeaseKey) bool {
-	if s == nil || key != s.key {
+	if !s.Owns(key) {
 		return false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.started && !s.stopped && s.ctx.Err() == nil && time.Now().Before(s.validUntil)
+	return s.started && !s.stopped && !s.stopRequested && s.ctx.Err() == nil && time.Now().Before(s.validUntil)
+}
+
+// Stop permanently prevents further local renewals and waits for Run to
+// exit. A renewal already admitted to the loop is allowed to finish within
+// its existing deadline: a graceful stop must not itself create an ambiguous
+// cross-database mutation. No database revision or revocation is inferred.
+// Waiting cancellation never reopens the supervisor or cancels the admitted
+// renewal. Independent cancellation of Run may still interrupt it.
+func (s *WorkerLeaseSupervisor) Stop(ctx context.Context) error {
+	if s == nil || s.renew == nil {
+		return errors.New("missing lease supervisor")
+	}
+	s.mu.Lock()
+	if !s.stopRequested {
+		s.stopRequested = true
+		s.validUntil = time.Time{}
+		close(s.stop)
+	}
+	if !s.started && !s.stopped {
+		s.stopped = true
+		close(s.done)
+	}
+	done := s.done
+	s.mu.Unlock()
+	select {
+	case <-done:
+		return nil
+	default:
+	}
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // Run immediately confirms a renewal, then renews serially. The caller owns
@@ -85,17 +127,31 @@ func (s *WorkerLeaseSupervisor) Run(ctx context.Context) error {
 		return errors.New("missing lease supervisor")
 	}
 	s.mu.Lock()
-	if s.started || s.renew == nil {
+	if s.started || s.stopped || s.stopRequested || s.renew == nil {
 		s.mu.Unlock()
 		return errors.New("lease supervisor already used or invalid")
 	}
 	s.started = true
 	s.ctx = ctx
 	s.mu.Unlock()
-	defer func() { s.mu.Lock(); s.stopped = true; s.validUntil = time.Time{}; s.mu.Unlock() }()
+	defer func() {
+		s.mu.Lock()
+		s.stopped = true
+		s.validUntil = time.Time{}
+		close(s.done)
+		s.mu.Unlock()
+	}()
 	revision := s.initialRevision
 	var previous time.Time
 	for {
+		// Admit one renewal under the same lock as Stop. A stop that wins
+		// this boundary prevents the mutation; otherwise Stop joins Run.
+		s.mu.Lock()
+		stopping := s.stopRequested
+		s.mu.Unlock()
+		if stopping {
+			return nil
+		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -127,6 +183,10 @@ func (s *WorkerLeaseSupervisor) Run(ctx context.Context) error {
 			return errors.New("invalid or late lease renewal")
 		}
 		s.mu.Lock()
+		if s.stopRequested {
+			s.mu.Unlock()
+			return nil
+		}
 		s.validUntil = until
 		s.mu.Unlock()
 		revision = next
@@ -136,6 +196,9 @@ func (s *WorkerLeaseSupervisor) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			timer.Stop()
 			return ctx.Err()
+		case <-s.stop:
+			timer.Stop()
+			return nil
 		case <-timer.C:
 		}
 	}
