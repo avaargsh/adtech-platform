@@ -375,8 +375,15 @@ On the converged source schema18, join immutable admission claims to their
 epoch runtime and the exact canonical decision in a bounded, read-only
 repeatable-read report. The source current generation is observed from
 epoch receipts. Missing decision remains unresolved regardless of generation.
-Expose no tokens or financial details, and never infer claim age from the
-observation clock. Separately, additive schema18 records immutable source insertion time for new claims; canonical schema17 remains unchanged. Pre-upgrade claim insertion time is unknown (NULL), not migration time, and those claims are excluded from age-bounded samples but preserved in exact lookup. Age is not proof of failure.
+Expose no tokens or financial amounts, and never infer claim age from the
+observation clock. AD-REC-004a adds redacted recovery evidence to this same
+snapshot: exact-key prior reservation presence (any state), known insertion
+time, and a disposition distinguishing current hold, stale seal candidate,
+reservation block, canonical replay, terminal seal and manual review.
+No lease or clock condition grants resolution authority; only the existing
+explicit source resolver may seal, with exact identity and head CAS.
+Additive schema18 records immutable source insertion time for new claims;
+canonical schema17 remains unchanged. Pre-upgrade claim insertion time is unknown (NULL), not migration time, and those claims are excluded from age-bounded samples but preserved in exact lookup. Age is not proof of failure.
 Separate capability/tenant scope and error handling are documented in the
 [operator runbook](../runbooks/first-attempt-audit.md). The observer is read-only; no claim mutation, reclaim, or retry authority is introduced by it.
 

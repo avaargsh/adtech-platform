@@ -103,6 +103,22 @@ func TestPostgresSourceWorkerLeaseEnforcement(t *testing.T) {
 	history, err := decision.NewHistoricalReader(open("ADTECH_HISTORICAL_READER_DSN"))
 	must(err)
 	const tenant = "source-lease-enforcement-go"
+	auditor, err := decision.NewFirstAttemptAuditReader(open("ADTECH_FIRST_ATTEMPT_AUDIT_DSN"))
+	must(err)
+	auditRecovery := func(id string, want decision.FirstAttemptRecoveryDisposition, claim, head int64) {
+		t.Helper()
+		page, err := auditor.List(ctx, decision.FirstAttemptAuditQuery{TenantID: tenant, Limit: 100})
+		must(err)
+		for _, entry := range page.Entries {
+			if entry.Key.AuctionID == id && entry.Key.ImpressionID == "i" {
+				if entry.Recovery.Disposition != want || entry.ClaimGeneration != claim || entry.SourceGeneration != head || entry.Recovery.ClaimedAt == nil || entry.Recovery.ReservationPresent {
+					t.Fatalf("recovery evidence for %s: %+v", id, entry)
+				}
+				return
+			}
+		}
+		t.Fatalf("missing recovery evidence for %s", id)
+	}
 	key := func(g int64, w, l string) configsnapshot.WorkerLeaseKey {
 		return configsnapshot.WorkerLeaseKey{TenantID: tenant, Generation: g, WorkerID: w, LeaseID: l}
 	}
@@ -417,6 +433,7 @@ func TestPostgresSourceWorkerLeaseEnforcement(t *testing.T) {
 	must(revokeTx.Commit())
 	code(<-recordDone, "40001")
 	code(<-claimDone, "40001")
+	auditRecovery("record-behind-revoke", decision.RecoveryCurrentEpochHold, 1, 1)
 	if live, err := controlReader.Live(ctx, a); err != nil || !live {
 		t.Fatal("independent control lease should still be live")
 	}
@@ -570,6 +587,7 @@ func TestPostgresSourceWorkerLeaseEnforcement(t *testing.T) {
 	rejectClaim(cStore, "expired")
 	_, err = cStore.Commit(ctx, expiring, nil)
 	code(err, "40001")
+	auditRecovery("expiring", decision.RecoveryCurrentEpochHold, 1, 1)
 	// A never-started local supervisor is also terminal on retirement.
 	// The source-first operation is valid for an expired source grant.
 	csupervisor, err := decision.NewProjectedWorkerLeaseSupervisor(c, "adtech_leased_trader_three", control, evidence, projector, 1, 60*time.Second, 10*time.Second, 3*time.Second)
@@ -648,6 +666,8 @@ func TestPostgresSourceWorkerLeaseEnforcement(t *testing.T) {
 	must(dgate.Adopt(ctx, next[0]))
 	drouter, err := NewSourceFencedEffectivePolicyAuctionRouter(8, history, rr, oldDB, delivery, dgate)
 	must(err)
+	auditRecovery("record-behind-revoke", decision.RecoveryStaleSealCandidate, 1, 2)
+	auditRecovery("expiring", decision.RecoveryStaleSealCandidate, 1, 2)
 	send(drouter, "record-behind-revoke", 503)
 	if calls.Load() != 1 {
 		t.Fatal("unresolved claim reauctioned")
@@ -657,6 +677,7 @@ func TestPostgresSourceWorkerLeaseEnforcement(t *testing.T) {
 	resolverDB := open("ADTECH_CLAIM_RESOLVER_DSN")
 	_, err = resolverDB.ExecContext(ctx, "SELECT adtech_budget.resolve_stale_auction_claim($1,'record-behind-revoke','i','USD',1,$2,1,2,'resolve-abandoned')", tenant, m.Version())
 	must(err)
+	auditRecovery("record-behind-revoke", decision.RecoveryTerminalSeal, 1, 2)
 	send(drouter, "record-behind-revoke", 200)
 	// Record wins first: hold the source lock through the canonical
 	// no-fill insert, observe revoke waiting, then commit and replay.
@@ -745,5 +766,5 @@ func TestPostgresSourceWorkerLeaseEnforcement(t *testing.T) {
 	if grants != 1 || reserved != 101 || consumed != 0 || journal != 0 || drift != 0 || forbidden != 0 || calls.Load() != 1 {
 		t.Fatalf("unexpected grant/reserved/consumed/journal/drift/forbidden/calls %d/%d/%d/%d/%d/%d/%d", grants, reserved, consumed, journal, drift, forbidden, calls.Load())
 	}
-	t.Log("PASS: real leased handler, monotonic opt-in, restricted login, two blocked source writes, exact supervised renewal, concurrent control revision rejection, partial commit fail-stop, in-flight DSP drain, source-first control-lock overlap, exact receipt recovery, independent revision reconciliation, source-only revoke, real expiry, history replay, epoch cutover and zero reconciliation drift")
+	t.Log("PASS: real leased handler, monotonic opt-in, restricted login, two blocked source writes, exact supervised renewal, concurrent control revision rejection, partial commit fail-stop, in-flight DSP drain, source-first control-lock overlap, exact receipt recovery, independent revision reconciliation, source-only revoke, real expiry, recovery hold/candidate/seal evidence, history replay, epoch cutover and zero reconciliation drift")
 }
