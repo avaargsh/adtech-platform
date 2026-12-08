@@ -122,6 +122,16 @@ ADTECH_CONFIG_READER_DSN="$CONFIG_READER_DSN" ADTECH_CONFIG_PUBLISHER_DSN="$CONF
   go run ./cmd/adtech-campaign-request-publication -tenant preview -version "$SNAPSHOT_VERSION" -operation initial-v1 -expected-generation 0
 ```
 
-This records intent only; it does not install source policies, prepare a runtime, activate, serve or change funds. A receipt acknowledges the requested operation (including historical replay), not the current desired or effective head. All four campaign commands are excluded from the serving image. See the [Campaign draft workflow](docs/architecture/campaign-draft-v1.md) for statuses and exit codes.
+This records intent only; it does not install source policies, prepare a runtime, activate, serve or change funds. A receipt acknowledges the requested operation (including historical replay), not the current desired or effective head. Once an operator has independently compiled and registered the exact supported synthetic runtime manifest, reconcile that desired generation into the source authority using its exact identities:
+
+```sh
+ADTECH_CONFIG_READER_DSN="$CONFIG_READER_DSN" ADTECH_RUNTIME_READER_DSN="$RUNTIME_READER_DSN" \
+ADTECH_PROJECTION_CONTROLLER_DSN="$CONTROLLER_DSN" ADTECH_POLICY_INSTALLER_DSN="$INSTALLER_DSN" \
+ADTECH_POLICY_VERIFIER_DSN="$VERIFIER_DSN" \
+  go run ./cmd/adtech-campaign-reconcile-projection -tenant preview -version "$SNAPSHOT_VERSION" \
+  -generation "$DESIRED_GENERATION" -runtime-version "$RUNTIME_VERSION"
+```
+
+This stages and verifies source policies and records a fenced confirmation; it does not select or register a runtime, acknowledge a worker, activate, project an epoch or change funds. An uncertain outcome may leave a binding or staged policies: retry only the same current target. All five campaign commands are excluded from the serving image. See the [Campaign draft workflow](docs/architecture/campaign-draft-v1.md) for statuses and exit codes.
 
 Development proceeds through small, tested pull requests.
