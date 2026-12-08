@@ -759,3 +759,76 @@ The final seed 851 report repeated byte-for-byte:
 SHA-256 `a1848a198b67d4ebfb82e8376973f4c7113f4361b8ec62dc10481bec5726d666`.
 Market-support adaptation, unknown/variable delay, clock-based pacing,
 distributed observations and actual billing remain separate work.
+
+### AD-ALG-010c · Completed-market drift under delayed observation
+
+The stress report now includes a separate `market_drift`
+(`completed-market-drift/v1`) diagnostic for each case. The policy
+uses the same bounded budget feedback and, when delayed, the same
+observed-prefix target alignment. Only its market support changes.
+
+**Observation authority:** the simulator's exchange emits the minimum
+winning competitor threshold (floor and deterministic identity ties
+included) after each auction clears, even for no-bid/lost requests.
+This is a synthetic full-information exchange feed, not a market price
+that every external DSP can see. The canonical evaluator calls the
+observer after recording the completed decision; the proposal gets
+only prebid features and the eligible historical prefix. Outcome labels,
+the current competitor bids, and future fixtures never enter this policy.
+
+Fixed before running the new holdouts: at decision index i, the visible
+prefix ends at j=max(0,i-delay). Start with the frozen training CDF.
+Every 250 completed requests, once j>=1000, group the last 1000 visible
+thresholds by the existing placement/device/floor-band grid. Replace a
+group's empirical quantile CDF only if at least 20 samples support it
+and the median differs from its frozen median by **more than 20%**.
+Otherwise the group uses the frozen CDF (including recovery and sparse
+groups). No tuning on the held-out outcomes. The market and spend feeds
+both obey the configured request delay in the combined case. The
+actual-charge per-request prefix cap and first-price clearing are
+unchanged. All changes are in the simulator, not trading or billing.
+
+Each checkpoint records the decision prefix, visible prefix, window
+start, group sample counts, frozen/recent medians, adaptation flags,
+and active-market SHA-256. Checkpoints never include a terminal update
+that could not have influenced a bid. Compare against the frozen
+bounded policy (aligned frozen for delayed cases), not a weaker raw
+delayed controller. Recovery of 99% cap attainment and retention of
+95% conversions **at matched spend** are separate diagnostics; they
+do not grant policy promotion or serving authority.
+
+Reproduce with the same command above (10,000 requests, 3B nano,
+training 42, calibration 101, calibration gate 701/702, policy
+validation 720, holdouts 861/862/863; anchor 48x, gain64, interval50,
+max step2x, deadband5 BPS). For the fixed 1000/250/20/20% configuration:
+
+| Stress | Seed | Frozen utilization | Adaptive utilization | Frozen → adaptive conversions | Spend comparable? |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Late price 2x | 861 | 62.08% | 99.98% | 211 → 281 | no |
+| Late price 2x | 862 | 61.42% | 99.92% | 209 → 292 | no |
+| Late price 2x | 863 | 60.83% | 99.85% | 187 → 255 | no |
+| Early price 2x | 861 | 99.90% | 99.91% | 219 → 282 | yes |
+| Early price 2x | 862 | 99.51% | 99.51% | 224 → 271 | yes |
+| Early price 2x | 863 | 99.58% | 99.58% | 203 → 262 | yes |
+| Late price 2x + delay100 | 861 | 61.75% | 99.97% | 203 → 280 | no |
+| Late price 2x + delay100 | 862 | 61.28% | 99.90% | 210 → 289 | no |
+| Late price 2x + delay100 | 863 | 61.05% | 99.87% | 180 → 252 | no |
+
+Utilization is truncated to BPS in the report. All six late/combined
+runs recover >=99% attainment, but their conversion counts must not
+be interpreted as equal-spend improvement. All three early-shock
+comparisons meet the 1% spend tolerance and retain >=95% conversions.
+Video-last and delay-only controls trigger zero adapted group
+checkpoints across the three seeds and have identical summaries to
+their frozen references. This is encouraging but not a statistical
+claim about false alarms or production uplift.
+
+The complete expanded seed861 JSON repeated byte-for-byte:
+SHA-256 `aaa8651d1544b679065591fff1f352122b8145b2bff3a5c52324a5d240e7d467`.
+Tests cover delayed window visibility, recovery to frozen support,
+sparse groups, unchanged training data, future-shock prefix invariance,
+canonical per-request spend conservation, deterministic replay,
+full-horizon missing observations and zero-cap CLI reporting.
+Experiments are restricted to synthetic full-information fixtures.
+Censored win/loss-only market estimation, long/variable delays,
+statistical uncertainty and actual billing are future work.

@@ -62,6 +62,7 @@ type BudgetStressCase struct {
 	BoundedVsFixed        SpendComparison           `json:"bounded_vs_fixed"`
 	Assessment            BudgetStabilityAssessment `json:"assessment"`
 	DelayCompensation     *BudgetDelayCompensation  `json:"delay_compensation,omitempty"`
+	MarketDrift           *BudgetMarketDriftReport  `json:"market_drift,omitempty"`
 }
 
 type BudgetStressReport struct {
@@ -204,6 +205,16 @@ func summarizeBudgetStress(cfg Config, scenario []fixture, values []auction.Pric
 			if err != nil {
 				return nil, err
 			}
+		}
+		// Isolate the market change: for delayed cases use the timestamp-
+		// aligned controller, not the raw delayed reference.
+		marketReference := c.Bounded.Feedback
+		if c.DelayCompensation != nil {
+			marketReference = c.DelayCompensation.Aligned.Feedback
+		}
+		c.MarketDrift, err = summarizeAdaptiveMarket(cfg, traffic, scores, frozen.Market, base, bounded, spec.FeedbackDelayRequests, marketReference)
+		if err != nil {
+			return nil, err
 		}
 		out.Cases = append(out.Cases, c)
 	}

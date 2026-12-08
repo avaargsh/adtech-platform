@@ -93,6 +93,12 @@ func TestBudgetStressCLI(t *testing.T) {
 			c.Bounded.MaxUnobservedSpendNano != 0 {
 			t.Fatal("zero cap or unattained comparison violated", c.Spec.Name)
 		}
+		drift := c.MarketDrift
+		if drift == nil || drift.Version != simulator.BudgetMarketDriftVersion || drift.Config.ObservationDelay != c.Spec.FeedbackDelayRequests ||
+			drift.Adaptive.Result.Summary.SpendNano != 0 || drift.Recovers99PercentAttainment ||
+			drift.AdaptiveVsFrozen.Comparable || drift.Retains95PercentConversions || len(drift.Trace) == 0 {
+			t.Fatal("invalid zero-cap market drift report", c.Spec.Name)
+		}
 		if comp := c.DelayCompensation; comp != nil && (comp.Assessment.Passed || comp.Aligned.Feedback.Result.Summary.SpendNano != 0) {
 			t.Fatal("zero cap falsely accepted delay compensation", c.Spec.Name)
 		}

@@ -205,6 +205,12 @@ func evaluatePolicy(cfg Config, strategy Strategy, scenario []fixture, proposal 
 // A feedback policy sees only the number of completed requests and actual
 // synthetic charges from the settled prefix, before proposing the next bid.
 func evaluatePolicyWithSpend(cfg Config, strategy Strategy, scenario []fixture, proposal func(Traffic, int64, int64) (auction.Price, error), paced bool) (Result, error) {
+	return evaluatePolicyWithObservation(cfg, strategy, scenario, proposal, paced, nil)
+}
+
+// The optional synthetic exchange observation runs only after clearing and
+// recording the completed decision. It never supplies labels to the policy.
+func evaluatePolicyWithObservation(cfg Config, strategy Strategy, scenario []fixture, proposal func(Traffic, int64, int64) (auction.Price, error), paced bool, observe func(Traffic) error) (Result, error) {
 	// This counter is synthetic experiment state, not a reservation or ledger.
 	var spent int64
 	r := Result{Strategy: strategy, Decisions: make([]Decision, 0, len(scenario))}
@@ -271,6 +277,11 @@ func evaluatePolicyWithSpend(cfg Config, strategy Strategy, scenario []fixture, 
 		}
 		d.RemainingNano = cfg.BudgetNano - spent
 		r.Decisions = append(r.Decisions, d)
+		if observe != nil {
+			if err := observe(traffic); err != nil {
+				return Result{}, fmt.Errorf("observe completed %s: %w", f.Traffic.RequestID, err)
+			}
+		}
 	}
 	r.Summary.Requests = len(scenario)
 	r.Summary.SpendNano = spent

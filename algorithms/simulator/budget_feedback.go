@@ -95,15 +95,21 @@ func summarizeBudgetFeedback(cfg Config, scenario []fixture, market []Conditiona
 // Collect exactly the same settled-prefix and canonical auction evidence for
 // both the per-request proportional diagnostic and the bounded controller.
 func summarizeBudgetFeedbackPolicy(cfg Config, scenario []fixture, market []ConditionalMarketGroup, values []auction.Price, base int64, strategy Strategy, weight func(prior, target, spent int64) int64) (BudgetFeedbackResult, error) {
+	return summarizeFeedbackWithObservation(cfg, scenario, values, base, strategy, weight, func(input Traffic, _ int64) (MarketGroup, error) {
+		return conditionalMarketGroup(market, input)
+	}, nil)
+}
+
+func summarizeFeedbackWithObservation(cfg Config, scenario []fixture, values []auction.Price, base int64, strategy Strategy, weight func(prior, target, spent int64) int64, marketFor func(Traffic, int64) (MarketGroup, error), observe func(Traffic) error) (BudgetFeedbackResult, error) {
 	if err := cfg.validate(); err != nil {
 		return BudgetFeedbackResult{}, err
 	}
-	if len(scenario) != cfg.Requests || len(scenario) != len(values) || base < probabilityScale || base > MaxCostWeightBPS || weight == nil {
+	if len(scenario) != cfg.Requests || len(scenario) != len(values) || base < probabilityScale || base > MaxCostWeightBPS || weight == nil || marketFor == nil {
 		return BudgetFeedbackResult{}, fmt.Errorf("invalid feedback policy configuration")
 	}
 	out := BudgetFeedbackResult{MinWeightBPS: base, TraceIntervalRequests: feedbackTraceIntervalRequests}
 	var previousWeight int64
-	result, err := summarizeSurplusPolicyWithSpend(cfg, scenario, strategy, func(input Traffic, prior, spent int64) (SurplusBid, error) {
+	result, err := summarizeSurplusPolicyWithObservation(cfg, scenario, strategy, func(input Traffic, prior, spent int64) (SurplusBid, error) {
 		target := prefixBudget(cfg.BudgetNano, int(prior), len(scenario))
 		if spent < 0 || spent > target {
 			return SurplusBid{}, fmt.Errorf("invalid prior spend")
@@ -129,12 +135,12 @@ func summarizeBudgetFeedbackPolicy(cfg Config, scenario []fixture, market []Cond
 			next := w
 			out.Trace = append(out.Trace, feedbackCheckpoint(int(prior), target, spent, &next))
 		}
-		g, err := conditionalMarketGroup(market, input)
+		g, err := marketFor(input, prior)
 		if err != nil {
 			return SurplusBid{}, err
 		}
 		return chooseWeightedSurplusBidAtFloor(int64(values[prior]), g, input.FloorMicroCPM, w)
-	})
+	}, observe)
 	if err != nil {
 		return BudgetFeedbackResult{}, err
 	}
