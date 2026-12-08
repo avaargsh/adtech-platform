@@ -28,7 +28,7 @@ func TestRTBBudgetIndependentHoldoutIsolation(t *testing.T) {
 	}
 	for _, r := range []RTBBudgetExperiment{a, b} {
 		d := r.Decision
-		if r.Version != RTBBudgetExperimentVersion || d.Version != simulator.BudgetWeightedExperimentVersion || d.Ablation != nil || d.Stability != nil || len(d.ValidationCandidates) != 12 || len(d.Market) != 24 {
+		if r.Version != RTBBudgetExperimentVersion || d.Version != simulator.BudgetWeightedExperimentVersion || d.Ablation != nil || d.Stability != nil || d.Dual != nil || len(d.ValidationCandidates) != 12 || len(d.Market) != 24 {
 			t.Fatal("invalid report")
 		}
 		for _, candidate := range d.ValidationCandidates {
@@ -142,6 +142,34 @@ func TestGatedBudgetAblationFrozenRoles(t *testing.T) {
 		for _, comparison := range []simulator.SpendComparison{r.SpendComparisonToFeedback, r.SpendComparisonToFixed, r.SpendComparisonToMarket} {
 			if comparison.Comparable != (comparison.ConversionDelta != nil) {
 				t.Fatal("comparability gate bypassed")
+			}
+		}
+	}
+	du, dv := a.Decision.Dual, b.Decision.Dual
+	if du == nil || dv == nil || du.Version != simulator.BudgetDualVersion || len(du.ValidationCandidates) != 10 ||
+		du.SelectedConfig != dv.SelectedConfig || !reflect.DeepEqual(du.ValidationCandidates, dv.ValidationCandidates) ||
+		!reflect.DeepEqual(du.SelectedValidation, dv.SelectedValidation) {
+		t.Fatal("holdout influenced dual policy")
+	}
+	for _, d := range []simulator.BudgetWeightedExperiment{a.Decision, b.Decision} {
+		r := d.Dual
+		e, c := r.Evaluation, r.SelectedConfig
+		if e.Result.Strategy != simulator.BudgetDualPaced || e.WeightChanges > (cfg.Requests-1)/c.IntervalRequests ||
+			e.MaxWeightStepBPS > c.MaxStepBPS || e.Result.Summary.SpendNano+e.Result.Summary.RemainingNano != cfg.BudgetNano || e.Result.Summary.RemainingNano < 0 {
+			t.Fatal("dual budget or rate constraint")
+		}
+		found := false
+		for _, candidate := range r.ValidationCandidates {
+			if candidate.Config == c {
+				found = candidate.Summary == r.SelectedValidation.Result.Summary && candidate.WeightChanges == r.SelectedValidation.WeightChanges && candidate.MaxWeightStepBPS == r.SelectedValidation.MaxWeightStepBPS
+			}
+		}
+		if !found || r.ValidationCandidates[0].Config.StepBPS != 0 || r.ValidationCandidates[0].Summary != d.SelectedValidation.Summary {
+			t.Fatal("dual selection or static baseline provenance mismatch")
+		}
+		for _, comparison := range []simulator.SpendComparison{r.SpendComparisonToStability, r.SpendComparisonToFeedback, r.SpendComparisonToFixed, r.SpendComparisonToMarket, r.SpendComparisonToScoredSurplus} {
+			if comparison.Comparable != (comparison.ConversionDelta != nil) {
+				t.Fatal("dual comparability gate bypassed")
 			}
 		}
 	}

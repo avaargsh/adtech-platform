@@ -204,9 +204,7 @@ that DSP never ran. No automatic stale recovery or new attempts here.
 
 The accepted parent #143 provides control9. The additive source19 migration
 implements projection state only; preserve selected source17 and source18
-blobs and control8/9 lease history. The opt-in and leased claim/record
-enforcement remain a distinct future migration. New tables/columns and grants start
-empty; no previous claims/decisions/financial rows are rewritten. The old
+blobs and control8/9 lease history. Source20 implements the distinct opt-in and leased claim/record enforcement migration. The marker starts empty and existing claims retain NULL lease fields; no historical financial or decision rows are rewritten. Source19 remains immutable. The separate enabler role can only insert the monotonic marker through an exact operation; legacy and leased wrappers share the same internal claim and canonical decision functions. The leased login is restricted to claim, record, canonical read and canonical reserve; login name/OID and absence of SET ROLE are checked at both writes after the lock. The old
 unleased tenant path is retained only for tenants without the explicit
 marker. Enable is an operator cutover after draining old workers and after
 new identities are provisioned; orphaned legacy claims are resolved using
@@ -221,7 +219,7 @@ state/counts to operators; do not log DSNs, lease tokens, raw claim tokens
 or transaction credentials. No remote heartbeat, external broker, real
 money, live traffic or production clock/HA guarantee is implied.
 
-## Required acceptance matrix (projection subset implemented; enforcement pending)
+## Required acceptance matrix (source projection and enforcement; deployment rollout pending)
 
 | Gate | Required evidence |
 | --- | --- |
@@ -236,6 +234,8 @@ money, live traffic or production clock/HA guarantee is implied.
 | Restart/outage | Restricted reader/controller/projector/source unavailable, uncertain issue/claim/record commit, process restart with stale lease and old pool: no implicit renew/reissue/re-auction/fallback |
 | Historical continuity | Existing winner and no-fill replay after expiry/revoke/control outage, canonical reservation/authorization only, exact same grant, no extra DSP or ledger/billing effects; unresolved claim still needs advanced source epoch |
 | CI and product | Go build/test/race/vet; real PG15/16 configuration and trading/budget matrix; independent DSP/Gateway and disposable Compose; exact push + PR heads, all required jobs passed |
+
+The explicit leased runtime stages a handler for an exact lease key and requires the corresponding lease-aware gate; the existing control-read-only diagnostic remains valid for unopted tenants only and cannot bypass source20. Historical replay uses the existing separately provisioned fenced trader and delivery pools. The default preview has no opt-in marker.
 
 The first implementation test should make the two current diagnostic
 source writes fail for an opted-in tenant **after source revoke is

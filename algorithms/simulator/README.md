@@ -508,6 +508,95 @@ Repeated seed 831 with the additive audit fields reproduced byte-for-byte
 SHA-256 `7b320bcecd40d2071ac725804c43baa62ae8b21ae3259915d872afc40bfe46c1`.
 Earlier JSON hashes are historical before the additive audit fields.
 
+### Projected windowed dual pacing candidate (AD-ALG-009f)
+
+The gated offline report now has an additive `dual` section. The existing
+fixed, proportional, stability and five-stage ablation reports and the
+ungated contract are unchanged. This is a projected dual-inspired update,
+not an optimality, convergence, regret or live-servability guarantee.
+
+Start from the validation-selected fixed cost multiplier. For each **fully
+settled** request block, calculate its target increment T and charged
+spend increment S from the previous sampled prefix. With BPS scale 10,000:
+
+```text
+error = clip((S - T) / T, -1, 1)    # T == 0: no update
+step  = sign(error) * min(2x, eta * max(abs(error) - 0.0005, 0))
+lambda_next = clip(lambda_current + step, 1x, 128x)
+```
+
+All calculations use integer BPS (round toward zero). The signed block
+error can become positive when a later block catches up an earlier
+deficit even though the hard cumulative prefix cap is never exceeded.
+Hold the multiplier between window boundaries; only completed blocks
+update it. The independent replay owns all state; no impression/click/
+conversion label, hidden market price, outstanding charge or future
+request enters the controller. The original auction, spend accounting and
+strict prefix cap remain authoritative. Zero-target windows advance the
+sampled prefix but do not move the multiplier.
+
+Validation grid fixed in advance: static zero step, plus 25/50/100-request
+intervals × eta 20,000/80,000/320,000 BPS; deadband 5 BPS and maximum
+adjacent step 20,000 BPS for all. Select by the bounded policy's existing
+ranking (99% attainment, spend if underattaining, conversions, change
+count, maximum step, spend, fixed grid order); freeze before generating
+holdout. Report all 10 validation candidates, selected validation and
+holdout, trace, weight bounds, utilization, CPA/ROAS and spend-gated
+comparisons against all five existing policies. No gain claim is made
+when spend is not comparable.
+
+Reproduction (synthetic only; amounts are nano units):
+```sh
+for cap in 1500000000 3000000000 4500000000; do
+  for seed in 831 832 833; do
+    go run ./cmd/rtb-sim -scenario-version rtb-sim/v2 -seed 42 \
+      -requests 10000 -budget-nano "$cap" -market-validation-seed 101 \
+      -market-eval-seed "$seed" -budget-weighted \
+      -calibration-selection-seeds 701,702 -budget-policy-validation-seed 705
+  done
+done
+```
+
+The selected interval is 50 for all caps. The validation anchors are 96x,
+48x, 24x; eta respectively 8x, 8x, 32x. Validation utilization is
+9996/9955/9947 BPS and conversions 217/359/398. Each configuration is
+identical across its three holdouts.
+
+| Cap (B nano) | Seed | Dual spend (nano) | Dual utilization BPS | Conversions (bounded / dual) | Weight changes (bounded / dual) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1.5 | 831 | 1498067817 | 9987 | 202 / 211 | 193 / 198 |
+| 1.5 | 832 | 1499280523 | 9995 | 195 / 207 | 181 / 199 |
+| 1.5 | 833 | 1499719532 | 9998 | 211 / 203 | 183 / 199 |
+| 3.0 | 831 | 2968457022 | 9894 | 367 / 375 | 196 / 198 |
+| 3.0 | 832 | 2995300761 | 9984 | 338 / 353 | 199 / 199 |
+| 3.0 | 833 | 2992017291 | 9973 | 353 / 363 | 197 / 198 |
+| 4.5 | 831 | 4495506699 | 9990 | 407 / 414 | 964 / 197 |
+| 4.5 | 832 | 4499769565 | 9999 | 391 / 380 | 957 / 197 |
+| 4.5 | 833 | 4499367360 | 9998 | 396 / 382 | 977 / 197 |
+
+No overspend in all nine scenarios, each with 10,000 requests. All nine
+dual/bounded comparisons satisfy the existing 1% realized-spend match.
+The candidate attains 99% in eight of nine, with six positive and three
+negative conversion deltas against bounded feedback. Compared with
+bounded control, the 3B cases have larger max prefix deficits (dual
+46,917,763/38,373,172/45,643,456 versus bounded
+23,287,711/22,092,254/20,977,743 nano). At 4.5B, weight changes fall but
+conversions fall on two of three holdouts. Against proportional feedback,
+all nine spends match but the conversion deltas are mixed; versus fixed,
+only the three 1.5B scenarios match and each has one fewer conversion.
+We do **not** promote the dual policy: neither consistent gain nor
+delivery/tracking robustness is established. The experiment is not an
+A/B significance test, and the hard cap masks production overspend risk.
+Delayed settlement, demand drift, multi-campaign coordination, and
+distributed control remain separate acceptance problems.
+
+Independent reconstruction of every settled prefix verifies the exact
+signed update, bounds, schedule, aggregate and terminal checkpoint.
+Zero-step output matches the fixed shadow-price policy (apart from the
+strategy label). Repeated 3B/831 output is byte-for-byte identical:
+SHA-256 `e9e2939d7f4ed791f6bcb4665595a8b68be3b9d732fbc360bd0b6279b94049ac`.
+Older JSON hashes refer to reports before the new additive field.
+
 ## Frozen-policy nonstationary stress suite (AD-ALG-010a)
 
 Opt in with `-budget-stress` in gated budget mode. The ordinary report is
@@ -592,3 +681,12 @@ Final report with observed-prefix evidence reproduced byte-for-byte:
 721/841 SHA-256 `23ed1fe466340339a042413ee155f16bcd2e0a6623f164d4386494b43326d1d6`;
 720/844 SHA-256 `eee69ebb886962049ce8264034d80e829c90fecd92159274a36bedd862f569a4`.
 No production rollout, live traffic or financial authority.
+
+After integration with AD-ALG-009f, ordinary gated reports also include
+the independently evaluated `dual` diagnostic. The stress suite still
+uses only its three documented frozen policies. For validation seed 720 /
+holdout 844 the prior stress report is identical after removing only the
+additive `dual` field; the integrated full report SHA-256 is
+`9c0e9b8cfdc0e97902ff0036c0c1162dcf8fac604e6d9c972bc71bd381a72af3`.
+Without `-budget-stress`, the integrated 705/831 ordinary report is
+byte-identical to the dual-only report above.
