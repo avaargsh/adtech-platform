@@ -12,7 +12,7 @@ import (
 	_ "github.com/lib/pq"
 )
 
-// Requires disposable source (schema 19) and control (schema 9) databases.
+// Requires disposable source (schema 20) and control (schema 9) databases.
 func TestPostgresCampaignProjection(t *testing.T) {
 	if os.Getenv("ADTECH_CAMPAIGN_PROJECTION_TEST") != "1" {
 		t.Skip("disposable source and config databases required")
@@ -138,7 +138,7 @@ func TestPostgresCampaignProjection(t *testing.T) {
 	source := func(staged int) {
 		t.Helper()
 		counts(sourceAdmin, "adtech_budget", map[string]int{"policy_projection_installation": staged, "delivery_policy": staged, "auction_admission_epoch": 0,
-			"source_worker_lease": 0, "source_worker_lease_receipt": 0, "auction_admission_claim": 0, "auction_decision": 0, "auction_admission_resolution": 0, "reservation": 0, "reservation_lease": 0, "delivery_authorization": 0, "journal": 0, "billing_outbox": 0})
+			"source_worker_lease": 0, "source_worker_lease_receipt": 0, "source_lease_enforcement": 0, "auction_admission_claim": 0, "auction_decision": 0, "auction_admission_resolution": 0, "reservation": 0, "reservation_lease": 0, "delivery_authorization": 0, "journal": 0, "billing_outbox": 0})
 	}
 	fail(reconciler, registry, request) // manifest absent, not even a binding
 	control(0, 0)
@@ -207,5 +207,5 @@ func TestPostgresCampaignProjection(t *testing.T) {
 	if err := sourceAdmin.QueryRowContext(ctx, "SELECT limit_nano,reserved_nano,consumed_nano FROM adtech_budget.account WHERE tenant_id=$1 AND campaign_id='campaign-a'", tenant).Scan(&limit, &reserved, &consumed); err != nil || limit != 100 || reserved != 0 || consumed != 0 {
 		t.Fatalf("unexpected account mutation %d %d %d %v", limit, reserved, consumed, err)
 	}
-	t.Log("PASS: exact manifest and desired fence, binding recovery, staged unconfirmed rows, exact replay, stale denial, no lease, activation or financial mutation")
+	t.Log("PASS: exact manifest and desired fence, binding recovery, staged unconfirmed rows, exact replay, stale denial, no lease, lease enforcement, activation or financial mutation")
 }

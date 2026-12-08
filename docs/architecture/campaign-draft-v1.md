@@ -228,7 +228,7 @@ The operation is bounded to 15 seconds and errors are sanitized. Failure
 does not prove rollback of earlier committed stages.
 
 No new source/control schema, writer, publisher, worker preparation ACK,
-activation, lease, admission epoch, decision, reservation or ledger path
+activation, lease, lease-enforcement opt-in, admission epoch, decision, reservation or ledger path
 is introduced. The existing worker, activation and epoch workflow
 remains separate.
 
@@ -244,8 +244,7 @@ remains separate.
   remains authoritative.
 - None of the five campaign commands is part of the serving image. Existing product
   binaries, source schema 20, control schema 9 and consumer schema 1 are
-  unchanged. The Campaign projection integration test runs on source schema
-  19 before the existing source20 upgrade and enforcement gates.
+  unchanged.
 - Tenant ownership, user authentication and business-object authorization
   remain outside this operator CLI and require a separately reviewed
   authenticated control-plane boundary before exposing Campaign authoring

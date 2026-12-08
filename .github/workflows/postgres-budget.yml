@@ -946,20 +946,6 @@ jobs:
           PGDATABASE=adtech_projection_config_test psql -X -v ON_ERROR_STOP=1 -f migrations/config/0009_worker_lease_evidence.sql
           PGDATABASE=adtech_projection_config_test psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_worker_lease_evidence_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_worker_lease_evidence_reader"
           go test -count=1 -v ./internal/demo -run '^TestPostgresSourceWorkerLeaseProjection$'
-      - name: Verify registered Campaign source projection and exact recovery
-        env:
-          ADTECH_CAMPAIGN_PROJECTION_TEST: '1'
-          ADTECH_PROJECTION_WRITER_DSN: postgres://adtech_projection_writer_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
-          ADTECH_PROJECTION_READER_DSN: postgres://adtech_projection_reader_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
-          ADTECH_PROJECTION_PUBLISHER_DSN: postgres://adtech_projection_publisher_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
-          ADTECH_PROJECTION_CONTROLLER_DSN: postgres://adtech_projection_controller_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
-          ADTECH_PROJECTION_CONFIG_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
-          ADTECH_RUNTIME_WRITER_DSN: postgres://adtech_runtime_writer_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
-          ADTECH_RUNTIME_READER_DSN: postgres://adtech_runtime_reader_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
-          ADTECH_POLICY_INSTALLER_DSN: postgres://adtech_policy_installer_test:test-only@localhost:5432/adtech_test?sslmode=disable
-          ADTECH_POLICY_VERIFIER_DSN: postgres://adtech_policy_verifier_test:test-only@localhost:5432/adtech_test?sslmode=disable
-          ADTECH_POLICY_INSTALL_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_test?sslmode=disable
-        run: go test -race -count=1 -v ./internal/campaign -run '^TestPostgresCampaignProjection$'
       - name: Verify source-local worker lease enforcement and canonical history
         env:
           ADTECH_SOURCE_LEASE_ENFORCEMENT_TEST: '1'
@@ -995,3 +981,17 @@ jobs:
           export PGDATABASE=adtech_test
           bash tests/postgres/schema20_worker_lease_enforcement_upgrade.sh
           go test -count=1 -v ./internal/demo -run '^TestPostgresSourceWorkerLeaseEnforcement$'
+      - name: Verify registered Campaign source projection and exact recovery
+        env:
+          ADTECH_CAMPAIGN_PROJECTION_TEST: '1'
+          ADTECH_PROJECTION_WRITER_DSN: postgres://adtech_projection_writer_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+          ADTECH_PROJECTION_READER_DSN: postgres://adtech_projection_reader_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+          ADTECH_PROJECTION_PUBLISHER_DSN: postgres://adtech_projection_publisher_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+          ADTECH_PROJECTION_CONTROLLER_DSN: postgres://adtech_projection_controller_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+          ADTECH_PROJECTION_CONFIG_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+          ADTECH_RUNTIME_WRITER_DSN: postgres://adtech_runtime_writer_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+          ADTECH_RUNTIME_READER_DSN: postgres://adtech_runtime_reader_test:test-only@localhost:5432/adtech_projection_config_test?sslmode=disable
+          ADTECH_POLICY_INSTALLER_DSN: postgres://adtech_policy_installer_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_POLICY_VERIFIER_DSN: postgres://adtech_policy_verifier_test:test-only@localhost:5432/adtech_test?sslmode=disable
+          ADTECH_POLICY_INSTALL_ADMIN_DSN: postgres://adtech:test-only@localhost:5432/adtech_test?sslmode=disable
+        run: go test -race -count=1 -v ./internal/campaign -run '^TestPostgresCampaignProjection$'
