@@ -104,6 +104,33 @@ func TestFrozenRTBBundle(t *testing.T) {
 			t.Fatal("incompatible or noncanonical JSON accepted")
 		}
 	}
+	// A self-consistent gate fingerprint is not proof that its metric
+	// evidence is numerically possible.
+	for _, mutate := range []func(*Metrics){
+		func(m *Metrics) { m.LogLoss = -1 },
+		func(m *Metrics) { m.Brier = 1.1 },
+		func(m *Metrics) { m.AUC = -0.1 },
+		func(m *Metrics) { m.Calibration.ECE = -0.1 },
+		func(m *Metrics) { m.Calibration.Bins[0].N++ },
+	} {
+		malformed, err := DecodeFrozenRTBBundle(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mutate(&malformed.Gate.Selection[0].Platt.CTR)
+		malformed.Gate.Selected, malformed.Gate.Assessments = selectCalibration(malformed.Gate.Selection)
+		malformed.Gate.SHA256, err = malformed.Gate.fingerprint()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := json.Marshal(malformed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := DecodeFrozenRTBBundle(data); err == nil {
+			t.Fatal("impossible selection metric accepted")
+		}
+	}
 	b.Gate.ModelSHA256 = "bad"
 	bad, err := json.Marshal(b)
 	if err != nil {
