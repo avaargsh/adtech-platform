@@ -88,6 +88,47 @@ jobs:
               assert r["other_error"]["count"] == r["request_error"]["count"] == r["context_error"]["count"] == 0
               print(name, json.dumps(r, sort_keys=True))
           PY
+      - name: Verify synthetic model artifact and auction evidence
+        shell: bash
+        run: |
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          go build -o "$work/model-demo" ./cmd/openrtb-model-demo
+          "$work/model-demo" export > "$work/model.json"
+          "$work/model-demo" run -artifact "$work/model.json" -sample > "$work/win.json"
+          "$work/model-demo" run -artifact "$work/model.json" -sample > "$work/replay.json"
+          cmp "$work/win.json" "$work/replay.json"
+          "$work/model-demo" run -artifact "$work/model.json" -sample -fixed-bid-micro-cpm 3000000 > "$work/fixed.json"
+          "$work/model-demo" run -artifact "$work/model.json" -sample -remaining-nano 0 > "$work/budget.json"
+          printf '%s' '{"id":"floor","test":1,"at":1,"imp":[{"id":"imp-1","banner":{"w":300,"h":250},"bidfloor":3}],"tmax":1000}' | "$work/model-demo" run -artifact "$work/model.json" > "$work/floor.json"
+          python3 - "$work" <<'PY'
+          import json, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          artifact = json.loads((root / "model.json").read_text())
+          for name, winner, reason, status in [("win","model","eligible",200), ("fixed","fixed","eligible",200), ("budget",None,"insufficient_budget",204), ("floor",None,"below_floor",204)]:
+              e = json.loads((root / (name + ".json")).read_text())
+              p = e["model"]["proposal"]
+              a = e["auction"]
+              assert e["version"] == "synthetic-model-auction/v1"
+              assert a["non_billable"] and p["non_billable"] and not a["timed_out"]
+              assert p["model_sha256"] == artifact["model_sha256"] and p["calibration_sha256"] == artifact["calibration_sha256"]
+              assert p["decision"]["reason"] == reason and e["model"]["response_status"] == status
+              assert (a.get("winner") or {}).get("adapter_id") == winner
+              if status == 200:
+                  assert e["model"]["quote"]["price_micro_cpm"] == p["decision"]["bid_micro_cpm"] == 2000000
+              else:
+                  assert e["model"]["quote"] is None and p["decision"]["bid_micro_cpm"] == 0
+              print(name, json.dumps(e, sort_keys=True))
+          artifact["ctr"]["weights"][0] += 1
+          (root / "tampered.json").write_text(json.dumps(artifact, separators=(",", ":")))
+          PY
+          go run ./cmd/ad-predict -mode calibrated-artifact > "$work/legacy.json"
+          for file in tampered legacy; do
+            if "$work/model-demo" run -artifact "$work/$file.json" -sample > "$work/rejected.json"; then exit 1; fi
+            test ! -s "$work/rejected.json"
+          done
+          if "$work/model-demo" run -artifact "$work/model.json" -sample -device unknown > "$work/rejected.json"; then exit 1; fi
+          test ! -s "$work/rejected.json"
       - name: Fuzz bounded OpenRTB normalization
         run: go test ./internal/adapters/openrtb -run '^$' -fuzz '^FuzzNormalize$' -fuzztime 10s -parallel 2
       - name: Fuzz bounded OpenRTB response

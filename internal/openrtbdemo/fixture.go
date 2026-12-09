@@ -70,6 +70,7 @@ type Fixture struct {
 	currency string
 	width, height int
 	ceiling time.Duration
+	modelCount int
 }
 
 type mockDSP struct {
@@ -101,6 +102,7 @@ func New(c Config) (*Fixture,error) {
 	}
 	adapters:=make([]demand.Adapter,0,len(c.Scenarios))
 	seats:=make(map[string]bool)
+	modelCount:=0
 	for _,s:=range c.Scenarios {
 		if !validID(s.AdapterID) || !validID(s.Seat) || seats[s.Seat] ||
 			s.Delay<0 || s.Delay>maxDuration || (s.Quote!=nil && s.Wire!=nil) ||
@@ -109,6 +111,7 @@ func New(c Config) (*Fixture,error) {
 		}
 		seats[s.Seat]=true
 		if s.Model!=nil {
+			modelCount++
 			m:=*s.Model
 			if c.Currency!="USD" || !validID(m.BidID) { return nil,ErrConfig }
 			if _,err:=m.propose(0); err!=nil { return nil,ErrConfig }
@@ -131,7 +134,7 @@ func New(c Config) (*Fixture,error) {
 	engine,err:=demand.New(c.MaxConcurrentBids,c.BidTimeout,adapters)
 	if err!=nil { return nil,ErrConfig }
 	return &Fixture{engine:engine,inFlight:make(chan struct{},c.MaxInFlight),
-		currency:c.Currency,width:c.Width,height:c.Height,ceiling:c.RequestCeiling},nil
+		currency:c.Currency,width:c.Width,height:c.Height,ceiling:c.RequestCeiling,modelCount:modelCount},nil
 }
 
 func (d *mockDSP) Bid(ctx context.Context,r demand.Request)(demand.Quote,bool,error) {
@@ -152,14 +155,25 @@ func (d *mockDSP) Bid(ctx context.Context,r demand.Request)(demand.Quote,bool,er
 		return openrtb.DecodeResponse(n,d.scenario.Seat,w.Status,w.Body)
 	}
 	q:=d.scenario.Quote
+	evidence:=ModelEvidence{AdapterID:d.scenario.AdapterID}
 	if d.scenario.Model!=nil {
 		var err error
-		q,err=d.scenario.Model.quote(r)
+		evidence.Proposal,q,err=d.scenario.Model.quote(r)
 		if err!=nil { return demand.Quote{},false,err }
 	}
 	status,body,err:=openrtb.EncodeResponse(n,d.scenario.Seat,q)
 	if err!=nil { return demand.Quote{},false,err }
-	return openrtb.DecodeResponse(n,d.scenario.Seat,status,body)
+	decoded,ok,err:=openrtb.DecodeResponse(n,d.scenario.Seat,status,body)
+	if err!=nil { return demand.Quote{},false,err }
+	if d.scenario.Model!=nil {
+		if (q!=nil)!=ok || (ok && decoded!=*q) { return demand.Quote{},false,errors.New("model quote round trip mismatch") }
+		evidence.ResponseStatus=status
+		if ok { evidence.Quote=&Candidate{AdapterID:d.scenario.AdapterID,BidID:decoded.BidID,PriceMicroCPM:decoded.Price} }
+		if ch,yes:=ctx.Value(modelEvidenceKey{}).(chan ModelEvidence); yes {
+			select { case ch<-evidence: default: return demand.Quote{},false,errors.New("duplicate model evidence") }
+		}
+	}
+	return decoded,ok,nil
 }
 
 // Run admits a bounded number of invocations, enforces the request's elapsed
