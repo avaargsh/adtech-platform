@@ -46,6 +46,48 @@ jobs:
           test "$status" -eq 1
           test ! -s "$work/invalid.out"
           test -s "$work/invalid.err"
+      - name: Verify bounded synthetic benchmark evidence
+        shell: bash
+        run: |
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          go build -o "$work/openrtb-bench" ./cmd/openrtb-bench
+          "$work/openrtb-bench" -requests 100 -warmup 10 -workers 1 -admission 1 -dsps 3 -slots 3 > "$work/serial.json"
+          "$work/openrtb-bench" -requests 100 -warmup 10 -workers 8 -admission 8 -dsps 3 -slots 24 > "$work/concurrent.json"
+          "$work/openrtb-bench" -requests 30 -warmup 0 -workers 2 -admission 2 -dsps 3 -slots 6 -no-bid > "$work/no-bid.json"
+          "$work/openrtb-bench" -requests 40 -warmup 0 -workers 8 -admission 1 -dsps 3 -slots 1 -delay-ms 20 > "$work/overload.json"
+          "$work/openrtb-bench" -requests 10 -warmup 0 -workers 1 -admission 1 -dsps 3 -slots 3 -delay-ms 50 -bid-timeout-ms 10 > "$work/timeout.json"
+          python3 - "$work" <<'PY'
+          import json
+          import math
+          import pathlib
+          import sys
+          keys = ["candidate", "no_fill", "busy", "context_error", "request_error", "other_error"]
+          for name in ["serial", "concurrent", "no-bid", "overload", "timeout"]:
+              r = json.loads((pathlib.Path(sys.argv[1]) / (name + ".json")).read_text())
+              assert r["non_billable"] and r["scope"] == "in_process_synthetic"
+              assert r["attempts"] == r["config"]["requests"] == sum(r[k]["count"] for k in keys)
+              accepted = r["candidate"]["count"] + r["no_fill"]["count"]
+              assert 0 <= r["timed_out"] <= accepted
+              assert r["elapsed_ns"] > 0
+              assert math.isclose(r["accepted_qps"], accepted * 1e9 / r["elapsed_ns"])
+              assert math.isclose(r["offered_qps"], r["attempts"] * 1e9 / r["elapsed_ns"])
+              for k in keys:
+                  o = r[k]
+                  if o["count"] == 0:
+                      assert o["latency"] is None
+                  else:
+                      p = o["latency"]
+                      assert 0 <= p["p50_ns"] <= p["p95_ns"] <= p["p99_ns"]
+              if name in ("serial", "concurrent"):
+                  assert r["candidate"]["count"] == 100 and r["timed_out"] == 0
+              if name == "no-bid":
+                  assert r["no_fill"]["count"] == 30 and r["timed_out"] == 0
+              if name == "timeout":
+                  assert r["no_fill"]["count"] == r["timed_out"] == 10
+              assert r["other_error"]["count"] == r["request_error"]["count"] == r["context_error"]["count"] == 0
+              print(name, json.dumps(r, sort_keys=True))
+          PY
       - name: Fuzz bounded OpenRTB normalization
         run: go test ./internal/adapters/openrtb -run '^$' -fuzz '^FuzzNormalize$' -fuzztime 10s -parallel 2
       - name: Fuzz bounded OpenRTB response
