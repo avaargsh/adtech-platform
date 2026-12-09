@@ -28,12 +28,13 @@ type WireReply struct {
 }
 
 // Scenario is a fixed DSP offer, no-bid, or wire-response test case.
-// A quote and wire override are mutually exclusive.
+// Fixed quote, wire override and model quote are mutually exclusive.
 type Scenario struct {
 	AdapterID string
 	Seat string
 	Quote *demand.Quote
 	Wire *WireReply
+	Model *ModelQuote
 	Delay time.Duration
 }
 
@@ -102,10 +103,17 @@ func New(c Config) (*Fixture,error) {
 	seats:=make(map[string]bool)
 	for _,s:=range c.Scenarios {
 		if !validID(s.AdapterID) || !validID(s.Seat) || seats[s.Seat] ||
-			s.Delay<0 || s.Delay>maxDuration || (s.Quote!=nil && s.Wire!=nil) {
+			s.Delay<0 || s.Delay>maxDuration || (s.Quote!=nil && s.Wire!=nil) ||
+			(s.Model!=nil && (s.Quote!=nil || s.Wire!=nil)) {
 			return nil,ErrConfig
 		}
 		seats[s.Seat]=true
+		if s.Model!=nil {
+			m:=*s.Model
+			if c.Currency!="USD" || !validID(m.BidID) { return nil,ErrConfig }
+			if _,err:=m.propose(0); err!=nil { return nil,ErrConfig }
+			s.Model=&m
+		}
 		if s.Quote!=nil {
 			q:=*s.Quote
 			s.Quote=&q
@@ -143,7 +151,13 @@ func (d *mockDSP) Bid(ctx context.Context,r demand.Request)(demand.Quote,bool,er
 	if w:=d.scenario.Wire; w!=nil {
 		return openrtb.DecodeResponse(n,d.scenario.Seat,w.Status,w.Body)
 	}
-	status,body,err:=openrtb.EncodeResponse(n,d.scenario.Seat,d.scenario.Quote)
+	q:=d.scenario.Quote
+	if d.scenario.Model!=nil {
+		var err error
+		q,err=d.scenario.Model.quote(r)
+		if err!=nil { return demand.Quote{},false,err }
+	}
+	status,body,err:=openrtb.EncodeResponse(n,d.scenario.Seat,q)
 	if err!=nil { return demand.Quote{},false,err }
 	return openrtb.DecodeResponse(n,d.scenario.Seat,status,body)
 }
