@@ -256,6 +256,22 @@ func TestGatedBudgetStressOnlyTouchesHoldout(t *testing.T) {
 			if c.Spec.Name == "feedback-delay-100" && !reflect.DeepEqual(c.Fixed, d.SelectedEvaluation) {
 				t.Fatal("observation delay affected fixed policy")
 			}
+			if c.CensoredMarket == nil || c.MarketDrift == nil {
+				t.Fatal("missing paired market diagnostics", c.Spec.Name)
+			}
+			cm := c.CensoredMarket
+			cmResult := cm.Adaptive
+			if cm.Version != simulator.BudgetCensoredMarketVersion ||
+				cm.Config.ObservationDelay != c.Spec.FeedbackDelayRequests ||
+				cmResult.Result.Summary.SpendNano+cmResult.Result.Summary.RemainingNano != cfg.BudgetNano ||
+				cmResult.Result.Summary.RemainingNano < 0 || cmResult.Result.QuarterSpendNano > cfg.BudgetNano/4 ||
+				cmResult.MaxWeightStepBPS > s.FrozenBoundedConfig.MaxStepBPS ||
+				cmResult.WeightChanges > (cfg.Requests-1)/s.FrozenBoundedConfig.IntervalRequests ||
+				cm.VsFrozen.Comparable != (cm.VsFrozen.ConversionDelta != nil) ||
+				cm.VsFullInformation.Comparable != (cm.VsFullInformation.ConversionDelta != nil) ||
+				cm.VsFullInformation.Reference != c.MarketDrift.Adaptive.Result.Strategy {
+				t.Fatal("censored market escaped bound or comparison gate", c.Spec.Name)
+			}
 			if (c.DelayCompensation != nil) != (c.Spec.FeedbackDelayRequests > 0) {
 				t.Fatal("compensation presence differs from delay", c.Spec.Name)
 			}

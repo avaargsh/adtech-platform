@@ -53,15 +53,17 @@ type StressFeedbackResult struct {
 }
 
 type BudgetStressCase struct {
-	Spec                  StressSpec                `json:"spec"`
-	ScenarioSHA256        string                    `json:"scenario_sha256"`
-	Fixed                 SurplusPolicyResult       `json:"fixed"`
-	Proportional          StressFeedbackResult      `json:"proportional"`
-	Bounded               StressFeedbackResult      `json:"bounded"`
-	BoundedVsProportional SpendComparison           `json:"bounded_vs_proportional"`
-	BoundedVsFixed        SpendComparison           `json:"bounded_vs_fixed"`
-	Assessment            BudgetStabilityAssessment `json:"assessment"`
-	DelayCompensation     *BudgetDelayCompensation  `json:"delay_compensation,omitempty"`
+	Spec                  StressSpec                  `json:"spec"`
+	ScenarioSHA256        string                      `json:"scenario_sha256"`
+	Fixed                 SurplusPolicyResult         `json:"fixed"`
+	Proportional          StressFeedbackResult        `json:"proportional"`
+	Bounded               StressFeedbackResult        `json:"bounded"`
+	BoundedVsProportional SpendComparison             `json:"bounded_vs_proportional"`
+	BoundedVsFixed        SpendComparison             `json:"bounded_vs_fixed"`
+	Assessment            BudgetStabilityAssessment   `json:"assessment"`
+	DelayCompensation     *BudgetDelayCompensation    `json:"delay_compensation,omitempty"`
+	MarketDrift           *BudgetMarketDriftReport    `json:"market_drift,omitempty"`
+	CensoredMarket        *BudgetCensoredMarketReport `json:"censored_market,omitempty"`
 }
 
 type BudgetStressReport struct {
@@ -204,6 +206,20 @@ func summarizeBudgetStress(cfg Config, scenario []fixture, values []auction.Pric
 			if err != nil {
 				return nil, err
 			}
+		}
+		// Isolate the market change: for delayed cases use the timestamp-
+		// aligned controller, not the raw delayed reference.
+		marketReference := c.Bounded.Feedback
+		if c.DelayCompensation != nil {
+			marketReference = c.DelayCompensation.Aligned.Feedback
+		}
+		c.MarketDrift, err = summarizeAdaptiveMarket(cfg, traffic, scores, frozen.Market, base, bounded, spec.FeedbackDelayRequests, marketReference)
+		if err != nil {
+			return nil, err
+		}
+		c.CensoredMarket, err = summarizeCensoredMarket(cfg, traffic, scores, frozen.Market, base, bounded, spec.FeedbackDelayRequests, marketReference, c.MarketDrift.Adaptive)
+		if err != nil {
+			return nil, err
 		}
 		out.Cases = append(out.Cases, c)
 	}
