@@ -22,23 +22,31 @@ import (
 const sample = `{"id":"auction-1","test":1,"at":1,"imp":[{"id":"imp-1","banner":{"w":300,"h":250},"bidfloor":1}],"tmax":1000}`
 
 func run(ctx context.Context,args []string,artifactInput io.Reader,out io.Writer) error {
-	if len(args)==0 {return errors.New("expected export or run")}
+	if len(args)==0 {return errors.New("expected export, export-frozen, run or run-frozen")}
 	switch args[0] {
-	case "export":
+	case "export", "export-frozen":
 		if len(args)!=1 {return errors.New("export takes no arguments")}
 		cfg:=simulator.DefaultConfig()
 		cfg.ScenarioVersion=simulator.ContextVersion
 		cfg.Requests=10000
 		cfg.Seed=42
 		cfg.BudgetNano=3_000_000_000
-		a,err:=predict.FitRTBCalibratedArtifact(cfg,101)
-		if err!=nil {return err}
-		raw,err:=predict.EncodeRTBCalibratedArtifact(a)
-		if err!=nil {return err}
+		var raw []byte
+		if args[0]=="export-frozen" {
+			b,err:=predict.FitFrozenRTBBundle(cfg,101,[]uint64{701,702})
+			if err!=nil {return err}
+			raw,err=predict.EncodeFrozenRTBBundle(b)
+			if err!=nil {return err}
+		} else {
+			a,err:=predict.FitRTBCalibratedArtifact(cfg,101)
+			if err!=nil {return err}
+			raw,err=predict.EncodeRTBCalibratedArtifact(a)
+			if err!=nil {return err}
+		}
 		if err:=ctx.Err();err!=nil {return err}
-		_,err=out.Write(append(raw,'\n'))
+		_,err:=out.Write(append(raw,'\n'))
 		return err
-	case "run":
+	case "run", "run-frozen":
 		fs:=flag.NewFlagSet("run",flag.ContinueOnError)
 		fs.SetOutput(io.Discard)
 		file:=fs.String("artifact","","local canonical artifact path")
@@ -53,20 +61,30 @@ func run(ctx context.Context,args []string,artifactInput io.Reader,out io.Writer
 		if err:=fs.Parse(args[1:]);err!=nil {return err}
 		if fs.NArg()!=0 || *fixed<0 || *fixed>1_000_000_000_000 {return errors.New("invalid command arguments")}
 		m.Device=*device
+		limit:=int64(predict.MaxCalibratedArtifactBytes)
+		if args[0]=="run-frozen" {limit=predict.MaxFrozenRTBBundleBytes}
 		if *file!="" {
 			info,err:=os.Stat(*file)
 			if err!=nil {return err}
-			if !info.Mode().IsRegular() || info.Size()>predict.MaxCalibratedArtifactBytes {return errors.New("invalid artifact file")}
+			if !info.Mode().IsRegular() || info.Size()>limit {return errors.New("invalid artifact file")}
 			f,err:=os.Open(*file)
 			if err!=nil {return err}
 			defer f.Close()
 			artifactInput=f
 		}
 		if artifactInput==nil {return errors.New("artifact path is required")}
-		raw,err:=io.ReadAll(io.LimitReader(artifactInput,predict.MaxCalibratedArtifactBytes+1))
+		raw,err:=io.ReadAll(io.LimitReader(artifactInput,limit+1))
 		if err!=nil {return err}
-		m.Artifact,err=predict.DecodeRTBCalibratedArtifact(raw)
-		if err!=nil {return err}
+		if args[0]=="run-frozen" {
+			b,err:=predict.DecodeFrozenRTBBundle(raw)
+			if err!=nil {return err}
+			s,err:=predict.NewFrozenRTBScorer(b)
+			if err!=nil {return err}
+			m.Frozen=&s
+		} else {
+			m.Artifact,err=predict.DecodeRTBCalibratedArtifact(raw)
+			if err!=nil {return err}
+		}
 		scenarios:=[]openrtbdemo.Scenario{{AdapterID:"model",Seat:"seat-model",Model:&m}}
 		if *fixed>0 {scenarios=append(scenarios,openrtbdemo.Scenario{AdapterID:"fixed",Seat:"seat-fixed",Quote:&demand.Quote{BidID:"fixed-bid",Currency:"USD",Price:auction.Price(*fixed)}})}
 		f,err:=openrtbdemo.New(openrtbdemo.Config{Currency:"USD",Width:300,Height:250,
@@ -81,7 +99,7 @@ func run(ctx context.Context,args []string,artifactInput io.Reader,out io.Writer
 		if err!=nil {return err}
 		return json.NewEncoder(out).Encode(e)
 	default:
-		return errors.New("expected export or run")
+		return errors.New("expected export, export-frozen, run or run-frozen")
 	}
 }
 

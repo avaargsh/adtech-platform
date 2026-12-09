@@ -173,6 +173,54 @@ jobs:
             if "$work/bench" -artifact "$work/$file.json" -requests 10 > "$work/rejected.json"; then exit 1; fi
             test ! -s "$work/rejected.json"
           done
+      - name: Verify frozen calibration model bidding evidence
+        shell: bash
+        run: |
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          go build -o "$work/model-demo" ./cmd/openrtb-model-demo
+          "$work/model-demo" export-frozen > "$work/bundle.json"
+          "$work/model-demo" run-frozen -artifact "$work/bundle.json" -sample > "$work/win.json"
+          "$work/model-demo" run-frozen -artifact "$work/bundle.json" -sample > "$work/replay.json"
+          cmp "$work/win.json" "$work/replay.json"
+          "$work/model-demo" run-frozen -artifact "$work/bundle.json" -sample -fixed-bid-micro-cpm 3000000 > "$work/fixed.json"
+          "$work/model-demo" run-frozen -artifact "$work/bundle.json" -sample -remaining-nano 0 > "$work/budget.json"
+          printf '%s' '{"id":"floor","test":1,"at":1,"imp":[{"id":"imp-1","banner":{"w":300,"h":250},"bidfloor":3}],"tmax":1000}' | "$work/model-demo" run-frozen -artifact "$work/bundle.json" > "$work/floor.json"
+          python3 - "$work" <<'PY'
+          import json, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          bundle = json.loads((root / "bundle.json").read_text())
+          gate, artifact = bundle["gate"], bundle["artifact"]
+          assert bundle["version"] == "rtb-frozen-calibration-bundle/v1"
+          assert gate["selected"] in ("identity", "platt", "isotonic")
+          for name, winner, reason, status in [("win","model","eligible",200), ("fixed","fixed","eligible",200), ("budget",None,"insufficient_budget",204), ("floor",None,"below_floor",204)]:
+              e = json.loads((root / (name + ".json")).read_text())
+              p, a = e["model"]["proposal"], e["auction"]
+              s, c, d = p["scores"], p["candidate"], p["decision"]
+              assert a["non_billable"] and p["non_billable"] and not a["timed_out"]
+              assert p["gate_sha256"] == gate["gate_sha256"] and p["calibration_method"] == gate["selected"]
+              assert p["model_sha256"] == artifact["model_sha256"] and p["calibration_sha256"] == artifact["calibration_sha256"]
+              assert s["calibrated"] == (gate["selected"] != "identity")
+              if gate["selected"] == "identity":
+                  assert s["pctr"] == s["raw_pctr"] and s["pcvr_given_click"] == s["raw_pcvr_given_click"]
+              expected = c["conversion_value_nano"] * int(s["pctr"]*10000) * int(s["pcvr_given_click"]*10000) // 100000000
+              assert d["expected_value_nano"] == expected and d["reason"] == reason
+              assert (a.get("winner") or {}).get("adapter_id") == winner and e["model"]["response_status"] == status
+              if status == 200:
+                  assert e["model"]["quote"]["price_micro_cpm"] == d["bid_micro_cpm"] == 2000000
+              else:
+                  assert e["model"]["quote"] is None and d["bid_micro_cpm"] == 0
+              print("frozen", name, json.dumps(e, sort_keys=True))
+          bundle["gate"]["gate_sha256"] = "invalid"
+          (root / "tampered.json").write_text(json.dumps(bundle, separators=(",", ":")))
+          PY
+          "$work/model-demo" export > "$work/base.json"
+          for file in tampered base; do
+            if "$work/model-demo" run-frozen -artifact "$work/$file.json" -sample > "$work/rejected.json"; then exit 1; fi
+            test ! -s "$work/rejected.json"
+          done
+          if "$work/model-demo" run -artifact "$work/bundle.json" -sample > "$work/rejected.json"; then exit 1; fi
+          test ! -s "$work/rejected.json"
       - name: Fuzz bounded OpenRTB normalization
         run: go test ./internal/adapters/openrtb -run '^$' -fuzz '^FuzzNormalize$' -fuzztime 10s -parallel 2
       - name: Fuzz bounded OpenRTB response
