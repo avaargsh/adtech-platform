@@ -18,6 +18,50 @@ jobs:
       - run: go test -v ./...
       - run: go test -race ./...
       - run: go vet ./...
+      - name: Fuzz bounded OpenRTB normalization
+        run: go test ./internal/adapters/openrtb -run '^
+  offline-research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Verify collector orchestration
+        run: python3 -B -m unittest discover -s ops/research -p 'test_*.py' -v
+      - name: Execute real synthetic research commands
+        run: python3 -B ops/research/reproduce.py "${RUNNER_TEMP}/adtech-research-evidence"
+      - name: Publish completed evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: offline-research-evidence
+          path: ${{ runner.temp }}/adtech-research-evidence/
+          if-no-files-found: error
+          retention-days: 14
+ -fuzz '^FuzzNormalize
+  offline-research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Verify collector orchestration
+        run: python3 -B -m unittest discover -s ops/research -p 'test_*.py' -v
+      - name: Execute real synthetic research commands
+        run: python3 -B ops/research/reproduce.py "${RUNNER_TEMP}/adtech-research-evidence"
+      - name: Publish completed evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: offline-research-evidence
+          path: ${{ runner.temp }}/adtech-research-evidence/
+          if-no-files-found: error
+          retention-days: 14
+ -fuzztime 10s -parallel 2
 
   offline-research:
     runs-on: ubuntu-latest
