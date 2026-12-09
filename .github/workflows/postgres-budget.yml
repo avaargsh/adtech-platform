@@ -840,6 +840,7 @@ jobs:
       - name: Verify read-only first-attempt audit and bounded operator report
         env:
           ADTECH_FIRST_ATTEMPT_AUDIT_TEST: '1'
+          ADTECH_CLAIM_RESOLVER_DSN: postgres://adtech_admission_resolver_test:test-only@localhost:5432/adtech_test?sslmode=disable
           ADTECH_ADMISSION_OBSERVER_DSN: postgres://adtech_admission_observer_test:test-only@localhost:5432/adtech_test?sslmode=disable
           ADTECH_FIRST_ATTEMPT_AUDIT_DSN: postgres://adtech_first_attempt_audit_test:test-only@localhost:5432/adtech_test?sslmode=disable
           ADTECH_FIRST_ATTEMPT_MIXED_AUDIT_DSN: postgres://adtech_first_attempt_mixed_audit_test:test-only@localhost:5432/adtech_test?sslmode=disable
@@ -864,14 +865,20 @@ jobs:
               assert page["observed_at"] and page["state_filter"] == "UNRESOLVED"
               assert len(page["entries"]) == 1
               entry = page["entries"][0]
-              assert set(entry) == {"key","state","claim_generation","source_generation"}
+              assert set(entry) == {"key","state","claim_generation","source_generation","recovery"}
+              recovery = entry["recovery"]
+              assert set(recovery) == {"disposition","claimed_at","reservation_present"}
+              expected = {"audit-key":"CURRENT_EPOCH_HOLD","cutover-commit":"BLOCKED_PRIOR_RESERVATION","stale":"STALE_SEAL_CANDIDATE"}
+              assert recovery["disposition"] == expected[auction]
+              assert recovery["reservation_present"] is (auction == "cutover-commit")
+              assert recovery["claimed_at"]
               assert entry["key"] == {"auction_id":auction,"impression_id":impression}
               assert entry["state"] == "UNRESOLVED"
               assert entry["claim_generation"] == generation and entry["source_generation"] == 3
           assert pages[0]["next"] == pages[0]["entries"][0]["key"]
           assert pages[1]["next"] == pages[1]["entries"][0]["key"]
           assert "next" not in pages[2]
-          print("PASS: bounded CLI continuation and generation-only audit output")
+          print("PASS: bounded CLI continuation and redacted recovery evidence")
           PY
           if ADTECH_FIRST_ATTEMPT_AUDIT_DSN="$ADTECH_SOURCE_FENCED_TRADER_DSN" go run ./cmd/adtech-first-attempt-audit -tenant source-auction-admission-go > "$tmp/denied.json" 2>"$tmp/denied.err"; then
             echo "non-auditor unexpectedly accepted" >&2

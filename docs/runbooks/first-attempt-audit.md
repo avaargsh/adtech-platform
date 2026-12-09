@@ -1,4 +1,4 @@
-# First-attempt reconciliation audit (V0.3 unified schema18 candidate)
+# First-attempt reconciliation audit and recovery evidence (V0.4 AD-REC-004a)
 
 Requires the selected `0017_source_auction_admission.sql` and additive
 `0018_auction_admission_resolution.sql`. The report itself has no write or
@@ -21,10 +21,14 @@ go run ./cmd/adtech-first-attempt-audit \
 ```
 
 Report: tenant, database-clock observation time, optional state filter,
-at most 200 entries, and optional `next` key. Each entry contains only the
-auction/impression key, state, immutable claim generation, and latest source
-generation visible in the snapshot. No token/digest, worker identity,
-winner/price, authorization or financial rows. Retain tenant and state
+at most 200 entries, and optional `next` key. Each entry preserves its
+auction/impression key, canonical state, immutable claim generation, and latest
+source generation visible in the snapshot. The additive `recovery` object
+contains a diagnostic disposition, immutable `claimed_at` (UTC or explicit
+JSON null), and `reservation_present` (exact tenant/auction/impression key,
+**any** reservation state, including released). No token/digest, worker
+identity, winner/price, authorization, account balances, reservation amounts
+or financial rows. Retain tenant and state
 filter and pass `next.auction_id` / `next.impression_id` with
 `-after-auction` / `-after-impression` to continue. No next means no further
 matching rows in that snapshot. Omit state to see all categories.
@@ -44,7 +48,37 @@ of which network calls ran. Canonical decision rows do not record generation
 or claim token; matching runtime identity does not certify the source
 generation of a decision.
 
-**The report does not expose claim timestamps.** Its observed_at is the transaction clock, not claim creation; no timeout detector, SLA, or reclaim eligibility can be inferred. Additive schema18 records immutable insertion time for newly created claims for the separate function-only `AdmissionObserver` (exact normalized request lookup including the pinned closing generation for a valid seal, and age-bounded unresolved sample). Historical schema17 claim insertion time is unknown (NULL), so exact Lookup works but age-bounded sampling excludes these claims. Use the bounded generation-based audit to find historical unresolved claims of unknown age. For exact lookup and known-age sampling use the narrower role rather than the broad auditor; see [admission reconciliation](config-projection-reconciliation.md#read-only-admission-reconciliation-schema18-candidate).
+## Recovery evidence (AD-REC-004a)
+
+| Recovery disposition | Observation and safe handling |
+| --- | --- |
+| `CURRENT_EPOCH_HOLD` | Unresolved, claim generation equals source head, no reservation observed. Wait/investigate; never seal or retry based on age, worker lease expiry, drain, or revocation. |
+| `STALE_SEAL_CANDIDATE` | Unresolved, claim generation below source head, no exact-key reservation observed. Potential input to a separately authorized explicit stale seal, not an executable command or proof that no external DSP call ran. |
+| `BLOCKED_PRIOR_RESERVATION` | Unresolved with an exact-key reservation in any state. Investigate; the existing resolver refuses the seal and the audit never repairs or releases funds. |
+| `CANONICAL_REPLAY_ONLY` | Committed no-fill or winner. Use the existing canonical history path, not a new claim, DSP attempt, or recovery write. |
+| `TERMINAL_SEAL` | Valid terminal no-delivery receipt and canonical row. Never re-auction; the seal is not evidence of a DSP response. |
+| `MANUAL_REVIEW` | Identity conflict or unsupported runtime; never automate a seal or retry. |
+
+The state and recovery evidence come from one source snapshot; no additional
+role, migration, or mutable recovery state is introduced. `observed_at` is
+the database transaction clock, not the claim insertion time. New claims
+have immutable source-clock `claimed_at`; historical schema17 claims have
+unknown time (JSON null). Unknown age neither proves a timeout nor prevents
+identifying an older generation. This page does not define an age threshold,
+scan schedule, liveness probe, or recovery queue.
+
+A candidate is **not authorization**. Re-read the exact normalized request
+through the narrower function-only `AdmissionObserver`, confirm claim
+generation and current source generation, and use the existing independently
+restricted `ClaimResolver` only with an explicitly approved exact operation
+identity. The resolver locks the source admission authority and rechecks
+identity, expected head, canonical decision and reservation at write time.
+Concurrent cutover, late commit, or a newly visible artifact may invalidate
+any prior observation. Never reset the claim, issue another bid, or
+automatically release a reservation. No control-plane or lease-table
+observation substitutes for a source generation advance. See
+[admission reconciliation](config-projection-reconciliation.md#read-only-admission-reconciliation-schema18-candidate)
+for exact lookup and age-bounded sampling.
 
 ## Safety and observation
 
@@ -68,9 +102,15 @@ creates five additional disposable keys; restricted tentative commit is
 invisible until commit. Three admin-only inconsistent decision fixtures
 exercise identity/runtime conflict and unsupported grammar; no actual funds
 are moved. Test compound pagination and tenant scope, independent auditor
-and wrong/mixed roles, denied mutation, JSON CLI continuation, unchanged two
-grants/202 synthetic reserved nano/zero consumption/journal/drift. Runtime
-acceptance requires the exact hosted CI result.
+and wrong/mixed roles, denied mutation, JSON CLI continuation, all six
+recovery dispositions, historical null time versus known time, and a
+synthetic released legacy artifact that blocks the existing restricted
+resolver without altering account balances. Assert unchanged two grants/202
+synthetic reserved nano/zero consumption/journal/drift and no additional seal
+receipt. The schema20 lease enforcement gate observes actual source
+revocation/expiry at the current generation (hold), later same-digest epoch
+advance (candidate), and explicit terminal resolution (seal), with no
+duplicate demand. Runtime acceptance requires the exact hosted CI result.
 
 The report is read-only even after schema18 enables the independently restricted
 explicit terminal resolution operation. A sealed attempt may never be re-auctioned.

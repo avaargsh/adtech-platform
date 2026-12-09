@@ -52,11 +52,52 @@ func (q FirstAttemptAuditQuery) valid() bool {
 		(q.After==nil || (validID(q.After.AuctionID)&&validID(q.After.ImpressionID)))
 }
 
+// FirstAttemptRecoveryDisposition is diagnostic evidence from one source
+// snapshot, never an authorization to seal, retry, or release money.
+type FirstAttemptRecoveryDisposition string
+
+const (
+	RecoveryCurrentEpochHold FirstAttemptRecoveryDisposition = "CURRENT_EPOCH_HOLD"
+	RecoveryStaleSealCandidate FirstAttemptRecoveryDisposition = "STALE_SEAL_CANDIDATE"
+	RecoveryBlockedReservation FirstAttemptRecoveryDisposition = "BLOCKED_PRIOR_RESERVATION"
+	RecoveryCanonicalReplayOnly FirstAttemptRecoveryDisposition = "CANONICAL_REPLAY_ONLY"
+	RecoveryTerminalSeal FirstAttemptRecoveryDisposition = "TERMINAL_SEAL"
+	RecoveryManualReview FirstAttemptRecoveryDisposition = "MANUAL_REVIEW"
+)
+
+type FirstAttemptRecoveryEvidence struct {
+	Disposition FirstAttemptRecoveryDisposition `json:"disposition"`
+	ClaimedAt *time.Time `json:"claimed_at"` // nil means historical insertion time unknown
+	ReservationPresent bool `json:"reservation_present"` // exact key, any state; no amounts
+}
+
+func recoveryDisposition(state FirstAttemptAuditState, claim, head int64, reservation bool) FirstAttemptRecoveryDisposition {
+	if claim <= 0 || head < claim {
+		return RecoveryManualReview
+	}
+	switch state {
+	case FirstAttemptUnresolved:
+		if reservation {
+			return RecoveryBlockedReservation
+		}
+		if head > claim {
+			return RecoveryStaleSealCandidate
+		}
+		return RecoveryCurrentEpochHold
+	case FirstAttemptCommittedNoFill, FirstAttemptCommittedWinner:
+		return RecoveryCanonicalReplayOnly
+	case FirstAttemptSealedNoDelivery:
+		return RecoveryTerminalSeal
+	}
+	return RecoveryManualReview
+}
+
 type FirstAttemptAuditEntry struct {
 	Key FirstAttemptAuditKey `json:"key"`
 	State FirstAttemptAuditState `json:"state"`
 	ClaimGeneration int64 `json:"claim_generation"`
 	SourceGeneration int64 `json:"source_generation"`
+	Recovery FirstAttemptRecoveryEvidence `json:"recovery"`
 }
 
 type FirstAttemptAuditPage struct {
@@ -71,7 +112,7 @@ type FirstAttemptAuditPage struct {
 // Use a dedicated login of the existing auditor group. That group can read
 // source tables for all tenants; the tenant filter is not tenant authorization.
 // No bidder, bid, price, token/digest, credentials, grant or financial rows
-// are returned. Claim/source generation numbers are observations,
+// are returned (only exact-key reservation presence). Claim/source generation numbers are observations,
 // not proof that a canonical decision was recorded by a particular generation.
 type FirstAttemptAuditReader struct { db *sql.DB }
 
@@ -103,11 +144,14 @@ const auditFirstAttempts = `WITH source_epoch AS (
  SELECT max(generation) AS source_generation
  FROM adtech_budget.auction_admission_epoch WHERE tenant_id=$1
 ), classified AS (
- SELECT c.auction_id,c.impression_id,c.generation AS claim_generation,source_epoch.source_generation,
+ SELECT c.auction_id,c.impression_id,c.generation AS claim_generation,source_epoch.source_generation,c.claimed_at,
+ EXISTS(SELECT 1 FROM adtech_budget.reservation p
+  WHERE p.tenant_id=c.tenant_id AND p.auction_id=c.auction_id AND p.impression_id=c.impression_id) AS reservation_present,
  CASE
   WHEN r.tenant_id IS NOT NULL AND (d.tenant_id IS NULL OR d.bidder_id IS NOT NULL OR
     r.claim_generation IS DISTINCT FROM c.generation OR r.closed_generation<=c.generation OR
     r.closed_generation>source_epoch.source_generation OR r.reason IS DISTINCT FROM 'STALE_UNRESOLVED') THEN 'IDENTITY_CONFLICT'
+  WHEN e.runtime_version COLLATE "C" !~ '^runtime-sha256:[0-9a-f]{64}$' THEN 'UNSUPPORTED_RUNTIME_IDENTITY'
   WHEN d.tenant_id IS NULL THEN 'UNRESOLVED'
   WHEN d.currency IS DISTINCT FROM c.currency OR d.floor_micro_cpm IS DISTINCT FROM c.floor_micro_cpm THEN 'IDENTITY_CONFLICT'
   WHEN d.config_version COLLATE "C" !~ '^runtime-sha256:[0-9a-f]{64}$' THEN 'UNSUPPORTED_RUNTIME_IDENTITY'
@@ -127,15 +171,17 @@ const auditFirstAttempts = `WITH source_epoch AS (
  AND ($2::text IS NULL OR (c.auction_id COLLATE "C",c.impression_id COLLATE "C")>
                          ($2::text COLLATE "C",$3::text COLLATE "C"))
 )
- SELECT auction_id,impression_id,state,claim_generation,source_generation FROM classified
+ SELECT auction_id,impression_id,state,claim_generation,source_generation,claimed_at,reservation_present FROM classified
  WHERE ($4::text='' OR state=$4::text)
  ORDER BY auction_id COLLATE "C",impression_id COLLATE "C"
  LIMIT $5`
 
 // List returns one bounded page from an explicitly read-only repeatable-read
 // transaction and a database-clock observation time. This broader forensic
-// audit does not expose claim age; use the narrower AdmissionObserver for
-// operational lookup and an age-bounded sample. Follow Next
+// audit exposes immutable insertion time if known, not a timeout or liveness
+// judgment. A stale seal candidate must still pass the existing explicit
+// resolver's request identity, source-head CAS and reservation checks.
+// Use the narrower AdmissionObserver for exact lookup and age-bounded sampling. Follow Next
 // with the same tenant/state filter to page by immutable key. Each page is a NEW snapshot: rows
 // can appear or resolve between requests; restart sweeps to see earlier keys.
 // Report no partial or successful-empty page on database/role/context failure.
@@ -160,13 +206,19 @@ func (r *FirstAttemptAuditReader) List(parent context.Context,q FirstAttemptAudi
 	defer rows.Close()
 	for rows.Next(){
 		var e FirstAttemptAuditEntry
-		if err:=rows.Scan(&e.Key.AuctionID,&e.Key.ImpressionID,&e.State,&e.ClaimGeneration,&e.SourceGeneration);err!=nil{return FirstAttemptAuditPage{},fmt.Errorf("scan first attempt audit: %w",err)}
+		var claimedAt sql.NullTime
+		if err:=rows.Scan(&e.Key.AuctionID,&e.Key.ImpressionID,&e.State,&e.ClaimGeneration,&e.SourceGeneration,&claimedAt,&e.Recovery.ReservationPresent);err!=nil{return FirstAttemptAuditPage{},fmt.Errorf("scan first attempt audit: %w",err)}
 		if !validID(e.Key.AuctionID)||!validID(e.Key.ImpressionID)||e.ClaimGeneration<=0||e.SourceGeneration<e.ClaimGeneration{
 			return FirstAttemptAuditPage{},errors.New("invalid first attempt audit row")
 		}
 		if !knownFirstAttemptAuditState(e.State)||(q.State!=""&&q.State!=e.State){
 			return FirstAttemptAuditPage{},errors.New("unexpected first attempt audit state")
 		}
+		if claimedAt.Valid {
+			claimed := claimedAt.Time.UTC()
+			e.Recovery.ClaimedAt = &claimed
+		}
+		e.Recovery.Disposition = recoveryDisposition(e.State,e.ClaimGeneration,e.SourceGeneration,e.Recovery.ReservationPresent)
 		out.Entries=append(out.Entries,e)
 	}
 	if err:=rows.Err();err!=nil{return FirstAttemptAuditPage{},fmt.Errorf("read first attempt audit rows: %w",err)}
