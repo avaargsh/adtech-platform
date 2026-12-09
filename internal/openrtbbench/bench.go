@@ -232,6 +232,10 @@ func Run(parent context.Context, c Config) (Report, error) {
 	if err := ctx.Err(); err != nil {
 		return Report{}, err
 	}
+	return runScenarios(ctx, c, fixedScenarios(c))
+}
+
+func fixedScenarios(c Config) []openrtbdemo.Scenario {
 	scenarios := make([]openrtbdemo.Scenario, c.DSPs)
 	for i := range scenarios {
 		s := openrtbdemo.Scenario{
@@ -243,6 +247,13 @@ func Run(parent context.Context, c Config) (Report, error) {
 			s.Quote = &demand.Quote{BidID: fmt.Sprintf("bid-%02d", i), Currency: "USD", Price: auction.Price(1000000+i)}
 		}
 		scenarios[i] = s
+	}
+	return scenarios
+}
+
+func runScenarios(ctx context.Context, c Config, scenarios []openrtbdemo.Scenario) (Report, error) {
+	if err := ctx.Err(); err != nil {
+		return Report{}, err
 	}
 	f, err := openrtbdemo.New(openrtbdemo.Config{
 		Currency: "USD", Width: 300, Height: 250,
