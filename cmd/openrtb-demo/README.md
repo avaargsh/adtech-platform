@@ -38,3 +38,7 @@ This is an in-process integration fixture, not a second trading gateway.
 Do not forward results to delivery or billing paths. No real traffic,
 financial writes, or performance claims. The CLI reads stdin before
 starting the auction deadline; external stream timeouts are out of scope.
+
+### Model-backed fixture scenario (synthetic only)
+
+The Go fixture also accepts a `Scenario.Model` configured with a value-copy of an existing `predict.RTBCalibratedArtifact`, a trusted synthetic `Device`, a bid ID and bounded conversion-value, bid-cap, budget-snapshot and shading inputs. It is mutually exclusive with a fixed quote or wire override. USD and the existing banner-only profile are required. The request floor is taken from the normalized auction, while device is explicit fixture configuration, not inferred from an unrecognized wire field. The same Platt-calibrated RTB scoring and integer bid policy are reused; no training happens inside the bidder. Non-eligible proposals become no-bid, and eligible proposals pass through the existing response codec and demand engine. Model fingerprints check consistency, not authenticity. This is not the calibration-selection gate, an artifact-loading CLI, or financial authorization. The sample CLI remains fixed-price. Run `go test -v ./algorithms/addecision ./internal/openrtbdemo` to exercise the model scenario.
