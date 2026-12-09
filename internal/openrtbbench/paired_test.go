@@ -2,6 +2,7 @@ package openrtbbench
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -52,12 +53,40 @@ func TestPairedBenchmark(t *testing.T) {
 	}
 	c.NoBid = false
 	a.CTR.Weights[0]++
-	if _, err := RunPaired(context.Background(), c, []byte("{}"), 1); err == nil {
-		t.Fatal("invalid artifact accepted")
+	tampered, err := json.Marshal(a)
+	if err != nil {
+		t.Fatal(err)
 	}
+	for _, invalid := range [][]byte{tampered, []byte("{}"), make([]byte, predict.MaxCalibratedArtifactBytes+1)} {
+		if _, err := RunPaired(context.Background(), c, invalid, 1); err == nil {
+			t.Fatal("invalid artifact accepted")
+		}
+	}
+	c.Requests = MaxRequests/4 + 1
+	if _, err := RunPaired(context.Background(), c, raw, 2); err == nil {
+		t.Fatal("excessive aggregate sample count accepted")
+	}
+	c.Requests = 20
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if _, err := RunPaired(ctx, c, raw, 1); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
+	}
+}
+
+func TestPairedComparability(t *testing.T) {
+	r := Report{Config: Config{Requests: 10}, Attempts: 10, Candidate: Outcome{Count: 10}}
+	if !complete(r) {
+		t.Fatal("complete report rejected")
+	}
+	r.TimedOut = 1
+	if complete(r) {
+		t.Fatal("timed-out candidate compared")
+	}
+	r.TimedOut = 0
+	r.Candidate.Count = 9
+	r.Busy.Count = 1
+	if complete(r) {
+		t.Fatal("incomplete accepted results compared")
 	}
 }
