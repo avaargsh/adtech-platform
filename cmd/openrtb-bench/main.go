@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 
+	"github.com/avaargsh/adtech-platform/algorithms/predict"
 	"github.com/avaargsh/adtech-platform/internal/openrtbbench"
 )
 
@@ -24,17 +26,45 @@ func main() {
 	flag.IntVar(&c.DelayMS, "delay-ms", 0, "synthetic delay per DSP in milliseconds")
 	flag.IntVar(&c.DeadlineMS, "deadline-ms", 30000, "overall deadline in milliseconds")
 	flag.BoolVar(&c.NoBid, "no-bid", false, "all DSPs return no-bid")
+	artifact := flag.String("artifact", "", "local canonical RTB artifact for paired mode")
+	pairs := flag.Int("pairs", 2, "alternating pairs (1..4) in artifact mode")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		fmt.Fprintln(os.Stderr, "unexpected arguments")
 		os.Exit(2)
 	}
-	r, err := openrtbbench.Run(context.Background(), c)
+	var report any
+	var err error
+	if *artifact == "" {
+		report, err = openrtbbench.Run(context.Background(), c)
+	} else {
+		var raw []byte
+		raw, err = readArtifact(*artifact)
+		if err == nil {
+			report, err = openrtbbench.RunPaired(context.Background(), c, raw, *pairs)
+		}
+	}
 	if err == nil {
-		err = json.NewEncoder(os.Stdout).Encode(r)
+		err = json.NewEncoder(os.Stdout).Encode(report)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+func readArtifact(path string) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > predict.MaxCalibratedArtifactBytes {
+		return nil, fmt.Errorf("invalid artifact file")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, predict.MaxCalibratedArtifactBytes+1))
 }
