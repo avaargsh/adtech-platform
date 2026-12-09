@@ -67,3 +67,36 @@ remain unchanged. This is synthetic, non-billable evidence, not activation
 authorization. The actual selected method, results and performance are
 not claimed until tests run; paired frozen scorer performance is a later
 separate experiment.
+
+## Frozen-model budget pacing replay (AD-ML-005)
+
+```sh
+go run ./cmd/openrtb-model-demo export-frozen > bundle.json
+go run ./cmd/openrtb-model-demo budget-frozen -artifact bundle.json > budget.json
+go run ./cmd/openrtb-model-demo budget-frozen -artifact bundle.json -evaluation-seed 802 > holdout.json
+go run ./cmd/openrtb-model-demo budget-frozen -artifact bundle.json -stress > stress.json
+```
+
+Uses the exact export-frozen source configuration (10,000 requests, seed
+42, budget 3 billion nano currency units, simulator v2 and its default
+fixed bid/conversion value). The API also accepts a matching bounded
+synthetic config. It checks training and calibration row identities and
+every selection scenario/source against regenerated observations, without
+refitting response weights or choosing calibration again. Rejects zero
+budget, incompatible config, malformed bundles and overlapping policy or
+holdout seeds. The default policy-selection seed is 703; holdout is 801.
+The existing policy tuning runs deterministically on the separate policy
+seed and freezes parameters before evaluation, not a persistent policy
+activation artifact.
+
+The report binds model, calibration and gate digests, selected method and
+configuration to existing weighted, proportional, bounded-stability and
+dual pacing evidence. Stress mode retains the existing five held-out
+cases and observation semantics. It uses the existing simulator's CNY
+synthetic units and hard per-prefix cap, not the USD OpenRTB demo's
+quote ledger. Budget conservation, traces and controller bounds are
+validated by actual process CI. No new financial authority, serving
+integration, real ad traffic or commercial uplift claim. Digests are
+consistency checks, not signatures. Execution is bounded offline research;
+context cancellation is checked before and after the existing synchronous
+simulation, not during every inner loop.
