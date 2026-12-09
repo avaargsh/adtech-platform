@@ -20,6 +20,8 @@ jobs:
       - run: go vet ./...
       - name: Fuzz bounded OpenRTB normalization
         run: go test ./internal/adapters/openrtb -run '^$' -fuzz '^FuzzNormalize$' -fuzztime 10s -parallel 2
+      - name: Fuzz bounded OpenRTB response
+        run: go test ./internal/adapters/openrtb -run '^$' -fuzz '^FuzzResponse$' -fuzztime 10s -parallel 2
 
   offline-research:
     runs-on: ubuntu-latest
