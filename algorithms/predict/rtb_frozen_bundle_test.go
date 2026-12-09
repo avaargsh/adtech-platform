@@ -62,6 +62,48 @@ func TestFrozenRTBBundle(t *testing.T) {
 	if _, err := (FrozenRTBScorer{}).Score(f); err == nil {
 		t.Fatal("uninitialized scorer accepted")
 	}
+	// Recomputed digests cannot authorize a different choice than the
+	// existing selection metrics permit.
+	inconsistent, err := DecodeFrozenRTBBundle(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inconsistent.Gate.Selected = CalibrationIdentity
+	if b.Gate.Selected == CalibrationIdentity {
+		inconsistent.Gate.Selected = CalibrationPlatt
+	}
+	inconsistent.Gate.SHA256, err = inconsistent.Gate.fingerprint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := EncodeFrozenRTBBundle(inconsistent); err == nil {
+		t.Fatal("inconsistent gate choice accepted")
+	}
+	duplicate, err := DecodeFrozenRTBBundle(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	duplicate.Gate.SelectionSources[1].SHA256 = duplicate.Gate.SelectionSources[0].SHA256
+	duplicate.Gate.SHA256, err = duplicate.Gate.fingerprint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := EncodeFrozenRTBBundle(duplicate); err == nil {
+		t.Fatal("duplicate selection rows accepted")
+	}
+	base, err := EncodeRTBCalibratedArtifact(b.Artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range [][]byte{
+		base,
+		append([]byte(`{"unexpected":1,`), raw[1:]...),
+		append([]byte(`{"version":"rtb-frozen-calibration-bundle/v1",`), raw[1:]...),
+	} {
+		if _, err := DecodeFrozenRTBBundle(invalid); err == nil {
+			t.Fatal("incompatible or noncanonical JSON accepted")
+		}
+	}
 	b.Gate.ModelSHA256 = "bad"
 	bad, err := json.Marshal(b)
 	if err != nil {
