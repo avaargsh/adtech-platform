@@ -129,6 +129,50 @@ jobs:
           done
           if "$work/model-demo" run -artifact "$work/model.json" -sample -device unknown > "$work/rejected.json"; then exit 1; fi
           test ! -s "$work/rejected.json"
+      - name: Verify paired fixed and model benchmark
+        shell: bash
+        run: |
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          go build -o "$work/bench" ./cmd/openrtb-bench
+          go build -o "$work/model-demo" ./cmd/openrtb-model-demo
+          "$work/model-demo" export > "$work/model.json"
+          "$work/bench" -artifact "$work/model.json" -pairs 2 -requests 200 -warmup 20 -workers 1 -admission 1 -dsps 3 -slots 3 > "$work/serial.json"
+          "$work/bench" -artifact "$work/model.json" -pairs 2 -requests 200 -warmup 20 -workers 8 -admission 8 -dsps 3 -slots 24 > "$work/concurrent.json"
+          python3 - "$work" <<'PY'
+          import json, math, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          artifact = json.loads((root / "model.json").read_text())
+          keys = ["candidate", "no_fill", "busy", "context_error", "request_error", "other_error"]
+          for name in ("serial", "concurrent"):
+              r = json.loads((root / (name + ".json")).read_text())
+              assert r["version"] == "synthetic-paired-model-benchmark/v1"
+              assert r["model_sha256"] == artifact["model_sha256"]
+              assert r["calibration_sha256"] == artifact["calibration_sha256"]
+              assert r["feature_schema"] == artifact["feature_schema"]
+              assert r["device"] == "mobile" and r["floor_micro_cpm"] == 1000000
+              assert r["expected_winner_adapter_id"] == "dsp-02" and r["expected_winner_price_micro_cpm"] == 1000002
+              assert [p["first"] for p in r["pairs"]] == ["fixed", "model"]
+              for p in r["pairs"]:
+                  assert p["comparable"] and p["fixed"]["config"] == p["model"]["config"]
+                  for mode in ("fixed", "model"):
+                      b = p[mode]
+                      assert b["scope"] == "in_process_synthetic" and b["non_billable"]
+                      assert b["attempts"] == b["candidate"]["count"] == sum(b[k]["count"] for k in keys) == 200
+                      assert b["timed_out"] == 0 and b["elapsed_ns"] > 0
+                      assert math.isclose(b["accepted_qps"], 200e9 / b["elapsed_ns"])
+                      assert math.isclose(b["offered_qps"], b["accepted_qps"])
+                      l = b["candidate"]["latency"]
+                      assert 0 <= l["p50_ns"] <= l["p95_ns"] <= l["p99_ns"]
+              print(name, json.dumps(r, sort_keys=True))
+          artifact["ctr"]["weights"][0] += 1
+          (root / "tampered.json").write_text(json.dumps(artifact, separators=(",", ":")))
+          PY
+          go run ./cmd/ad-predict -mode calibrated-artifact > "$work/legacy.json"
+          for file in tampered legacy; do
+            if "$work/bench" -artifact "$work/$file.json" -requests 10 > "$work/rejected.json"; then exit 1; fi
+            test ! -s "$work/rejected.json"
+          done
       - name: Fuzz bounded OpenRTB normalization
         run: go test ./internal/adapters/openrtb -run '^$' -fuzz '^FuzzNormalize$' -fuzztime 10s -parallel 2
       - name: Fuzz bounded OpenRTB response
