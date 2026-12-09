@@ -34,18 +34,18 @@ func (m ModelQuote) propose(floor auction.Price) (addecision.RTBProposal, error)
 	})
 }
 
-func (m ModelQuote) quote(r demand.Request) (*demand.Quote, error) {
+func (m ModelQuote) quote(r demand.Request) (addecision.RTBProposal, *demand.Quote, error) {
 	if r.Auction.Currency != "USD" {
-		return nil, ErrRequest
+		return addecision.RTBProposal{}, nil, ErrRequest
 	}
 	p, err := m.propose(r.Auction.Floor)
 	if err != nil {
-		return nil, err
+		return addecision.RTBProposal{}, nil, err
 	}
 	if p.Decision.Reason != addecision.Eligible {
-		return nil, nil
+		return p, nil, nil
 	}
-	return &demand.Quote{
+	return p, &demand.Quote{
 		BidID: m.BidID, Currency: "USD", Price: auction.Price(p.Decision.BidMicroCPM),
 	}, nil
 }
