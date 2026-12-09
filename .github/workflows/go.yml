@@ -18,6 +18,34 @@ jobs:
       - run: go test -v ./...
       - run: go test -race ./...
       - run: go vet ./...
+      - name: Verify synthetic auction executable
+        shell: bash
+        run: |
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          go build -o "$work/openrtb-demo" ./cmd/openrtb-demo
+          timeout 10s "$work/openrtb-demo" -sample > "$work/sample.json"
+          python3 - "$work/sample.json" <<'PY'
+          import json
+          import sys
+          with open(sys.argv[1]) as f:
+              result = json.load(f)
+          assert result == {
+              "status": "CANDIDATE", "non_billable": True,
+              "auction_id": "auction-1", "impression_id": "imp-1",
+              "currency": "USD", "timed_out": False,
+              "winner": {"adapter_id": "dsp-b", "bid_id": "bid-b",
+                         "price_micro_cpm": 2300000},
+          }, result
+          print(json.dumps(result, sort_keys=True))
+          PY
+          set +e
+          printf '%s' '{"test":0}' | timeout 10s "$work/openrtb-demo" > "$work/invalid.out" 2> "$work/invalid.err"
+          status=$?
+          set -e
+          test "$status" -eq 1
+          test ! -s "$work/invalid.out"
+          test -s "$work/invalid.err"
       - name: Fuzz bounded OpenRTB normalization
         run: go test ./internal/adapters/openrtb -run '^$' -fuzz '^FuzzNormalize$' -fuzztime 10s -parallel 2
       - name: Fuzz bounded OpenRTB response
