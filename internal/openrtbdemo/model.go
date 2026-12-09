@@ -12,6 +12,7 @@ import (
 // model identity or financial authorization. The artifact is a value type.
 type ModelQuote struct {
 	Artifact            predict.RTBCalibratedArtifact
+	Frozen              *predict.FrozenRTBScorer
 	Device              string
 	BidID               string
 	ConversionValueNano int64
@@ -21,7 +22,7 @@ type ModelQuote struct {
 }
 
 func (m ModelQuote) propose(floor auction.Price) (addecision.RTBProposal, error) {
-	return addecision.ProposeRTB(m.Artifact, addecision.RTBCandidate{
+	c := addecision.RTBCandidate{
 		ID: m.BidID,
 		Features: simulator.PrebidFeatures{
 			Context: simulator.ObservableContext{Device: m.Device, Placement: "banner"},
@@ -31,7 +32,14 @@ func (m ModelQuote) propose(floor auction.Price) (addecision.RTBProposal, error)
 		MaxBidMicroCPM: m.MaxBidMicroCPM,
 		RemainingNano: m.RemainingNano,
 		ShadingBPS: m.ShadingBPS,
-	})
+	}
+	if m.Frozen != nil {
+		if m.Artifact != (predict.RTBCalibratedArtifact{}) {
+			return addecision.RTBProposal{}, ErrConfig
+		}
+		return addecision.ProposeFrozenRTB(*m.Frozen, c)
+	}
+	return addecision.ProposeRTB(m.Artifact, c)
 }
 
 func (m ModelQuote) quote(r demand.Request) (addecision.RTBProposal, *demand.Quote, error) {
