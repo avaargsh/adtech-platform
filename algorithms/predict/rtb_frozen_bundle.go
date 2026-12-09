@@ -38,7 +38,51 @@ func (b FrozenRTBBundle) validate() error {
 		}
 		seen[source.SHA256] = true
 	}
+	for _, scenario := range b.Gate.Selection {
+		for _, task := range []GateTaskMetrics{scenario.Identity, scenario.Platt, scenario.Isotonic} {
+			for _, metric := range gateTasks(task) {
+				if !validFrozenMetric(metric) {
+					return fmt.Errorf("invalid frozen RTB selection metric")
+				}
+			}
+		}
+	}
 	return nil
+}
+
+// validFrozenMetric checks the numeric domain and calibration-bin coverage
+// of the existing metric contract. It is not a proof of dataset authenticity.
+func validFrozenMetric(m Metrics) bool {
+	inRange := func(v, lo, hi float64) bool {
+		return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= lo && v <= hi
+	}
+	const tolerance = 1e-12
+	if m.N < 1 || !inRange(m.AUC, 0, 1) ||
+		!inRange(m.LogLoss, 0, 35) || !inRange(m.Brier, 0, 1+tolerance) ||
+		!inRange(m.Calibration.ECE, 0, 1+tolerance) ||
+		m.Calibration.BinCount != 10 || len(m.Calibration.Bins) == 0 ||
+		len(m.Calibration.Bins) > m.Calibration.BinCount {
+		return false
+	}
+	total, previous := 0, -1
+	ece := 0.0
+	for _, bin := range m.Calibration.Bins {
+		if bin.Index <= previous || bin.Index >= m.Calibration.BinCount ||
+			bin.N <= 0 || bin.N > m.N-total ||
+			!inRange(bin.MeanPrediction, 0, 1+tolerance) ||
+			!inRange(bin.ObservedRate, 0, 1) {
+			return false
+		}
+		lo := float64(bin.Index) / float64(m.Calibration.BinCount)
+		hi := float64(bin.Index+1) / float64(m.Calibration.BinCount)
+		if !inRange(bin.MeanPrediction, lo-tolerance, hi+tolerance) {
+			return false
+		}
+		total += bin.N
+		previous = bin.Index
+		ece += float64(bin.N) / float64(m.N) * math.Abs(bin.MeanPrediction-bin.ObservedRate)
+	}
+	return total == m.N && math.Abs(ece-m.Calibration.ECE) <= tolerance
 }
 
 // FitFrozenRTBBundle only fits and selects on disjoint synthetic seeds.
