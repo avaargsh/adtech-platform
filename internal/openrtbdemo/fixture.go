@@ -113,6 +113,10 @@ func New(c Config) (*Fixture,error) {
 		if s.Model!=nil {
 			modelCount++
 			m:=*s.Model
+			if m.Frozen!=nil {
+				frozen:=*m.Frozen
+				m.Frozen=&frozen
+			}
 			if c.Currency!="USD" || !validID(m.BidID) { return nil,ErrConfig }
 			if _,err:=m.propose(0); err!=nil { return nil,ErrConfig }
 			s.Model=&m
