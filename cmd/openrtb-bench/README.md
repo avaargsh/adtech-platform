@@ -73,3 +73,30 @@ The original fixed-only command is unchanged if -artifact is absent.
 CI runs small serial and concurrent pairs and rejects tampered and legacy
 artifacts. Actual numeric measurements are available only after CI executes.
 No production or commercial performance claim.
+
+## Frozen scorer comparison (AD-ML-004c)
+
+```sh
+go run ./cmd/openrtb-model-demo export-frozen > bundle.json
+go run ./cmd/openrtb-bench -frozen-bundle bundle.json -pairs 2 -requests 1000 -warmup 100 -workers 1 -admission 1 -dsps 3 -slots 3
+go run ./cmd/openrtb-bench -frozen-bundle bundle.json -pairs 2 -requests 1000 -warmup 100 -workers 8 -admission 8 -dsps 3 -slots 24
+```
+
+The existing auction fixture and measurement harness compare the original
+Platt path with the selected immutable scorer using the same model artifact
+from one validated bundle. Each DSP must produce the same quote in both
+paths before timing begins. Fresh fixtures use identical caps, synthetic
+budget snapshots, inputs, slots, admission and deadlines; order alternates.
+Bundle loading, construction and warmup are excluded from measured phases.
+A pair is comparable only when all requests produce expected candidates
+without timeout. Each report contains gate/model/calibration identities,
+method labels, same_calibration, QPS, outcome counts and latency percentiles.
+
+When same_calibration is false, the experiment compares complete bid paths,
+not the isolated effect of moving fingerprint checks out of the hot path.
+The gate is never overridden to manufacture same-method results. This
+measures non-billable in-process synthetic auctions, not HTTP service
+capacity, model quality uplift or financial outcomes. Do not impose an
+unstable timing threshold in CI; correctness and comparable workloads are
+the acceptance criteria. Existing fixed and artifact benchmark modes
+remain supported; mixing artifact and frozen-bundle flags is rejected.
