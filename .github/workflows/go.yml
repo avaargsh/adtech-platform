@@ -221,6 +221,56 @@ jobs:
           done
           if "$work/model-demo" run -artifact "$work/bundle.json" -sample > "$work/rejected.json"; then exit 1; fi
           test ! -s "$work/rejected.json"
+      - name: Verify paired Platt and frozen scorer benchmark
+        shell: bash
+        run: |
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          go build -o "$work/bench" ./cmd/openrtb-bench
+          go build -o "$work/model-demo" ./cmd/openrtb-model-demo
+          "$work/model-demo" export-frozen > "$work/bundle.json"
+          "$work/bench" -frozen-bundle "$work/bundle.json" -pairs 2 -requests 1000 -warmup 100 -workers 1 -admission 1 -dsps 3 -slots 3 > "$work/serial.json"
+          "$work/bench" -frozen-bundle "$work/bundle.json" -pairs 2 -requests 1000 -warmup 100 -workers 8 -admission 8 -dsps 3 -slots 24 > "$work/concurrent.json"
+          python3 - "$work" <<'PY'
+          import json, math, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          bundle = json.loads((root / "bundle.json").read_text())
+          a, g = bundle["artifact"], bundle["gate"]
+          keys = ["candidate", "no_fill", "busy", "context_error", "request_error", "other_error"]
+          for name, workers, slots in [("serial",1,3), ("concurrent",8,24)]:
+              r = json.loads((root / (name + ".json")).read_text())
+              assert r["version"] == "synthetic-paired-frozen-benchmark/v1"
+              assert r["model_sha256"] == a["model_sha256"] and r["calibration_sha256"] == a["calibration_sha256"]
+              assert r["gate_sha256"] == g["gate_sha256"] and r["feature_schema"] == a["feature_schema"]
+              assert r["baseline_method"] == "platt" and r["frozen_method"] == g["selected"]
+              assert r["same_calibration"] == (g["selected"] == "platt")
+              assert r["device"] == "mobile" and r["floor_micro_cpm"] == 1000000
+              assert r["expected_winner_adapter_id"] == "dsp-02" and r["expected_winner_price_micro_cpm"] == 1000002
+              assert [p["first"] for p in r["pairs"]] == ["platt", "frozen"]
+              for p in r["pairs"]:
+                  assert p["comparable"] and p["platt"]["config"] == p["frozen"]["config"]
+                  for mode in ("platt", "frozen"):
+                      b = p[mode]
+                      assert b["scope"] == "in_process_synthetic" and b["non_billable"]
+                      c = b["config"]
+                      assert (c["workers"], c["admission"], c["slots"], c["dsps"], c["warmup"]) == (workers, workers, slots, 3, 100)
+                      assert b["attempts"] == b["candidate"]["count"] == sum(b[k]["count"] for k in keys) == c["requests"] == 1000
+                      assert b["timed_out"] == 0 and b["elapsed_ns"] > 0
+                      assert math.isclose(b["accepted_qps"], 1000e9 / b["elapsed_ns"])
+                      assert math.isclose(b["offered_qps"], b["accepted_qps"])
+                      l = b["candidate"]["latency"]
+                      assert 0 <= l["p50_ns"] <= l["p95_ns"] <= l["p99_ns"]
+              print("frozen-paired", name, json.dumps(r, sort_keys=True))
+          bundle["gate"]["gate_sha256"] = "invalid"
+          (root / "tampered.json").write_text(json.dumps(bundle, separators=(",", ":")))
+          PY
+          "$work/model-demo" export > "$work/base.json"
+          for file in tampered base; do
+            if "$work/bench" -frozen-bundle "$work/$file.json" -requests 10 > "$work/rejected.json"; then exit 1; fi
+            test ! -s "$work/rejected.json"
+          done
+          if "$work/bench" -artifact "$work/base.json" -frozen-bundle "$work/bundle.json" -requests 10 > "$work/rejected.json"; then exit 1; fi
+          test ! -s "$work/rejected.json"
       - name: Fuzz bounded OpenRTB normalization
         run: go test ./internal/adapters/openrtb -run '^$' -fuzz '^FuzzNormalize$' -fuzztime 10s -parallel 2
       - name: Fuzz bounded OpenRTB response

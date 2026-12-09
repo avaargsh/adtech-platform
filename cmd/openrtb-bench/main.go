@@ -27,15 +27,22 @@ func main() {
 	flag.IntVar(&c.DeadlineMS, "deadline-ms", 30000, "overall deadline in milliseconds")
 	flag.BoolVar(&c.NoBid, "no-bid", false, "all DSPs return no-bid")
 	artifact := flag.String("artifact", "", "local canonical RTB artifact for paired mode")
-	pairs := flag.Int("pairs", 2, "alternating pairs (1..4) in artifact mode")
+	bundle := flag.String("frozen-bundle", "", "local canonical frozen bundle for Platt/frozen comparison")
+	pairs := flag.Int("pairs", 2, "alternating pairs (1..4) in model comparison mode")
 	flag.Parse()
-	if flag.NArg() != 0 {
+	if flag.NArg() != 0 || (*artifact != "" && *bundle != "") {
 		fmt.Fprintln(os.Stderr, "unexpected arguments")
 		os.Exit(2)
 	}
 	var report any
 	var err error
-	if *artifact == "" {
+	if *bundle != "" {
+		var raw []byte
+		raw, err = readBoundedFile(*bundle, predict.MaxFrozenRTBBundleBytes)
+		if err == nil {
+			report, err = openrtbbench.RunFrozenPaired(context.Background(), c, raw, *pairs)
+		}
+	} else if *artifact == "" {
 		report, err = openrtbbench.Run(context.Background(), c)
 	} else {
 		var raw []byte
@@ -54,11 +61,15 @@ func main() {
 }
 
 func readArtifact(path string) ([]byte, error) {
+	return readBoundedFile(path, predict.MaxCalibratedArtifactBytes)
+}
+
+func readBoundedFile(path string, limit int64) ([]byte, error) {
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Size() > predict.MaxCalibratedArtifactBytes {
+	if !info.Mode().IsRegular() || info.Size() > limit {
 		return nil, fmt.Errorf("invalid artifact file")
 	}
 	f, err := os.Open(path)
@@ -66,5 +77,5 @@ func readArtifact(path string) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
-	return io.ReadAll(io.LimitReader(f, predict.MaxCalibratedArtifactBytes+1))
+	return io.ReadAll(io.LimitReader(f, limit+1))
 }
