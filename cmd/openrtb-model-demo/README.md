@@ -36,3 +36,34 @@ invalid-feature inputs. Actual numeric results are available only after
 execution. This is the Platt baseline, not a selected calibration gate,
 production deployment, financial authorization or throughput benchmark.
 The existing fixed-price openrtb-demo remains unchanged.
+
+## Frozen selection gate mode (AD-ML-004b)
+
+```sh
+go run ./cmd/openrtb-model-demo export-frozen > bundle.json
+go run ./cmd/openrtb-model-demo run-frozen -artifact bundle.json -sample
+go run ./cmd/openrtb-model-demo run-frozen -artifact bundle.json -sample -fixed-bid-micro-cpm 3000000
+```
+
+The explicit frozen export uses the same bounded synthetic training and
+calibration seeds as the base export, plus independent selection seeds
+701 and 702. It reuses the existing offline conservative selection gate.
+The bundle is loaded and validated before fixture admission, and the
+immutable scorer is snapshotted into the model DSP. No selection, fitting
+or artifact fingerprint recomputation occurs during a frozen bid.
+
+The existing proposal/response codec and evidence recorder are reused.
+Frozen proposals add `gate_sha256` and `calibration_method`; base Platt
+proposals omit both. The calibration SHA256 identifies the underlying
+artifact's Platt calibration, not necessarily the method selected by the
+gate. The gate digest binds the selected method and its maps. Raw and
+selected probabilities are recorded, with calibrated=false for identity.
+Bid policy consumes the exact conservative basis points emitted by the
+scorer. No independent decision recomputation for evidence.
+
+The run and run-frozen modes reject each other's artifact formats; neither
+falls back on invalid inputs. All existing fixed and Platt CLI semantics
+remain unchanged. This is synthetic, non-billable evidence, not activation
+authorization. The actual selected method, results and performance are
+not claimed until tests run; paired frozen scorer performance is a later
+separate experiment.
