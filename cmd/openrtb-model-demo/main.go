@@ -22,7 +22,7 @@ import (
 const sample = `{"id":"auction-1","test":1,"at":1,"imp":[{"id":"imp-1","banner":{"w":300,"h":250},"bidfloor":1}],"tmax":1000}`
 
 func run(ctx context.Context,args []string,artifactInput io.Reader,out io.Writer) error {
-	if len(args)==0 {return errors.New("expected export, export-frozen, run or run-frozen")}
+	if len(args)==0 {return errors.New("expected export, export-frozen, run, run-frozen or budget-frozen")}
 	switch args[0] {
 	case "export", "export-frozen":
 		if len(args)!=1 {return errors.New("export takes no arguments")}
@@ -46,6 +46,8 @@ func run(ctx context.Context,args []string,artifactInput io.Reader,out io.Writer
 		if err:=ctx.Err();err!=nil {return err}
 		_,err:=out.Write(append(raw,'\n'))
 		return err
+	case "budget-frozen":
+		return runFrozenBudget(ctx,args[1:],artifactInput,out)
 	case "run", "run-frozen":
 		fs:=flag.NewFlagSet("run",flag.ContinueOnError)
 		fs.SetOutput(io.Discard)
@@ -99,7 +101,7 @@ func run(ctx context.Context,args []string,artifactInput io.Reader,out io.Writer
 		if err!=nil {return err}
 		return json.NewEncoder(out).Encode(e)
 	default:
-		return errors.New("expected export, export-frozen, run or run-frozen")
+		return errors.New("expected export, export-frozen, run, run-frozen or budget-frozen")
 	}
 }
 

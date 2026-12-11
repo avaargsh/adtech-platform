@@ -271,6 +271,86 @@ jobs:
           done
           if "$work/bench" -artifact "$work/base.json" -frozen-bundle "$work/bundle.json" -requests 10 > "$work/rejected.json"; then exit 1; fi
           test ! -s "$work/rejected.json"
+      - name: Verify frozen model budget replay and stress
+        shell: bash
+        run: |
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          go build -o "$work/model-demo" ./cmd/openrtb-model-demo
+          "$work/model-demo" export-frozen > "$work/bundle.json"
+          "$work/model-demo" budget-frozen -artifact "$work/bundle.json" > "$work/budget.json"
+          "$work/model-demo" budget-frozen -artifact "$work/bundle.json" > "$work/replay.json"
+          cmp "$work/budget.json" "$work/replay.json"
+          "$work/model-demo" budget-frozen -artifact "$work/bundle.json" -evaluation-seed 802 > "$work/holdout.json"
+          "$work/model-demo" budget-frozen -artifact "$work/bundle.json" -stress > "$work/stress.json"
+          python3 - "$work" <<'PY'
+          import json, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          bundle = json.loads((root / "bundle.json").read_text())
+          b = json.loads((root / "budget.json").read_text())
+          h = json.loads((root / "holdout.json").read_text())
+          s = json.loads((root / "stress.json").read_text())
+          a, g = bundle["artifact"], bundle["gate"]
+          def check(result, budget):
+              summary = result["summary"]
+              assert 0 <= summary["spend_nano"] <= budget
+              assert summary["spend_nano"] + summary["remaining_nano"] == budget
+              assert result["quarter_spend_nano"] <= budget // 4
+              return summary
+          def feedback(e, budget, requests):
+              summary = check(e["result"], budget)
+              trace = e["trace"]
+              assert trace and trace[-1]["completed_requests"] == requests
+              assert trace[-1]["target_nano"] == budget and trace[-1]["spent_nano"] == summary["spend_nano"]
+              prev = 0
+              for point in trace:
+                  assert prev <= point["spent_nano"] <= point["target_nano"]
+                  prev = point["spent_nano"]
+              return {"summary": summary, "utilization_bps": e["budget_utilization_bps"], "weight_changes": e["weight_changes"], "max_weight_step_bps": e["max_weight_step_bps"]}
+          for name, r, seed in [("ordinary", b, 801), ("holdout", h, 802), ("stress", s, 801)]:
+              assert r["version"] == "rtb-frozen-budget-replay/v1" and r["non_billable"]
+              assert r["model_sha256"] == a["model_sha256"] and r["calibration_sha256"] == a["calibration_sha256"]
+              assert r["gate_sha256"] == g["gate_sha256"] and r["method"] == g["selected"]
+              d, c = r["decision"], r["config"]
+              budget, requests = c["budget_nano"], c["requests"]
+              assert d["training"]["seed"] == a["training"]["seed"] and d["validation"]["seed"] == 703 and d["evaluation"]["seed"] == seed
+              assert len(d["validation_candidates"]) == 12 and len(d["conditional_market"]) == 24
+              check(d["selected_evaluation"], budget)
+              metrics = {k: feedback(d[k]["evaluation"], budget, requests) for k in ("feedback","stability","dual")}
+              for k in ("stability","dual"):
+                  cfg = d[k]["selected_config"]
+                  assert metrics[k]["max_weight_step_bps"] <= cfg["max_step_bps"]
+                  assert metrics[k]["weight_changes"] <= (requests-1) // cfg["update_interval_requests"]
+              print("frozen-budget", name, json.dumps({"method":r["method"],"model_sha256":r["model_sha256"],"gate_sha256":r["gate_sha256"],"market_sha256":d["conditional_market_sha256"],"policy_seed":703,"evaluation_seed":seed,"budget_nano":budget,"requests":requests,"selected_cost_weight_bps":d["selected_cost_weight_bps"],"selected_gain":d["feedback"]["selected_gain"],"stable_config":d["stability"]["selected_config"],"dual_config":d["dual"]["selected_config"],"weighted":d["selected_evaluation"]["summary"],"controllers":metrics},sort_keys=True))
+          x, y, z = b["decision"], h["decision"], s["decision"]
+          assert x["evaluation"]["scenario_sha256"] != y["evaluation"]["scenario_sha256"]
+          for key in ("conditional_market_sha256","conditional_market","validation_candidates","selected_cost_weight_bps","selected_validation"):
+              assert x[key] == y[key] == z[key]
+          for name, key in [("feedback","selected_gain"),("stability","selected_config"),("dual","selected_config")]:
+              for field in (key,"validation_candidates","selected_validation"):
+                  assert x[name][field] == y[name][field] == z[name][field]
+          assert "stress" not in x and "stress" not in y
+          stress = z.pop("stress")
+          assert z == x and len(stress["cases"]) == 5
+          for case in stress["cases"]:
+              budget = b["config"]["budget_nano"]
+              requests = b["config"]["requests"]
+              check(case["fixed"], budget)
+              p = feedback(case["proportional"]["feedback"], budget, requests)
+              q = feedback(case["bounded"]["feedback"], budget, requests)
+              print("frozen-budget-stress", case["spec"]["name"], json.dumps({"fixed":case["fixed"]["summary"],"proportional":p,"bounded":q},sort_keys=True))
+          bundle["gate"]["gate_sha256"] = "invalid"
+          (root / "tampered.json").write_text(json.dumps(bundle,separators=(",",":")))
+          PY
+          "$work/model-demo" export > "$work/base.json"
+          for file in tampered base; do
+            if "$work/model-demo" budget-frozen -artifact "$work/$file.json" > "$work/rejected.json"; then exit 1; fi
+            test ! -s "$work/rejected.json"
+          done
+          for seed in 42 101 701 702 801; do
+            if "$work/model-demo" budget-frozen -artifact "$work/bundle.json" -policy-seed "$seed" > "$work/rejected.json"; then exit 1; fi
+            test ! -s "$work/rejected.json"
+          done
       - name: Fuzz bounded OpenRTB normalization
         run: go test ./internal/adapters/openrtb -run '^$' -fuzz '^FuzzNormalize$' -fuzztime 10s -parallel 2
       - name: Fuzz bounded OpenRTB response
