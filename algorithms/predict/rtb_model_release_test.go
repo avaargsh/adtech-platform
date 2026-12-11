@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"testing"
+
+	"github.com/avaargsh/adtech-platform/algorithms/simulator"
 )
 
 func TestFrozenReleaseEvidence(t *testing.T) {
@@ -82,5 +84,26 @@ func TestFrozenReleaseEvidence(t *testing.T) {
 	replay, marshalErr := json.Marshal(again)
 	if err != nil || marshalErr != nil || !bytes.Equal(canonical, replay) {
 		t.Fatal("nondeterministic manifest", err, marshalErr)
+	}
+}
+
+func TestFrozenReleaseCheckFailsClosed(t *testing.T) {
+	positive, zero, negative := 1, 0, -1
+	for _, tc := range []struct {
+		name string
+		comparison simulator.SpendComparison
+		extra bool
+		want bool
+	}{
+		{"positive", simulator.SpendComparison{Comparable: true, ConversionDelta: &positive}, true, true},
+		{"equal", simulator.SpendComparison{Comparable: true, ConversionDelta: &zero}, true, true},
+		{"regression", simulator.SpendComparison{Comparable: true, ConversionDelta: &negative}, true, false},
+		{"missing delta", simulator.SpendComparison{Comparable: true}, true, false},
+		{"unmatched spend", simulator.SpendComparison{ConversionDelta: &positive}, true, false},
+		{"failed assessment", simulator.SpendComparison{Comparable: true, ConversionDelta: &positive}, false, false},
+	} {
+		if got := frozenReleaseCheck(tc.name, tc.comparison, tc.extra); got.Passed != tc.want {
+			t.Fatal(tc.name, got)
+		}
 	}
 }
