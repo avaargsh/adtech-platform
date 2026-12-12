@@ -339,6 +339,58 @@ jobs:
               p = feedback(case["proportional"]["feedback"], budget, requests)
               q = feedback(case["bounded"]["feedback"], budget, requests)
               print("frozen-budget-stress", case["spec"]["name"], json.dumps({"fixed":case["fixed"]["summary"],"proportional":p,"bounded":q},sort_keys=True))
+              # Diagnose the existing frozen policies without changing selection or release gates.
+              def diagnostic(e):
+                  metrics = feedback(e, budget, requests)
+                  trace = e["trace"]
+                  metrics.update({
+                      "min_weight_bps": e["min_weight_bps"],
+                      "max_weight_bps": e["max_weight_bps"],
+                      "floor_weight_requests": e["floor_weight_requests"],
+                      "max_prefix_deficit_nano": e["max_prefix_deficit_nano"],
+                      "phase_checkpoints": [t for t in trace if t["completed_requests"] in (0, requests // 2, requests)],
+                  })
+                  assert len(metrics["phase_checkpoints"]) == 3
+                  return metrics
+              def delayed(e):
+                  metrics = diagnostic(e["feedback"])
+                  trace, observed = e["feedback"]["trace"], e["observation_trace"]
+                  delay = case["spec"]["feedback_delay_requests"]
+                  assert len(trace) == len(observed)
+                  for actual, obs in zip(trace, observed):
+                      assert obs["completed_requests"] == actual["completed_requests"]
+                      assert obs["observed_through_requests"] == max(0, actual["completed_requests"] - delay)
+                      assert 0 <= obs["observed_spend_nano"] <= obs["observed_target_nano"] <= actual["target_nano"]
+                      assert obs["observed_spend_nano"] <= actual["spent_nano"]
+                      if not delay:
+                          assert obs["observed_spend_nano"] == actual["spent_nano"]
+                          assert obs["observed_target_nano"] == actual["target_nano"]
+                  assert e["terminal_unobserved_spend_nano"] == trace[-1]["spent_nano"] - observed[-1]["observed_spend_nano"]
+                  assert 0 <= e["terminal_unobserved_spend_nano"] <= e["max_unobserved_spend_nano"] <= budget
+                  metrics.update({
+                      "max_unobserved_spend_nano": e["max_unobserved_spend_nano"],
+                      "terminal_unobserved_spend_nano": e["terminal_unobserved_spend_nano"],
+                      "observation_phase_checkpoints": [t for t in observed if t["completed_requests"] in (0, requests // 2, requests)],
+                  })
+                  return metrics
+              fixed = case["fixed"]["summary"]
+              market, censored = case["market_drift"], case["censored_market"]
+              report = {
+                  "scenario_sha256": case["scenario_sha256"],
+                  "spec": case["spec"],
+                  "fixed": fixed,
+                  "fixed_utilization_bps": fixed["spend_nano"] * 10000 // budget,
+                  "proportional": delayed(case["proportional"]),
+                  "bounded": delayed(case["bounded"]),
+                  "bounded_vs_fixed": case["bounded_vs_fixed"],
+                  "bounded_vs_proportional": case["bounded_vs_proportional"],
+                  "full_information_market": {"source": market["observation_source"], "metrics": diagnostic(market["adaptive"]), "vs_frozen": market["adaptive_vs_frozen"]},
+                  "censored_market": {"source": censored["observation_source"], "training_source": censored["training_source"], "metrics": diagnostic(censored["adaptive"]), "vs_frozen": censored["vs_frozen"], "vs_full_information": censored["vs_full_information"]},
+              }
+              if case["spec"]["feedback_delay_requests"]:
+                  aligned = case["delay_compensation"]
+                  report["delay_aligned"] = {"metrics": delayed(aligned["aligned"]), "assessment": aligned["assessment"], "vs_delayed": aligned["aligned_vs_delayed"], "vs_zero_lag": aligned["aligned_vs_zero_lag"]}
+              print("frozen-pacing-diagnostic", case["spec"]["name"], json.dumps(report, sort_keys=True))
           bundle["gate"]["gate_sha256"] = "invalid"
           (root / "tampered.json").write_text(json.dumps(bundle,separators=(",",":")))
           PY
