@@ -403,6 +403,10 @@ jobs:
           reject release-verify "${common[@]}" -manifest "$work/manifest.json" -expected-id wrong
           reject release-verify "${common[@]}" -manifest "$work/manifest.json" -expected-id "$identity" -artifact "$work/changed-bundle.json"
           reject release-verify "${common[@]}" -manifest "$work/tampered-manifest.json" -expected-id "$identity"
+          # A checksum of modified bytes verifies integrity, not the review decision.
+          tampered_identity="$(sha256sum "$work/tampered-manifest.json" | cut -d' ' -f1)"
+          reject release-verify "${common[@]}" -manifest "$work/tampered-manifest.json" -expected-id "$tampered_identity" 2> "$work/tampered.err"
+          grep -Fxq "release manifest does not match verified evidence" "$work/tampered.err"
       - name: Fuzz bounded OpenRTB normalization
         run: go test ./internal/adapters/openrtb -run '^$' -fuzz '^FuzzNormalize$' -fuzztime 10s -parallel 2
       - name: Fuzz bounded OpenRTB response
