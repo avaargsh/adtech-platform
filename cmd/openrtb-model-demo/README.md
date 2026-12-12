@@ -100,3 +100,39 @@ integration, real ad traffic or commercial uplift claim. Digests are
 consistency checks, not signatures. Execution is bounded offline research;
 context cancellation is checked before and after the existing synchronous
 simulation, not during every inner loop.
+
+## Offline release evidence (AD-ML-006b)
+
+Use the existing frozen bundle and complete stress replay:
+
+```sh
+go run ./cmd/openrtb-model-demo export-frozen > bundle.json
+go run ./cmd/openrtb-model-demo budget-frozen -artifact bundle.json -stress > evidence.json
+go run ./cmd/openrtb-model-demo release-compile \
+  -artifact bundle.json -evidence evidence.json \
+  -policy rtb-stability-review/v1 -policy-seed 703 -evaluation-seed 801 > manifest.json
+sha256sum manifest.json
+```
+
+The compiler emits canonical JSON without a trailing newline. Keep the
+exact original bundle, report and manifest bytes. An independent reviewer
+must retain the expected digest and policy in trusted external metadata;
+a digest computed only from an untrusted received manifest is not approval.
+
+```sh
+go run ./cmd/openrtb-model-demo release-verify \
+  -artifact bundle.json -evidence evidence.json \
+  -policy rtb-stability-review/v1 -policy-seed 703 -evaluation-seed 801 \
+  -manifest manifest.json -expected-id "$EXPECTED_RELEASE_SHA256" > verified.json
+cmp manifest.json verified.json
+```
+
+The policy version and both seeds are mandatory and are never inferred
+from the manifest. Inputs are bounded regular local files. Successful
+verification emits the exact canonical manifest, including HOLD when the
+review checks fail; a zero process exit status is evidence validity, not
+review eligibility, authorization or activation. Invalid inputs return a
+nonzero exit and no manifest. The CLI uses the existing fixed synthetic
+export configuration and bounded synchronous replay. No live traffic,
+database writes, registry mutation, automatic promotion or rollback.
+The proposed policy itself still requires business review.

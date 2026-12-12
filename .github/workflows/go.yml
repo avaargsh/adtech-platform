@@ -351,6 +351,62 @@ jobs:
             if "$work/model-demo" budget-frozen -artifact "$work/bundle.json" -policy-seed "$seed" > "$work/rejected.json"; then exit 1; fi
             test ! -s "$work/rejected.json"
           done
+      - name: Verify offline frozen model release compile and restore
+        shell: bash
+        run: |
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          go build -o "$work/model-demo" ./cmd/openrtb-model-demo
+          "$work/model-demo" export-frozen > "$work/bundle.json"
+          "$work/model-demo" budget-frozen -artifact "$work/bundle.json" -stress > "$work/evidence.json"
+          common=(-artifact "$work/bundle.json" -evidence "$work/evidence.json" -policy rtb-stability-review/v1 -policy-seed 703 -evaluation-seed 801)
+          "$work/model-demo" release-compile "${common[@]}" > "$work/manifest.json"
+          "$work/model-demo" release-compile "${common[@]}" > "$work/replay.json"
+          cmp "$work/manifest.json" "$work/replay.json"
+          identity="$(sha256sum "$work/manifest.json" | cut -d' ' -f1)"
+          "$work/model-demo" release-verify "${common[@]}" -manifest "$work/manifest.json" -expected-id "$identity" > "$work/restored.json"
+          cmp "$work/manifest.json" "$work/restored.json"
+          python3 - "$work" "$identity" <<'PY'
+          import hashlib, json, pathlib, sys
+          root, identity = pathlib.Path(sys.argv[1]), sys.argv[2]
+          def digest(name):
+              return hashlib.sha256((root / name).read_bytes()).hexdigest()
+          m = json.loads((root / "manifest.json").read_bytes())
+          b = json.loads((root / "bundle.json").read_bytes())
+          e = json.loads((root / "evidence.json").read_bytes())
+          assert digest("manifest.json") == identity
+          assert m["version"] == "rtb-frozen-model-release/v1" and m["non_billable"] and m["status"] == "HOLD"
+          assert m["bundle_sha256"] == digest("bundle.json") and m["evidence_sha256"] == digest("evidence.json")
+          assert m["model_sha256"] == b["artifact"]["model_sha256"] and m["calibration_sha256"] == b["artifact"]["calibration_sha256"]
+          assert m["gate_sha256"] == b["gate"]["gate_sha256"] and m["method"] == b["gate"]["selected"]
+          assert m["policy"]["version"] == "rtb-stability-review/v1" and m["policy"]["config"] == e["config"]
+          assert m["policy"]["policy_seed"] == 703 and m["policy"]["evaluation_seed"] == 801
+          assert len(m["checks"]) == 6 and any(not c["passed"] for c in m["checks"])
+          assert m["checks"][0]["comparison"] == e["decision"]["stability"]["spend_comparison_to_feedback"]
+          for check, case in zip(m["checks"][1:], e["decision"]["stress"]["cases"]):
+              assert check["name"] == case["spec"]["name"] and check["comparison"] == case["bounded_vs_fixed"]
+          print("frozen-release", identity, json.dumps(m, sort_keys=True))
+          (root / "changed-bundle.json").write_bytes((root / "bundle.json").read_bytes() + b"\n")
+          e["decision"]["stress"]["cases"][0]["bounded"]["feedback"]["result"]["summary"]["conversions"] += 1
+          (root / "tampered-evidence.json").write_text(json.dumps(e, separators=(",", ":")))
+          m["status"] = "ELIGIBLE_FOR_REVIEW"
+          (root / "tampered-manifest.json").write_text(json.dumps(m, separators=(",", ":")))
+          PY
+          reject() {
+            if "$work/model-demo" "$@" > "$work/rejected.json"; then exit 1; fi
+            test ! -s "$work/rejected.json"
+          }
+          reject release-compile -artifact "$work/bundle.json" -evidence "$work/evidence.json"
+          reject release-compile "${common[@]}" -evaluation-seed 703
+          reject release-compile "${common[@]}" -evidence "$work/tampered-evidence.json"
+          reject release-verify "${common[@]}" -manifest "$work/manifest.json"
+          reject release-verify "${common[@]}" -manifest "$work/manifest.json" -expected-id wrong
+          reject release-verify "${common[@]}" -manifest "$work/manifest.json" -expected-id "$identity" -artifact "$work/changed-bundle.json"
+          reject release-verify "${common[@]}" -manifest "$work/tampered-manifest.json" -expected-id "$identity"
+          # A checksum of modified bytes verifies integrity, not the review decision.
+          tampered_identity="$(sha256sum "$work/tampered-manifest.json" | cut -d' ' -f1)"
+          reject release-verify "${common[@]}" -manifest "$work/tampered-manifest.json" -expected-id "$tampered_identity" 2> "$work/tampered.err"
+          grep -Fxq "release manifest does not match verified evidence" "$work/tampered.err"
       - name: Fuzz bounded OpenRTB normalization
         run: go test ./internal/adapters/openrtb -run '^$' -fuzz '^FuzzNormalize$' -fuzztime 10s -parallel 2
       - name: Fuzz bounded OpenRTB response
