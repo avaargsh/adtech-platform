@@ -26,7 +26,13 @@ def diagnose(case, requests):
     start = integer(spec['market_shock_start'], 0, requests)
     end = integer(spec['market_shock_end_exclusive'], start, requests)
     multiplier = integer(spec['market_multiplier_bps'], 10000, 20000)
-    trace = market['trace'] or []
+    trace = market['trace']
+    # Go serializes a nil observation slice as null. Other falsy JSON
+    # values are corrupt evidence, not an empty trace.
+    if trace is None:
+        trace = []
+    if not isinstance(trace, list) or any(not isinstance(p, dict) for p in trace):
+        raise ValueError('invalid observation trace')
     expected = list(range(((window + delay + interval - 1) // interval) * interval, requests, interval))
     if [p['completed_requests'] for p in trace] != expected:
         raise ValueError('incomplete or unordered checkpoints')
