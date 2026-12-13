@@ -350,7 +350,7 @@ jobs:
                       "max_prefix_deficit_nano": e["max_prefix_deficit_nano"],
                       "phase_checkpoints": [t for t in trace if t["completed_requests"] in (0, requests // 2, requests)],
                   })
-                  assert len(metrics["phase_checkpoints"]) == 3
+                  assert [t["completed_requests"] for t in metrics["phase_checkpoints"]] == [0, requests // 2, requests]
                   return metrics
               def delayed(e):
                   metrics = diagnostic(e["feedback"])
@@ -359,7 +359,11 @@ jobs:
                   assert len(trace) == len(observed)
                   for actual, obs in zip(trace, observed):
                       assert obs["completed_requests"] == actual["completed_requests"]
-                      assert obs["observed_through_requests"] == max(0, actual["completed_requests"] - delay)
+                      through = max(0, actual["completed_requests"] - delay)
+                      assert obs["observed_through_requests"] == through
+                      assert obs["observed_target_nano"] == budget * through // requests, (
+                          case["spec"]["name"], actual["completed_requests"], "observed target does not match the reported prefix"
+                      )
                       assert 0 <= obs["observed_spend_nano"] <= obs["observed_target_nano"] <= actual["target_nano"]
                       assert obs["observed_spend_nano"] <= actual["spent_nano"]
                       if not delay:
