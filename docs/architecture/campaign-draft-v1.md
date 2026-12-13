@@ -172,6 +172,35 @@ same database. It grants no projection/worker/activation/financial
 authority. Account compatibility remains rechecked in the existing
 source installation transaction when that separate operation is executed.
 
+## Compile the supported synthetic runtime offline
+
+Use the exact compiled Campaign envelope as input and provide all seven
+runtime settings explicitly (one single-hyphen flag/value pair per setting):
+
+```sh
+go run ./cmd/adtech-campaign-compile-runtime \
+  -endpoint http://127.0.0.1:8080/bid \
+  -key-id producer -credential-revision rev1 \
+  -admission 8 -fanout 2 -demand-timeout 100ms -db-timeout 1s \
+  < compiled-campaign.json > compiled-runtime.json
+```
+
+This is a read-only authoring command with no database connection or network
+operation. It reuses the existing campaign artifact restoration and
+`configsnapshot.CompileRuntime` implementation. The output contains
+`tenant_id`, `snapshot_version`, `runtime_version` and the exact canonical
+`runtime_manifest` object. Keep the source compiled Campaign artifact too.
+Do not reserialize the canonical nested object when subsequently restoring it.
+Only the existing supported single-mock-route runtime and canonical loopback
+HTTP endpoint are accepted. The key ID and credential revision are external
+metadata, never a secret or proof of credential possession.
+
+All seven settings are required; duplicate flags, invalid campaign artifacts
+or unsupported runtime settings fail without a compiled artifact. The command
+does not register or publish configuration, prepare a worker, activate a
+generation, bind a predictive model or change funds. A standalone runtime
+registration command is not delivered by this increment.
+
 ## Reconcile the registered source projection
 
 The desired generation is separate from the registered complete synthetic
