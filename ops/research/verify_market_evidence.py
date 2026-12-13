@@ -55,6 +55,8 @@ def verify(evidence, diagnostics, expected_commit, expected_manifest_sha256):
         raise ValueError("invalid expected commit")
     if not re.fullmatch(r"[0-9a-f]{64}", expected_manifest_sha256):
         raise ValueError("invalid expected manifest digest")
+    if {p.name for p in evidence.iterdir()} != PAYLOADS | {"manifest.json"}:
+        raise ValueError("unexpected or missing evidence files")
     raw_manifest = read(evidence, "manifest.json")
     if digest(raw_manifest) != expected_manifest_sha256:
         raise ValueError("manifest digest mismatch")

@@ -108,3 +108,23 @@ class MarketEvidenceTests(unittest.TestCase):
         self.write_manifest()
         with self.assertRaisesRegex(ValueError, "summary"):
             self.check()
+
+    def test_rejects_unlisted_evidence_directory_entries(self):
+        for kind in ("file", "directory", "symlink"):
+            with self.subTest(kind=kind):
+                extra = self.evidence / "unlisted"
+                if kind == "file":
+                    extra.write_text("{}")
+                elif kind == "directory":
+                    extra.mkdir()
+                else:
+                    extra.symlink_to("rtb.json")
+                try:
+                    with self.assertRaisesRegex(ValueError, "unexpected or missing evidence files"):
+                        self.check()
+                finally:
+                    if kind == "directory":
+                        extra.rmdir()
+                    else:
+                        extra.unlink()
+        self.assertEqual(self.check()["payload_count"], 9)
