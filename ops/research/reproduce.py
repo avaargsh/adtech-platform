@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 import subprocess
 
+from frozen_holdouts import HOLDOUT_SEEDS, POLICY_SEED, validate_holdouts
+
 BASE = ("go", "run", "./cmd/rtb-sim", "-scenario-version", "rtb-sim/v2",
         "-seed", "42", "-requests", "10000")
 REPLAY = BASE + ("-fixed-bid-micro-cpm", "850000", "-budget-nano", "30000000000")
@@ -35,7 +37,11 @@ def collect(root, output, runner=execute):
                 "artifacts": []}
     jobs = (("rtb.json", REPLAY), ("replay.json", REPLAY),
             ("calibration-gate.json", tuple(str(output / "rtb.json") if x == "{source}" else x for x in GATE)),
-            ("budget-feedback.json", BUDGET))
+            ("budget-feedback.json", BUDGET),
+            ("frozen-bundle.json", ("go", "run", "./cmd/openrtb-model-demo", "export-frozen"))) + tuple(
+                (f"frozen-stress-{seed}.json", ("go", "run", "./cmd/openrtb-model-demo", "budget-frozen",
+                 "-artifact", str(output / "frozen-bundle.json"), "-stress", "-policy-seed", str(POLICY_SEED),
+                 "-evaluation-seed", str(seed))) for seed in HOLDOUT_SEEDS)
     for name, command in jobs:
         data = runner(command, root)
         if not isinstance(json.loads(data), dict):
@@ -45,6 +51,15 @@ def collect(root, output, runner=execute):
                                       "sha256": hashlib.sha256(data).hexdigest()})
         if name == "replay.json" and data != (output / "rtb.json").read_bytes():
             raise ValueError("RTB replay is not byte-identical")
+    bundle = json.loads((output / "frozen-bundle.json").read_bytes())
+    sources = [f"frozen-stress-{seed}.json" for seed in HOLDOUT_SEEDS]
+    reports = [json.loads((output / name).read_bytes()) for name in sources]
+    summary = validate_holdouts(bundle, reports)
+    data = (json.dumps(summary, sort_keys=True, indent=2) + "\n").encode("utf-8")
+    (output / "frozen-holdouts.json").write_bytes(data)
+    manifest["artifacts"].append({"file": "frozen-holdouts.json",
+                                  "derived_from": ["frozen-bundle.json"] + sources,
+                                  "sha256": hashlib.sha256(data).hexdigest()})
     if runner(("git", "rev-parse", "HEAD"), root).decode().strip() != commit or runner(("git", "status", "--porcelain"), root).strip():
         raise ValueError("checkout changed during collection")
     temporary = output / "manifest.json.tmp"
