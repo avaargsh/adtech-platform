@@ -55,3 +55,25 @@ summary; unmatched spend has a null conversion delta. These are synthetic resear
 holdouts, not external data or an independently approved release policy. Do not tune
 on these results and then reuse these seeds as an untouched test set. No promotion
 verdict is emitted; the existing release gate is unchanged.
+
+## Market trace diagnostics
+
+After a successful collection, run the read-only diagnostic against each raw
+frozen stress report, writing outputs separately from the original evidence
+bundle (do not change its manifest). For example, with `EVIDENCE` pointing to
+the completed collector directory and `DIAGNOSTICS` to a new directory:
+
+```sh
+mkdir "$DIAGNOSTICS"
+for seed in 811 812 813; do
+  python3 -B ops/research/market_trace.py "$EVIDENCE/frozen-stress-${seed}.json" > "$DIAGNOSTICS/market-trace-${seed}.json" || exit 1
+done
+```
+
+Hosted CI runs the same CLI on the three freshly collected Go stress reports
+and uploads a separate `offline-market-trace-diagnostics` artifact only after
+successful execution. Use the original `offline-research-evidence` artifact
+from the same workflow run for source hashes and commit attribution. First
+exact target hit and final uninterrupted matching suffix are distinct; neither
+proves future convergence, a causal conversion effect, or model eligibility.
+These reports are synthetic diagnostics only, not a release verdict.
