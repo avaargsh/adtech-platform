@@ -42,9 +42,14 @@ def fixtures():
                                      "validation_candidates": [], "selected_cost_weight_bps": 480000,
                                      "selected_validation": {},
                                      "feedback": {"selected_gain": 64, "validation_candidates": [], "selected_validation": {}},
-                                     "stability": {"selected_config": {}, "validation_candidates": [], "selected_validation": {}},
+                                     "stability": {"selected_config": {"gain": 64, "update_interval_requests": 100, "max_step_bps": 50, "deficit_deadband_bps": 10}, "validation_candidates": [], "selected_validation": {}},
                                      "dual": {"selected_config": {}, "validation_candidates": [], "selected_validation": {}},
-                                     "stress": {"cases": cases}}})
+                                     "stress": {"version": "budget-stress/v1",
+                                                "baseline_scenario_sha256": str(seed),
+                                                "frozen_anchor_bps": 480000,
+                                                "frozen_proportional_gain": 64,
+                                                "frozen_bounded_config": {"gain": 64, "update_interval_requests": 100, "max_step_bps": 50, "deficit_deadband_bps": 10},
+                                                "cases": cases}}})
     return bundle, reports
 
 
@@ -136,3 +141,27 @@ class FrozenHoldoutTests(unittest.TestCase):
         self.assertFalse(row["vs_bounded"]["comparable"])
         self.assertTrue(row["vs_frozen_reference"]["comparable"])
         self.assertEqual(row["vs_frozen_reference"]["conversion_delta"], 1)
+
+    def test_rejects_mismatched_frozen_stress_header(self):
+        bundle, reports = fixtures()
+        for field, value in (
+            ("version", "budget-stress/v2"),
+            ("baseline_scenario_sha256", "other"),
+            ("frozen_anchor_bps", 480001),
+            ("frozen_anchor_bps", 480000.0),
+            ("frozen_proportional_gain", 65),
+            ("frozen_bounded_config", {"gain": 64, "update_interval_requests": 100, "max_step_bps": 51, "deficit_deadband_bps": 10}),
+            ("frozen_bounded_config", {"gain": 64.0, "update_interval_requests": 100, "max_step_bps": 50, "deficit_deadband_bps": 10}),
+        ):
+            with self.subTest(field=field, value=value):
+                bad = copy.deepcopy(reports)
+                bad[1]["decision"]["stress"][field] = value
+                with self.assertRaisesRegex(ValueError, "frozen stress header"):
+                    validate_holdouts(bundle, bad)
+        for field in ("version", "baseline_scenario_sha256", "frozen_anchor_bps",
+                      "frozen_proportional_gain", "frozen_bounded_config"):
+            with self.subTest(missing=field):
+                bad = copy.deepcopy(reports)
+                del bad[1]["decision"]["stress"][field]
+                with self.assertRaisesRegex(ValueError, "frozen stress header"):
+                    validate_holdouts(bundle, bad)
