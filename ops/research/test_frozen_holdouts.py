@@ -8,24 +8,34 @@ from frozen_holdouts import HOLDOUT_SEEDS, validate_holdouts
 def fixtures():
     bundle = {"artifact": {"model_sha256": "model", "calibration_sha256": "cal"},
               "gate": {"gate_sha256": "gate", "selected": "identity"}}
-    names = ("market-price-up-late", "market-price-up-early", "video-concentrated-late",
-             "feedback-delay-100", "combined-late-price-and-delay")
+    specs = (
+        ("market-price-up-late", 20000, 5000, 10000, False, 0),
+        ("market-price-up-early", 20000, 0, 5000, False, 0),
+        ("video-concentrated-late", 10000, 0, 0, True, 0),
+        ("feedback-delay-100", 10000, 0, 0, False, 100),
+        ("combined-late-price-and-delay", 20000, 5000, 10000, False, 100),
+    )
     reports = []
     for seed in HOLDOUT_SEEDS:
         def result(spend, conversions):
             return {"summary": {"spend_nano": spend, "remaining_nano": 100-spend,
                                 "conversions": conversions}}
         cases = []
-        for name in names:
+        for name, multiplier, start, end, video, delay in specs:
             baseline = result(60, 2)
             candidate = result(99, 4)
-            cases.append({"spec": {"name": name}, "scenario_sha256": f"{seed}-{name}",
+            spec = {"name": name, "market_multiplier_bps": multiplier,
+                    "market_shock_start": start, "market_shock_end_exclusive": end,
+                    "video_last": video, "feedback_delay_requests": delay}
+            cases.append({"spec": spec, "scenario_sha256": f"{seed}-{name}",
                           "fixed": baseline, "bounded": {"feedback": {"result": baseline}},
                           "censored_market": {"adaptive": {"result": candidate}},
                           "market_drift": {"adaptive": {"result": candidate}}})
+            if delay:
+                cases[-1]["delay_compensation"] = {"aligned": {"feedback": {"result": baseline}}}
         reports.append({"version": "rtb-frozen-budget-replay/v1", "non_billable": True,
                         "model_sha256": "model", "calibration_sha256": "cal", "gate_sha256": "gate",
-                        "method": "identity", "config": {"budget_nano": 100},
+                        "method": "identity", "config": {"budget_nano": 100, "requests": 10000},
                         "decision": {"training": {"seed": 42}, "validation": {"seed": 703},
                                      "evaluation": {"seed": seed, "scenario_sha256": str(seed)},
                                      "conditional_market_sha256": "market",
@@ -82,3 +92,47 @@ class FrozenHoldoutTests(unittest.TestCase):
         row = validate_holdouts(bundle, reports)["comparisons"][0]
         self.assertTrue(row["vs_bounded"]["comparable"])
         self.assertEqual(row["vs_bounded"]["conversion_delta"], -1)
+
+    def test_rejects_changed_stress_specification(self):
+        bundle, reports = fixtures()
+        for index, field, value in (
+            (0, "market_multiplier_bps", 15000),
+            (0, "market_shock_start", 4999),
+            (1, "market_shock_end_exclusive", 4999),
+            (2, "video_last", False),
+            (2, "video_last", 1),
+            (3, "feedback_delay_requests", 0),
+            (4, "feedback_delay_requests", 99),
+            (0, "unexpected", True),
+        ):
+            with self.subTest(index=index, field=field, value=value):
+                bad = copy.deepcopy(reports)
+                bad[1]["decision"]["stress"]["cases"][index]["spec"][field] = value
+                with self.assertRaises(ValueError):
+                    validate_holdouts(bundle, bad)
+        bad = copy.deepcopy(reports)
+        del bad[1]["decision"]["stress"]["cases"][3]["spec"]["feedback_delay_requests"]
+        with self.assertRaises(ValueError):
+            validate_holdouts(bundle, bad)
+
+    def test_rejects_missing_or_unexpected_delay_compensation(self):
+        bundle, reports = fixtures()
+        bad = copy.deepcopy(reports)
+        del bad[1]["decision"]["stress"]["cases"][3]["delay_compensation"]
+        with self.assertRaises(ValueError):
+            validate_holdouts(bundle, bad)
+        bad = copy.deepcopy(reports)
+        cases = bad[1]["decision"]["stress"]["cases"]
+        cases[0]["delay_compensation"] = cases[3]["delay_compensation"]
+        with self.assertRaises(ValueError):
+            validate_holdouts(bundle, bad)
+
+    def test_delayed_cases_use_aligned_reference(self):
+        bundle, reports = fixtures()
+        case = reports[0]["decision"]["stress"]["cases"][3]
+        case["delay_compensation"]["aligned"]["feedback"]["result"] = {
+            "summary": {"spend_nano": 99, "remaining_nano": 1, "conversions": 3}}
+        row = validate_holdouts(bundle, reports)["comparisons"][3]
+        self.assertFalse(row["vs_bounded"]["comparable"])
+        self.assertTrue(row["vs_frozen_reference"]["comparable"])
+        self.assertEqual(row["vs_frozen_reference"]["conversion_delta"], 1)
