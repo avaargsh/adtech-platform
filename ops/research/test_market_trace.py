@@ -52,3 +52,16 @@ class MarketTraceTests(unittest.TestCase):
         self.assertEqual(diagnose(c,16)['checkpoints'],6)
         trace[0]['observed_through_requests']+=1
         with self.assertRaises(ValueError): diagnose(c,16)
+
+    def test_empty_trace_requires_array_or_go_null(self):
+        c = fixture()
+        # No window can finish before the terminal request in this case.
+        c["censored_market"]["config"]["window_requests"] = 16
+        for valid in (None, []):
+            c["censored_market"]["trace"] = valid
+            self.assertEqual(diagnose(c, 16)["checkpoints"], 0)
+        for invalid in (False, 0, "", {}):
+            with self.subTest(trace=invalid):
+                c["censored_market"]["trace"] = invalid
+                with self.assertRaises(ValueError):
+                    diagnose(c, 16)
