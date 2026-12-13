@@ -1,0 +1,93 @@
+"""Fixed synthetic holdout reporting; never selects or promotes a policy."""
+
+HOLDOUT_SEEDS = (811, 812, 813)
+POLICY_SEED = 703
+CASES = ("market-price-up-late", "market-price-up-early", "video-concentrated-late",
+         "feedback-delay-100", "combined-late-price-and-delay")
+
+
+def summary(result, budget):
+    s = result["summary"]
+    spend, remaining, conversions = (s[k] for k in ("spend_nano", "remaining_nano", "conversions"))
+    if any(type(v) is not int or v < 0 for v in (spend, remaining, conversions)):
+        raise ValueError("invalid summary")
+    if spend + remaining != budget:
+        raise ValueError("budget conservation")
+    return {"spend_nano": spend, "conversions": conversions,
+            "utilization_bps": spend * 10000 // budget}
+
+
+def comparison(reference, candidate):
+    # Mirror simulator.compareSpendAgainst, including the nonzero-spend rule.
+    a, b = reference["spend_nano"], candidate["spend_nano"]
+    tolerance = max(a, b) // 100
+    comparable = min(a, b) > 0 and abs(b-a) <= tolerance
+    return {"comparable": comparable, "spend_delta_nano": b-a,
+            "tolerance_nano": tolerance,
+            "conversion_delta": candidate["conversions"] - reference["conversions"] if comparable else None}
+
+
+def policy(decision):
+    fields = ("conditional_market_sha256", "validation_candidates",
+              "selected_cost_weight_bps", "selected_validation")
+    out = {k: decision[k] for k in fields}
+    for name, key in (("feedback", "selected_gain"), ("stability", "selected_config"),
+                      ("dual", "selected_config")):
+        out[name] = {k: decision[name][k] for k in (key, "validation_candidates", "selected_validation")}
+    return out
+
+
+def validate_holdouts(bundle, reports):
+    if len(reports) != len(HOLDOUT_SEEDS):
+        raise ValueError("incomplete holdout suite")
+    identity = {"model_sha256": bundle["artifact"]["model_sha256"],
+                "calibration_sha256": bundle["artifact"]["calibration_sha256"],
+                "gate_sha256": bundle["gate"]["gate_sha256"],
+                "method": bundle["gate"]["selected"]}
+    first_policy = policy(reports[0]["decision"])
+    config = reports[0]["config"]
+    budget = config["budget_nano"]
+    if type(budget) is not int or budget <= 0:
+        raise ValueError("invalid budget")
+    scenarios, stress_scenarios, rows = set(), set(), []
+    for seed, report in zip(HOLDOUT_SEEDS, reports):
+        if report["version"] != "rtb-frozen-budget-replay/v1" or report["non_billable"] is not True:
+            raise ValueError("wrong replay scope")
+        if any(report[k] != v for k, v in identity.items()) or report["config"] != config:
+            raise ValueError("artifact or configuration changed")
+        d = report["decision"]
+        if d["training"]["seed"] != 42 or d["validation"]["seed"] != POLICY_SEED or d["evaluation"]["seed"] != seed:
+            raise ValueError("incorrect holdout seed")
+        scenario = d["evaluation"]["scenario_sha256"]
+        if not scenario or scenario in scenarios or policy(d) != first_policy:
+            raise ValueError("duplicate scenario or changed policy")
+        scenarios.add(scenario)
+        cases = d["stress"]["cases"]
+        if tuple(c["spec"]["name"] for c in cases) != CASES:
+            raise ValueError("missing, reordered or duplicate stress case")
+        for case in cases:
+            digest = case["scenario_sha256"]
+            # Different stress specifications may intentionally share identical
+            # fixtures (e.g. delay changes observations only). Do not reject that.
+            key = (case["spec"]["name"], digest)
+            if not digest or key in stress_scenarios:
+                raise ValueError("duplicate stress fixture across seeds")
+            stress_scenarios.add(key)
+            fixed = summary(case["fixed"], budget)
+            bounded = summary(case["bounded"]["feedback"]["result"], budget)
+            censored = summary(case["censored_market"]["adaptive"]["result"], budget)
+            full = summary(case["market_drift"]["adaptive"]["result"], budget)
+            aligned = None
+            if case["spec"].get("feedback_delay_requests", 0):
+                aligned = summary(case["delay_compensation"]["aligned"]["feedback"]["result"], budget)
+            reference = aligned if aligned is not None else bounded
+            rows.append({"evaluation_seed": seed, "scenario": case["spec"]["name"],
+                         "scenario_sha256": digest, "fixed": fixed, "bounded": bounded,
+                         "censored": censored, "full_information": full, "delay_aligned": aligned,
+                         "vs_bounded": comparison(bounded, censored),
+                         "vs_frozen_reference": comparison(reference, censored),
+                         "vs_full_information": comparison(full, censored)})
+    return {"schema": "frozen-pacing-holdouts/v1", "non_billable": True,
+            "scope": "synthetic-offline-only", "policy_seed": POLICY_SEED,
+            "holdout_seeds": list(HOLDOUT_SEEDS), "identity": identity,
+            "comparisons": rows}
