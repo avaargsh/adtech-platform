@@ -23,7 +23,10 @@ authenticated provenance or protection against concurrent transient edits.
 | replay.json | Exact repeated execution, required to match |
 | calibration-gate.json | Independent calibration selection and holdout diagnostics |
 | budget-feedback.json | Frozen gated shadow-price and causal prefix-feedback experiment |
-| manifest.json | Commit, Go version, command arguments, SHA-256 of each file |
+| frozen-bundle.json | One frozen response model and calibration gate |
+| frozen-stress-{811,812,813}.json | Raw five-scenario stress evidence for each fixed holdout seed |
+| frozen-holdouts.json | Derived 15 paired comparisons, model/policy identity and per-strategy budget utilization |
+| manifest.json | Commit, Go version, command arguments or derived inputs, SHA-256 of each file |
 
 The commands reuse the documented flags in
 [the prediction CLI](../../cmd/ad-predict/README.md) and
@@ -38,3 +41,17 @@ For the separate synthetic transaction lifecycle and PostgreSQL acceptance,
 use [the product README](../../README.md) and its disposable Compose runbook.
 Do not combine offline conversion metrics with production throughput or
 claim external OpenRTB compatibility, real traffic or actual revenue.
+
+## Frozen pacing holdouts
+
+Freeze training 42, calibration 101, calibration selection 701/702 and policy selection
+703; evaluate 811/812/813 without changing policy parameters or selecting on outcomes.
+Seed 801 is prior exploratory evidence and is not part of this suite. The collector
+checks artifact identities, repeated policy selection, distinct scenarios, exact case
+coverage and budget conservation. It reports censored-market comparisons against
+raw bounded, delay-aligned (when present), and full-information references separately.
+The existing simulator's 1% spend-comparability rule is mirrored in the derived
+summary; unmatched spend has a null conversion delta. These are synthetic research
+holdouts, not external data or an independently approved release policy. Do not tune
+on these results and then reuse these seeds as an untouched test set. No promotion
+verdict is emitted; the existing release gate is unchanged.
