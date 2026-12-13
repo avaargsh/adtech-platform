@@ -1,5 +1,7 @@
 """Fixed synthetic holdout reporting; never selects or promotes a policy."""
 
+import json
+
 HOLDOUT_SEEDS = (811, 812, 813)
 POLICY_SEED = 703
 def stress_specs(requests):
@@ -74,7 +76,18 @@ def validate_holdouts(bundle, reports):
         if not scenario or scenario in scenarios or policy(d) != first_policy:
             raise ValueError("duplicate scenario or changed policy")
         scenarios.add(scenario)
-        cases = d["stress"]["cases"]
+        stress = d["stress"]
+        expected_header = {"version": "budget-stress/v1",
+                           "baseline_scenario_sha256": scenario,
+                           "frozen_anchor_bps": first_policy["selected_cost_weight_bps"],
+                           "frozen_proportional_gain": first_policy["feedback"]["selected_gain"],
+                           "frozen_bounded_config": first_policy["stability"]["selected_config"]}
+        # Compare JSON representations to distinguish numbers from booleans
+        # and floats, even within the nested controller configuration.
+        actual_header = {k: stress.get(k) for k in expected_header}
+        if json.dumps(actual_header, sort_keys=True) != json.dumps(expected_header, sort_keys=True):
+            raise ValueError("mismatched frozen stress header")
+        cases = stress["cases"]
         if len(cases) != len(specs):
             raise ValueError("missing or duplicate stress case")
         for case, expected in zip(cases, specs):
