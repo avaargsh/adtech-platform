@@ -2,8 +2,19 @@
 
 HOLDOUT_SEEDS = (811, 812, 813)
 POLICY_SEED = 703
-CASES = ("market-price-up-late", "market-price-up-early", "video-concentrated-late",
-         "feedback-delay-100", "combined-late-price-and-delay")
+def stress_specs(requests):
+    # Mirror simulator.budgetStressSpecs, not just its display names.
+    if type(requests) is not int or not 5 <= requests <= 10000:
+        raise ValueError("invalid request count")
+    fields = ("name", "market_multiplier_bps", "market_shock_start",
+              "market_shock_end_exclusive", "video_last", "feedback_delay_requests")
+    return tuple(dict(zip(fields, spec)) for spec in (
+        ("market-price-up-late", 20000, requests // 2, requests, False, 0),
+        ("market-price-up-early", 20000, 0, requests // 2, False, 0),
+        ("video-concentrated-late", 10000, 0, 0, True, 0),
+        ("feedback-delay-100", 10000, 0, 0, False, 100),
+        ("combined-late-price-and-delay", 20000, requests // 2, requests, False, 100),
+    ))
 
 
 def summary(result, budget):
@@ -49,6 +60,7 @@ def validate_holdouts(bundle, reports):
     budget = config["budget_nano"]
     if type(budget) is not int or budget <= 0:
         raise ValueError("invalid budget")
+    specs = stress_specs(config.get("requests"))
     scenarios, stress_scenarios, rows = set(), set(), []
     for seed, report in zip(HOLDOUT_SEEDS, reports):
         if report["version"] != "rtb-frozen-budget-replay/v1" or report["non_billable"] is not True:
@@ -63,9 +75,18 @@ def validate_holdouts(bundle, reports):
             raise ValueError("duplicate scenario or changed policy")
         scenarios.add(scenario)
         cases = d["stress"]["cases"]
-        if tuple(c["spec"]["name"] for c in cases) != CASES:
-            raise ValueError("missing, reordered or duplicate stress case")
-        for case in cases:
+        if len(cases) != len(specs):
+            raise ValueError("missing or duplicate stress case")
+        for case, expected in zip(cases, specs):
+            actual = case.get("spec")
+            if (not isinstance(actual, dict) or actual.keys() != expected.keys()
+                    or any(type(actual[k]) is not type(v) or actual[k] != v
+                           for k, v in expected.items())):
+                raise ValueError("unexpected stress specification")
+            delayed = expected["feedback_delay_requests"] > 0
+            if delayed != ("delay_compensation" in case) or (
+                    delayed and not isinstance(case["delay_compensation"], dict)):
+                raise ValueError("unexpected delay compensation")
             digest = case["scenario_sha256"]
             # Different stress specifications may intentionally share identical
             # fixtures (e.g. delay changes observations only). Do not reject that.
@@ -78,7 +99,7 @@ def validate_holdouts(bundle, reports):
             censored = summary(case["censored_market"]["adaptive"]["result"], budget)
             full = summary(case["market_drift"]["adaptive"]["result"], budget)
             aligned = None
-            if case["spec"].get("feedback_delay_requests", 0):
+            if delayed:
                 aligned = summary(case["delay_compensation"]["aligned"]["feedback"]["result"], budget)
             reference = aligned if aligned is not None else bounded
             rows.append({"evaluation_seed": seed, "scenario": case["spec"]["name"],
