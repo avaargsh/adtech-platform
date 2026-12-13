@@ -5,6 +5,8 @@ import tempfile
 import unittest
 
 from reproduce import collect
+from test_frozen_holdouts import fixtures
+from frozen_holdouts import HOLDOUT_SEEDS
 
 
 class EvidenceTests(unittest.TestCase):
@@ -24,13 +26,21 @@ class EvidenceTests(unittest.TestCase):
             return b"abc123\n"
         if command == ("go", "version"):
             return b"go version fixture\n"
+        if command[:3] == ("go", "run", "./cmd/openrtb-model-demo"):
+            bundle, reports = fixtures()
+            if command[3] == "export-frozen":
+                return json.dumps(bundle).encode()
+            seed = int(command[command.index("-evaluation-seed")+1])
+            return json.dumps(reports[HOLDOUT_SEEDS.index(seed)]).encode()
         return b'{"synthetic":true}\n'
 
     def test_collect_hashes_and_provenance(self):
         result = collect(self.root, self.out, self.runner)
         self.assertEqual(result, json.loads((self.out / "manifest.json").read_text()))
         self.assertEqual(result["commit"], "abc123")
-        self.assertEqual(len(result["artifacts"]), 4)
+        self.assertEqual(len(result["artifacts"]), 9)
+        self.assertEqual(len(json.loads((self.out / "frozen-holdouts.json").read_text())["comparisons"]), 15)
+        self.assertEqual(result["artifacts"][-1]["derived_from"], ["frozen-bundle.json"] + [f"frozen-stress-{seed}.json" for seed in HOLDOUT_SEEDS])
         for artifact in result["artifacts"]:
             self.assertEqual(artifact["sha256"], hashlib.sha256((self.out / artifact["file"]).read_bytes()).hexdigest())
         self.assertIn(str(self.out / "rtb.json"), result["artifacts"][2]["command"])
@@ -72,7 +82,7 @@ class EvidenceTests(unittest.TestCase):
     def test_checkout_change_prevents_manifest(self):
         def runner(command, root):
             data = self.runner(command, root)
-            return b"newcommit" if len(self.calls) == 8 else data
+            return b"newcommit" if command[:2] == ("git", "rev-parse") and self.calls.count(command) == 2 else data
         with self.assertRaisesRegex(ValueError, "changed"):
             collect(self.root, self.out, runner)
         self.assertFalse((self.out / "manifest.json").exists())
