@@ -80,6 +80,8 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_runtime_writer_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_runtime_writer"
           psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_runtime_reader_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_runtime_reader"
           go test -count=1 -v ./internal/configsnapshot -run '^TestPostgresRuntimeRegistry$'
+          go test -count=1 -v ./internal/campaign -run '^TestPostgresCampaignRuntimeRegistration$'
+          bash tests/postgres/campaign_runtime_cli.sh
       - name: Verify publication waits for runtime ACK commit or rollback
         env:
           ADTECH_ACK_PUBLICATION_WAIT_TEST: '1'
