@@ -17,6 +17,7 @@ cmd/adtech-demo/legacy_policy.go
 # Offline campaign authoring is not part of the serving image.
 cmd/adtech-campaign-compile/
 cmd/adtech-campaign-compile-runtime/
+cmd/adtech-campaign-register-runtime/
 cmd/adtech-campaign-register/
 cmd/adtech-campaign-preflight/
 cmd/adtech-campaign-request-publication/

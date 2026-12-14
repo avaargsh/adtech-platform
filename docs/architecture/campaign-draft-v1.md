@@ -198,8 +198,26 @@ metadata, never a secret or proof of credential possession.
 All seven settings are required; duplicate flags, invalid campaign artifacts
 or unsupported runtime settings fail without a compiled artifact. The command
 does not register or publish configuration, prepare a worker, activate a
-generation, bind a predictive model or change funds. A standalone runtime
-registration command is not delivered by this increment.
+generation, bind a predictive model or change funds. Register the canonical runtime artifact only after independent review of the exact
+identities, using the existing config reader and runtime writer capabilities:
+
+```sh
+ADTECH_CONFIG_READER_DSN="$CONFIG_READER_DSN" \
+ADTECH_RUNTIME_WRITER_DSN="$RUNTIME_WRITER_DSN" \
+  go run ./cmd/adtech-campaign-register-runtime -tenant preview \
+  -snapshot-version "$SNAPSHOT_VERSION" -runtime-version "$RUNTIME_VERSION" \
+  < compiled-runtime.json
+```
+
+The two DSNs must refer to the same trusted control database. The command
+requires the registered snapshot, rejects mismatched or noncanonical runtime
+content, and delegates the write to `RuntimeRegistryWriter.Put`. Receipt status
+`registered` denotes immutable content storage only; it does not assert current
+publication, worker ACK, activation or serving permission. The operation uses a
+15-second context, and exact retries recover an uncertain write. No receipt
+is proof neither of rollback nor of publication. Never pass secret material in
+the artifact. This operator-only tool does not attest database pairing or tenant
+authorization.
 
 ## Reconcile the registered source projection
 
@@ -211,7 +229,7 @@ The campaign draft is not a runtime manifest; it does not supply endpoint,
 credential revision or runtime limits. This command never synthesizes or
 registers a manifest. The existing runtime compiler supports only a single
 mock route with explicitly constrained loopback endpoint and runtime fields.
-There is no standalone runtime-manifest registration CLI in this increment.
+The standalone runtime-manifest registration CLI above stores immutable content only.
 
 Supply the exact tenant, desired generation, desired snapshot version
 and registered runtime version, plus independent capabilities:
