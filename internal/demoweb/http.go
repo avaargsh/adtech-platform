@@ -41,6 +41,11 @@ type CampaignReader func(context.Context, string, string) (campaignstatus.Observ
 // NewHandlerWithCampaign adds an opt-in read-only configuration observation.
 // The default handler exposes only budget and trade evidence.
 func NewHandlerWithCampaign[B, T any](budget func(context.Context) (B, error), trade func(context.Context, string, string) (T, error), campaign CampaignReader) http.Handler {
+	return NewHandlerWithOperations(budget, trade, campaign, nil)
+}
+
+// NewHandlerWithOperations adds an explicit read-only connectivity observation.
+func NewHandlerWithOperations[B, T any](budget func(context.Context) (B, error), trade func(context.Context, string, string) (T, error), campaign CampaignReader, operations OperationsReader) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
@@ -80,6 +85,16 @@ func NewHandlerWithCampaign[B, T any](budget func(context.Context) (B, error), t
 				return
 			}
 			report, err = trade(r.Context(), q.Get("auction_id"), q.Get("impression_id"))
+		case "/api/v1/operations":
+			if operations == nil {
+				fail(404, "not_found")
+				return
+			}
+			if r.URL.RawQuery != "" {
+				fail(400, "invalid_query")
+				return
+			}
+			report = operations(r.Context())
 		case "/api/v1/campaign/status":
 			if campaign == nil {
 				fail(404, "not_found")
