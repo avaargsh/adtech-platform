@@ -2,6 +2,30 @@
 
 Reliable, agent-ready programmatic advertising infrastructure.
 
+## V0.5 Synthetic Demo Preview — local product delivery candidate
+
+The read-only Budget & Billing and Auction Explorer workbench displays
+actual synthetic PostgreSQL evidence. On a trusted local Linux Docker
+host with Compose v2, Python 3, GNU Make and OpenSSL, use a fresh checkout
+and an unused explicit project name:
+
+```sh
+export COMPOSE_PROJECT_NAME=adtech-demo-local
+make demo-up
+make demo-seed
+make demo-run
+```
+
+Open http://127.0.0.1:8787/ and query the emitted Auction ID with impression
+ID `i`. The identifier is printed before the transaction attempt so an
+uncertain failure can be investigated without blindly retrying.
+`make demo-down` stops services and retains data. No commercial traffic,
+external settlement, full Campaign Web management or production readiness
+is claimed. See [operator delivery](docs/runbooks/demo-delivery.md) and
+[V0.5 release candidate scope](docs/releases/v0.5-demo-preview.md).
+The optional console overlay publishes only host loopback; the historical
+default preview below remains portless.
+
 ## Synthetic reference implementation — V0.4 accepted baseline
 
 This preview demonstrates a bounded deterministic first-price auction, durable budget reservation and policy authorization, signed synthetic impression billing, and recoverable event delivery. PostgreSQL is the financial authority. All money is simulated; this is not a live ad exchange or a production-ready deployment.

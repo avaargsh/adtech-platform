@@ -1,15 +1,16 @@
 """Real Chromium assertions against the Compose console, no mocked network."""
 import argparse
 import re
+from browser_evidence import capture, STATES
 from playwright.sync_api import sync_playwright, expect
 
 BASE = "http://127.0.0.1:8787"
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("state", choices=["initial", "reserved", "consumed", "released", "unavailable"])
+    parser.add_argument("state", choices=STATES)
     args = parser.parse_args()
-    state = args.state
+    state = "consumed" if args.state == "recovered" else args.state
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         page = browser.new_page(viewport={"width": 1280, "height": 900})
@@ -61,8 +62,9 @@ def main():
             assert not bad_responses, bad_responses
         assert not errors, errors
         assert not re.search(r"authorization_id|token_digest|payload_sha256|postgres://", page.locator("body").inner_text())
+        capture(page, args.state)
         browser.close()
-    print("PASS: real Chromium preview observation", state)
+    print("PASS: real Chromium preview observation", args.state)
 
 if __name__ == "__main__":
     main()
