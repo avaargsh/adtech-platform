@@ -23,12 +23,11 @@ require_empty_inventory volumes volume ls -q
 require_empty_inventory networks network ls -q
 sql(){ docker compose exec -T db psql -X -U postgres -d adtech -v ON_ERROR_STOP=1 -qAt -c "$1"; }
 # Reuse the independent policy-evidence audit; do not duplicate its SQL.
-# Switch to the existing read-only auditor role inside a read-only transaction
-# on the disposable database. A failed query must never mean zero findings.
+# Authenticate as the actual restricted preview auditor, without admin role switching.
+# A failed query must never mean zero findings; the password stays inside the container.
 assert_policy_evidence_clean(){
   local phase=$1 findings
-  if ! findings=$(docker compose exec -T db psql -X -U postgres -d adtech -v ON_ERROR_STOP=1 -qAt \
-    -c 'BEGIN READ ONLY; SET LOCAL ROLE adtech_budget_auditor;' -f - -c 'COMMIT;' \
+  if ! findings=$(docker compose exec -T db bash -c 'PGPASSWORD="$ADTECH_AUDITOR_PASSWORD" exec psql -X -h 127.0.0.1 -U preview_auditor -d adtech -v ON_ERROR_STOP=1 -qAt -c "BEGIN READ ONLY;" -f - -c "COMMIT;"' \
     < ops/sql/policy_evidence_reconciliation.sql); then
     printf 'Policy evidence audit failed: %s\n' "$phase" >&2
     return 1
