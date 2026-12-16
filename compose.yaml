@@ -112,6 +112,17 @@ services:
     environment:
       ADTECH_FIRST_ATTEMPT_AUDIT_DSN: postgres://preview_auditor:${ADTECH_AUDITOR_PASSWORD:?missing preview password}@db:5432/adtech?sslmode=disable
     restart: "no"
+  evidence:
+    profiles: ["tools"]
+    image: adtech-preview:local
+    depends_on:
+      db:
+        condition: service_healthy
+    entrypoint: ["/usr/local/bin/adtech-demo-evidence"]
+    command: ["budget"]
+    environment:
+      ADTECH_DEMO_EVIDENCE_DSN: postgres://preview_auditor:${ADTECH_AUDITOR_PASSWORD:?missing preview password}@db:5432/adtech?sslmode=disable
+    restart: "no"
   reclaimer:
     image: adtech-preview:local
     depends_on:
