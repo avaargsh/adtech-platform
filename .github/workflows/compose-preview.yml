@@ -24,8 +24,6 @@ jobs:
     # Playwright 1.51 supports Ubuntu 24.04, not the rolling 26.04 runner.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    env:
-      ADTECH_SCREENSHOT_DIR: ${{ runner.temp }}/adx-v05-browser-evidence
     steps:
       - uses: actions/checkout@v4
       - name: Install isolated Chromium test runtime
@@ -37,8 +35,11 @@ jobs:
       - name: Verify signed trade through read-only evidence CLI and Chromium
         env:
           COMPOSE_PROJECT_NAME: adtech-preview-test-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          ADTECH_SCREENSHOT_DIR: ${{ runner.temp }}/adx-v05-browser-evidence
         run: make demo-test
       - name: Verify complete browser screenshot evidence
+        env:
+          ADTECH_SCREENSHOT_DIR: ${{ runner.temp }}/adx-v05-browser-evidence
         run: python3 tests/smoke/browser_evidence.py
       - name: Upload synthetic browser evidence
         uses: actions/upload-artifact@v4
