@@ -89,6 +89,8 @@ def execute(action, project):
         compose(project, 'run', '--rm', '-T', '--no-deps', 'client', 'ready')
     elif action == 'run':
         auction = new_auction()
+        # Emit the lookup key before any uncertain transaction side effect.
+        print('Query Auction ID: ' + auction + ' / Impression ID: i', flush=True)
         grant = compose(project, 'run', '--rm', '-T', '--no-deps', 'client', 'authorize-race', auction, capture=True)
         if not re.fullmatch(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}', grant):
             raise ValueError('invalid grant; billing not attempted')
@@ -97,7 +99,6 @@ def execute(action, project):
             raise ValueError('exact reserved trade required; billing not attempted')
         occurred = canonical_timestamp((p.get('authorization') or {}).get('issued_at'))
         compose(project, 'run', '--rm', '-T', '--no-deps', 'client', 'bill', grant, occurred, auction)
-        print('Query Auction ID: ' + auction + ' / Impression ID: i')
     elif action == 'test':
         env = dict(os.environ, COMPOSE_PROJECT_NAME=project, ADTECH_BROWSER_TEST='1')
         invoke(['bash', 'tests/smoke/compose_evidence.sh'], env=env)
