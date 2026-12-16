@@ -1,6 +1,7 @@
 """Real Chromium Campaign observations against the isolated console, no fetch mocks."""
 import argparse
 import json
+from browser_evidence import capture
 from playwright.sync_api import sync_playwright, expect
 
 BASE="http://127.0.0.1:8787"
@@ -8,14 +9,14 @@ MISSING="runtime-sha256:"+"0"*64
 
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument("state",choices=["active","diverged","unavailable"])
+    parser.add_argument("state",choices=["active","diverged","unavailable","recovered"])
     parser.add_argument("--desired",type=json.loads)
     parser.add_argument("--effective",type=json.loads)
     parser.add_argument("--historical",type=json.loads)
     args=parser.parse_args()
     with sync_playwright() as p:
         browser=p.chromium.launch(headless=True)
-        page=browser.new_page()
+        page=browser.new_page(viewport={"width":1280,"height":900}, reduced_motion="reduce")
         errors=[]
         page.on("pageerror",lambda e: errors.append(str(e)))
         page.goto(BASE+"/",wait_until="domcontentloaded")
@@ -57,19 +58,29 @@ def main():
         else:
             expect(comparison.locator("article").nth(0)).to_contain_text(args.desired["snapshot_version"])
             expect(comparison.locator("article").nth(1)).to_contain_text(args.effective["runtime_version"])
-            expect(page.locator("#campaign-compare-status")).to_contain_text("版本标识存在差异" if args.state=="diverged" else "版本标识一致")
+            expect(page.locator("#campaign-compare-status")).to_contain_text("版本标识存在差异" if args.state in ("diverged","recovered") else "版本标识一致")
             expect(page.locator("#campaign-compare-status")).to_contain_text("非原子快照")
+        if args.state!="unavailable":
+            expect(comparison.locator("article").nth(0).locator("dd").nth(2)).to_have_text(str(args.desired["generation"]))
+            expect(comparison.locator("article").nth(1).locator("dd").nth(2)).to_have_text(str(args.effective["generation"]))
+        capture(page,"campaign-"+args.state, "section[aria-labelledby=campaign-title]")
         if args.state=="unavailable":
             read("desired")
             read("effective")
         else:
-            assert args.desired["generation"]==(2 if args.state=="diverged" else 1)
+            assert args.desired["generation"]==(2 if args.state in ("diverged","recovered") else 1)
             assert args.effective["generation"]==1
             assert args.historical["routes"]
             read("desired",args.desired)
             read("effective",args.effective)
             version=args.effective["runtime_version"]
             read("historical",args.historical,version)
+            if args.state=="active":
+                page.set_viewport_size({"width":1180,"height":820})
+                assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "page overflows iPad landscape"
+                expect(page.locator("#campaign-evidence")).to_contain_text(version)
+                capture(page,"campaign-historical","section[aria-labelledby=campaign-title]")
+                page.set_viewport_size({"width":1280,"height":900})
             read("historical",{"tenant_id":"preview","view":"historical","found":False,"serving_verified":False,"requested_runtime_version":MISSING},MISSING)
             for query in ("view=desired&tenant=other","view=desired&view=effective","view=historical&runtime_version=bad"):
                 assert page.request.get(BASE+"/api/v1/campaign/status?"+query).status==400
