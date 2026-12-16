@@ -6,3 +6,7 @@ main{max-width:1360px;margin:auto;padding:28px;display:grid;gap:20px}section{bac
 @media(max-width:900px){.hero{grid-template-columns:1fr}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.environment{margin-left:0}}
 @media(max-width:600px){main,.header-inner{padding:12px}section{padding:16px}.section-head{align-items:start;flex-direction:column}form button{width:100%}.hero{gap:14px}.metric-grid{gap:8px}.metric{padding:10px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+
+.ops-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:12px}
+.ops-state{font-size:1.25rem;font-weight:700;margin:8px 0;line-height:1.4}
+#operations h3{margin-top:18px}#operations .evidence h3{margin:0 0 8px}
