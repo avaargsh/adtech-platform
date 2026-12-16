@@ -6,6 +6,41 @@ from playwright.sync_api import sync_playwright, expect
 
 BASE = "http://127.0.0.1:8787"
 
+def check_operator_landscape(browser):
+    page = browser.new_page(
+        viewport={"width": 1024, "height": 768},
+        reduced_motion="reduce",
+    )
+    try:
+        page.goto(BASE + "/", wait_until="domcontentloaded", timeout=15000)
+        expect(page.locator("#budget-status")).to_have_text(
+            "No internal reconciliation violations observed.", timeout=10000
+        )
+        assert page.evaluate(
+            "() => document.documentElement.scrollWidth <= window.innerWidth + 1"
+        ), "console has horizontal document overflow at 1024px"
+        assert page.evaluate(
+            "() => matchMedia('(prefers-reduced-motion: reduce)').matches"
+        )
+        assert page.locator(".hero-actions a").first.evaluate(
+            "(link) => getComputedStyle(link).transitionDuration === '0s'"
+        ), "hero link transition remains enabled with reduced motion"
+        operations = page.get_by_role("navigation", name="演示版导航").get_by_role(
+            "link", name="运维中心", exact=True
+        )
+        for _ in range(16):
+            page.keyboard.press("Tab")
+            if operations.evaluate("(link) => document.activeElement === link"):
+                break
+        expect(operations).to_be_focused()
+        page.keyboard.press("Enter")
+        expect(page).to_have_url(re.compile(r"#operations$"))
+        expect(page.locator("#operations-title")).to_be_in_viewport()
+        print("PASS: real Chromium 1024x768 keyboard navigation and reduced motion")
+    finally:
+        page.close()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("state", choices=STATES)
@@ -76,6 +111,8 @@ def main():
         assert not errors, errors
         assert not re.search(r"authorization_id|token_digest|payload_sha256|postgres://", page.locator("body").inner_text())
         capture(page, args.state)
+        if args.state == "recovered":
+            check_operator_landscape(browser)
         browser.close()
     print("PASS: real Chromium preview observation", args.state)
 
