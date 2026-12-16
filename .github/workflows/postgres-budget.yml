@@ -1010,7 +1010,5 @@ jobs:
           ADTECH_DEMOVIEW_AUDIT_DSN: postgres://preview_auditor:test-only@localhost:5432/adtech_test?sslmode=disable
         run: |
           psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE preview_auditor LOGIN PASSWORD 'test-only' IN ROLE adtech_budget_auditor"
-          go test -tags demoview_postgres -race -count=1 -v ./internal/demoview -run '^TestPostgresPreviewBudget
-
-          go test -tags demoview_postgres -race -count=1 -v ./internal/demoview -run '^TestPostgresPreviewTrade
-
+          go test -tags demoview_postgres -race -count=1 -v ./internal/demoview -run '^TestPostgresPreviewBudget$'
+          go test -tags demoview_postgres -race -count=1 -v ./internal/demoview -run '^TestPostgresPreviewTrade$'
