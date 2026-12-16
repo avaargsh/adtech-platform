@@ -22,8 +22,51 @@ require_empty_inventory containers ps -aq
 require_empty_inventory volumes volume ls -q
 require_empty_inventory networks network ls -q
 sql(){ docker compose exec -T db psql -X -U postgres -d adtech -v ON_ERROR_STOP=1 -qAt -c "$1"; }
+# Reuse the independent policy-evidence audit; do not duplicate its SQL.
+# Authenticate as the actual restricted preview auditor, without admin role switching.
+# A failed query must never mean zero findings; the password stays inside the container.
+assert_policy_evidence_clean(){
+  local phase=$1 findings
+  if ! findings=$(docker compose exec -T db bash -c 'PGPASSWORD="$ADTECH_AUDITOR_PASSWORD" exec psql -X -h 127.0.0.1 -U preview_auditor -d adtech -v ON_ERROR_STOP=1 -qAt -c "BEGIN READ ONLY;" -f - -c "COMMIT;"' \
+    < ops/sql/policy_evidence_reconciliation.sql); then
+    printf 'Policy evidence audit failed: %s\n' "$phase" >&2
+    return 1
+  fi
+  if [[ -n "$findings" ]]; then
+    printf 'Policy evidence drift: %s\n%s\n' "$phase" "$findings" >&2
+    return 1
+  fi
+  printf 'PASS: independent policy evidence reconciliation (%s)\n' "$phase"
+}
 config_sql(){ docker compose exec -T config psql -X -U postgres -d adtech_config -v ON_ERROR_STOP=1 -qAt -c "$1"; }
 inbox(){ docker compose --profile delivery exec -T consumer psql -X -U postgres -d adtech_consumer -v ON_ERROR_STOP=1 -qAt -c "$1"; }
+# Compare the complete committed source journal payload with independent inbox
+# receipts, before ACK recovery and again after post-restart delivery.
+# The disposable fixture has no concurrent new trades at either checkpoint.
+assert_inbox_matches_journal(){
+  local phase=$1 expected=$2 source downstream
+  if ! source=$(sql "SELECT jsonb_agg(jsonb_build_object(
+    'tenant_id',j.tenant_id,'event_id',j.event_id,'event_type',o.event_type,
+    'campaign_id',j.campaign_id,'auction_id',j.auction_id,'impression_id',j.impression_id,
+    'publisher_id',j.publisher_id,'contract_version',j.contract_version,'currency',j.currency,
+    'amount_nano',j.amount_nano::text,'fee_bps',j.fee_bps,'fee_nano',j.fee_nano::text,
+    'publisher_nano',j.publisher_nano::text) ORDER BY j.event_id COLLATE \"C\")
+    FROM adtech_budget.journal j JOIN adtech_budget.billing_outbox o USING(tenant_id,event_id)
+    WHERE j.tenant_id='preview' HAVING count(*)=$expected"); then
+    printf 'Source journal read failed: %s\n' "$phase" >&2
+    return 1
+  fi
+  if ! downstream=$(inbox "SELECT jsonb_agg(payload ORDER BY event_id COLLATE \"C\")
+    FROM adtech_inbox.ledger_receipt WHERE tenant_id='preview' HAVING count(*)=$expected"); then
+    printf 'Inbox receipt read failed: %s\n' "$phase" >&2
+    return 1
+  fi
+  if [[ -z "$source" || "$source" == null || "$source" != "$downstream" ]]; then
+    printf 'Journal/inbox payload mismatch: %s\n' "$phase" >&2
+    return 1
+  fi
+  printf 'PASS: complete journal/inbox payload equality (%s)\n' "$phase"
+}
 client(){ docker compose run --rm -T --no-deps client "$@"; }
 # Keep the original failure visible even if diagnostics or cleanup fails.
 # This script runs only in a disposable project, not against production DBs.
@@ -156,6 +199,7 @@ client metrics
 for table in impression_evidence journal billing_outbox; do
   [[ "$(sql "SELECT count(*) FROM adtech_budget.$table WHERE tenant_id='preview'")" == 1 ]]
 done
+assert_policy_evidence_clean initial-billing
 # Let the independent periodic worker reclaim an issued but unbilled grant.
 client expire
 client dsp-count 2
@@ -186,6 +230,7 @@ done
 [[ "$(sql "SELECT reserved_nano||':'||consumed_nano FROM adtech_budget.account WHERE tenant_id='preview'")" == 0:101 ]]
 [[ "$(sql "SELECT count(*) FROM adtech_budget.journal WHERE tenant_id='preview'")" == 1 ]]
 [[ "$(sql "SELECT count(*) FROM adtech_budget.reconciliation_violations")" == 0 ]]
+assert_policy_evidence_clean expiry-reclaim
 client worker-metrics
 client prometheus
 # Outbox is durable but no external publisher is enabled in this preview.
@@ -202,6 +247,7 @@ client ready
 [[ "$(sql "SELECT reserved_nano||':'||consumed_nano FROM adtech_budget.account WHERE tenant_id='preview'")" == 0:101 ]]
 [[ "$(sql "SELECT count(*) FROM adtech_budget.reconciliation_violations")" == 0 ]]
 [[ "$(sql "SELECT count(*) FROM adtech_budget.billing_outbox WHERE tenant_id='preview' AND acked_at IS NULL AND claim_token IS NULL AND attempts=0")" == 1 ]]
+assert_policy_evidence_clean database-restart
 # Start the optional delivery profile only after proving the source row is pending.
 # A mis-mounted source migration tree must be rejected without any DB
 # connection. This uses the actual consumer bootstrap in a networkless,
@@ -250,6 +296,7 @@ receipt=$(inbox "SELECT accepted_at::text||'|'||payload::text FROM adtech_inbox.
 [[ "$(sql "SELECT reserved_nano||':'||consumed_nano FROM adtech_budget.account WHERE tenant_id='preview'")" == 0:101 ]]
 [[ "$(sql "SELECT count(*) FROM adtech_budget.journal WHERE tenant_id='preview'")" == 1 ]]
 [[ "$(sql "SELECT count(*) FROM adtech_budget.reconciliation_violations")" == 0 ]]
+assert_inbox_matches_journal before-source-ack 1
 # A consumer restart must preserve the receipt even before the source ACK.
 docker compose --profile delivery restart consumer
 for _ in $(seq 1 30); do
@@ -268,6 +315,7 @@ done
 [[ "$(sql "SELECT count(*) FROM adtech_budget.billing_outbox WHERE tenant_id='preview' AND event_id='event-paid' AND acked_at IS NOT NULL AND lease_until IS NULL AND attempts>=2 AND claim_token<>'$first_token'::uuid")" == 1 ]]
 [[ "$(inbox "SELECT accepted_at::text||'|'||payload::text FROM adtech_inbox.ledger_receipt WHERE tenant_id='preview' AND event_id='event-paid'")" == "$receipt" ]]
 [[ "$(inbox "SELECT count(*) FROM adtech_inbox.ledger_receipt")" == 1 ]]
+assert_inbox_matches_journal after-source-ack-recovery 1
 echo 'PASS: committed inbox survives denied source ACK, restart and naturally fenced redelivery'
 docker compose --profile delivery restart publisher
 [[ "$(inbox "SELECT accepted_at::text||'|'||payload::text FROM adtech_inbox.ledger_receipt WHERE tenant_id='preview' AND event_id='event-paid'")" == "$receipt" ]]
@@ -302,4 +350,6 @@ for table in impression_evidence journal billing_outbox; do
 done
 [[ "$(sql "SELECT reserved_nano||':'||consumed_nano FROM adtech_budget.account WHERE tenant_id='preview'")" == 0:202 ]]
 [[ "$(sql "SELECT count(*) FROM adtech_budget.reconciliation_violations")" == 0 ]]
+assert_inbox_matches_journal post-restart-redelivery 2
+assert_policy_evidence_clean post-restart-redelivery
 echo 'PASS: Compose concurrent duplicate auction/billing, post-restart durable delivery and zero financial drift'
