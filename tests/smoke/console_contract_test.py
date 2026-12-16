@@ -39,6 +39,14 @@ def main():
             expect(page.locator("h1#overview-title")).to_be_visible()
             expect(page.get_by_role("heading", name="Budget & Billing", level=2)).to_be_visible()
         check("Chinese navigation and unique page heading", navigation_semantics)
+        def engineering_index():
+            expect(page.get_by_role("navigation", name="演示版导航").get_by_role("link", name="工程证据")).to_have_attribute("href", "#engineering")
+            expect(page.locator("#engineering-scope")).to_contain_text("历史验收记录")
+            expect(page.locator("#engineering-scope")).to_contain_text("当前运行二进制的提交身份未验证")
+            expect(page.locator("#engineering-historical-head")).to_have_text("65111354ba17ba528070e020da28324eeb95e9c0")
+            expect(page.locator("#engineering").get_by_role("link", name="查看历史 CI 运行")).to_have_attribute("href", "https://github.com/avaargsh/adtech-platform/actions/runs/49829739091")
+            expect(page.locator("#engineering button")).to_have_count(0)
+        check("historical evidence index is explicit and read-only", engineering_index)
         def budget(response, good):
             state["budget"]=response; page.locator("#refresh").click()
             expect(page.locator("#budget-status")).to_contain_text("No internal reconciliation" if good else "Evidence unavailable",timeout=1500)
@@ -54,7 +62,10 @@ def main():
             page.locator("#auction").fill("a"); page.locator("#impression").fill("i"); page.get_by_role("button",name="Find trade").click()
             expect(page.locator("#trade-status")).to_contain_text("Persisted evidence" if good else "Evidence unavailable",timeout=1500)
             if good: expect(page.locator("#trade-evidence")).to_contain_text("9223372036854775807")
-            else: expect(page.locator("#trade-evidence")).to_be_empty()
+            else:
+                expect(page.locator("#trade-evidence")).to_be_empty()
+                expect(page.locator("#trade-summary")).to_be_empty()
+                expect(page.locator("#trade-lifecycle")).to_be_empty()
         check("exact int64 budget",lambda:budget(BUDGET,True))
         def no_overview(response):
             state["budget"]=response; page.locator("#refresh").click()
@@ -66,10 +77,42 @@ def main():
         check("empty account observation withheld",lambda:no_overview({**BUDGET,"accounts":[]}))
         check("restore exact account evidence",lambda:budget(BUDGET,True))
         check("exact int64 journal",lambda:trade(TRADE,True))
+        def lifecycle():
+            trade(TRADE,True)
+            expect(page.locator("#trade-lifecycle li")).to_have_count(7)
+            expect(page.locator("#trade-lifecycle li[data-stage=journal] .stage-state")).to_have_text("已观察")
+            expect(page.locator("#trade-lifecycle li[data-stage=claim] .stage-state")).to_have_text("未观察")
+            expect(page.locator("#trade-lifecycle li[data-stage=journal] time")).to_have_count(0)
+            page.locator("#impression").fill("another")
+            expect(page.locator("#trade-lifecycle")).to_be_empty()
+        check("lifecycle reports only observed stages and clears on edit",lifecycle)
+        def observed_claim():
+            trade({**TRADE,"claim":{"generation":"1","worker_id":"w","claimed_at":"2026-12-16T12:00:00Z"}},True)
+            expect(page.locator("#trade-lifecycle li[data-stage=claim] time")).to_have_attribute("datetime","2026-12-16T12:00:00Z")
+        check("lifecycle preserves exact source timestamp",observed_claim)
+        def journal_summary():
+            trade(TRADE,True)
+            expect(page.locator("#trade-summary .trade-split dd")).to_have_text(["9223372036854775807 nano USD","1 nano USD","9223372036854775806 nano USD"])
+            page.locator("#auction").fill("another")
+            expect(page.locator("#trade-summary")).to_be_empty()
+            expect(page.locator("#trade-evidence")).to_be_empty()
+            expect(page.locator("#trade-time")).to_be_empty()
+        check("exact journal summary and query change invalidation",journal_summary)
+        def absent_journal():
+            state.update(trade={**TRADE,"journal":None,"claim":{"generation":"1","worker_id":"w","claimed_at":None}},status=200)
+            page.locator("#auction").fill("a")
+            page.locator("#impression").fill("i")
+            page.get_by_role("button",name="Find trade").click()
+            expect(page.locator("#trade-status")).to_contain_text("Persisted evidence")
+            expect(page.locator("#trade-summary")).to_contain_text("未观察到账本")
+            expect(page.locator("#trade-summary .trade-split")).to_have_count(0)
+        check("absent journal never displays zero or inferred money",absent_journal)
         bad=copy.deepcopy(TRADE); bad["journal"]["amount_nano"]=9223372036854775807
         check("reject JSON numeric journal",lambda:trade(bad,False))
         bad2=copy.deepcopy(TRADE); bad2["journal"]["fee_nano"]="2"
         check("reject nonconserving journal",lambda:trade(bad2,False))
+        bad_currency=copy.deepcopy(TRADE); bad_currency["journal"]["currency"]=""
+        check("reject invalid journal currency",lambda:trade(bad_currency,False))
         bad3=copy.deepcopy(BUDGET); bad3["accounts"][0]["available_nano"]="1"
         check("reject nonconserving budget",lambda:budget(bad3,False))
         bad4=copy.deepcopy(TRADE); bad4["journal"]["publisher_nano"]="9223372036854775808"

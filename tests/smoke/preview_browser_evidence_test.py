@@ -53,7 +53,11 @@ class BrowserEvidenceTest(unittest.TestCase):
             import json
             receipt=json.loads((root/"manifest.json").read_text())
             self.assertEqual([entry["state"] for entry in receipt["images"]], list(evidence.ALL_STATES))
-            self.assertEqual(len(receipt["images"]), 11)
+            self.assertEqual(len(receipt["images"]), 13)
+            self.assertEqual({entry["state"] for entry in receipt["images"] if entry["state"].startswith("config-")}, {"config-unavailable", "config-recovered"})
+            (root / "config-recovered.png").unlink()
+            with self.assertRaises(FileNotFoundError):
+                evidence.manifest(root)
             self.assertTrue(all(len(entry["sha256"])==64 for entry in receipt["images"]))
 
     def test_manifest_rejects_missing_or_invalid_image(self):

@@ -56,3 +56,13 @@ rate(adtech_reclaim_candidates_total{outcome="released"}[5m])
 ```
 
 A successful empty sweep is not evidence that all outstanding reservations are healthy. A failed sweep may have committed some releases. Treat zero last-success time and absent metrics as separate cases; use the database backlog audit for actual financial exposure. These process-local counters reset on restart. Image tags are preview baselines, not digest-pinned deployment inputs.
+
+## Executive Showcase operator metrics report
+
+Use the existing trusted client in the same private network namespace after the monitoring profile is started:
+
+```sh
+docker compose run --rm -T --no-deps client showcase-metrics
+```
+
+Eight fixed read-only instant queries report the two scrape targets, five-minute HTTP request and 5xx rates, estimated aggregate p99 handler latency (seconds), aggregate Policy DB connections in use, five-minute incomplete reclaim sweep rate, and last successful reclaim timestamp. No arbitrary query or URL arguments, no new ports, no browser access. The JSON records independent evaluation timestamps, not source scrape timestamps. Each metric reports `observed` with its value (including zero), `no_sample` for an empty vector, or `unavailable` for invalid or failed responses. Rates and p99 may be absent during warmup; target reachability is not overall service health. Zero last-success is the exporter sentinel before a successful sweep, not an event at Unix epoch. Non-target queries exclude targets whose scrape is down; these are operational observations, not financial evidence. The Compose smoke exercises both actual target status queries. The other series require separate live value verification before any GUI integration or release claim.

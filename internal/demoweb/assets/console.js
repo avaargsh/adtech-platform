@@ -68,13 +68,59 @@ const evidenceFields = {
   impression:["event_id","publisher_id","occurred_at","accepted_at"],
   journal:["event_id","campaign_id","publisher_id","currency","amount_nano","fee_nano","publisher_nano"]
 };
+function clearTrade() {
+  byId("trade-lifecycle").replaceChildren(); byId("trade-summary").replaceChildren(); byId("trade-evidence").replaceChildren(); byId("trade-time").textContent="";
+}
+function tradeLifecycle(p) {
+  const result=document.createDocumentFragment();
+  result.append(node("h3","交易生命周期 · 证据观察"));
+  const list=node("ol");list.className="trade-stages";
+  const stages=[
+    ["claim","交易认领","claimed_at","认领时间"],
+    ["resolution","认领处理","resolved_at","处理时间"],
+    ["decision","竞价决策",null,null],
+    ["reservation","资金预留",null,null],
+    ["authorization","交付授权","issued_at","签发时间"],
+    ["impression","展示证据","accepted_at","接收时间"],
+    ["journal","资金入账",null,null]
+  ];
+  for(const [key,label,timeField,timeLabel] of stages){
+    const item=node("li");item.dataset.stage=key;
+    const evidence=p[key],observed=evidence!==null;
+    const heading=node("strong",label);
+    const state=node("span",observed?"已观察":"未观察");state.className="stage-state"+(observed?" ok":"");
+    item.append(heading,state);
+    if(observed&&key==="reservation")item.append(node("p","记录状态："+String(evidence.state)));
+    if(observed&&timeField&&typeof evidence[timeField]==="string"&&Number.isFinite(Date.parse(evidence[timeField]))){
+      const time=node("time",evidence[timeField]);time.dateTime=evidence[timeField];
+      const detail=node("p",timeLabel+"：");detail.append(time);item.append(detail);
+    }
+    list.append(item);
+  }
+  const note=node("p","按业务环节排列，并非事件实际发生顺序；未观察不等于失败，未提供的时间不推算。");note.className="note";
+  result.append(list,note);return result;
+}
+function tradeSummary(journal) {
+  const result=document.createDocumentFragment();
+  result.append(node("h3","单笔资金流转"));
+  if(journal===null){result.append(node("p","未观察到账本，不报告扣费或分成金额。"));return result;}
+  if(typeof journal.currency!=="string"||!/^[A-Z]{3}$/.test(journal.currency))throw new Error("Invalid journal currency");
+  const grid=node("dl");grid.className="trade-split";
+  for(const [label,field] of [["账本扣费","amount_nano"],["平台费用","fee_nano"],["媒体分成","publisher_nano"]]){
+    const card=node("div");card.append(node("dt",label),node("dd",exact(journal[field])+" nano "+journal.currency));grid.append(card);
+  }
+  const note=node("p","仅展示该笔合成交易的已观察账本金额，不代表真实收入或外部结算。");note.className="note";
+  result.append(grid,note);return result;
+}
 async function trade(event) {
   event.preventDefault();
   const form=byId("trade-form"),button=form.querySelector("button");
-  button.disabled=true; byId("trade-evidence").replaceChildren(); byId("trade-time").textContent="";
+  if(button.disabled)return;
+  const auctionInput=byId("auction"), impressionInput=byId("impression");
+  button.disabled=true; auctionInput.disabled=true; impressionInput.disabled=true; clearTrade();
   status("trade-status","Reading exact trade evidence…");
   try {
-    const auction=byId("auction").value, impression=byId("impression").value;
+    const auction=auctionInput.value, impression=impressionInput.value;
     const query=new URLSearchParams({auction_id:auction, impression_id:impression});
     const p=await read("/api/v1/trade?"+query.toString());
     if(p.scope!=="synthetic-preview" || p.tenant_id!=="preview" || p.auction_id!==auction || p.impression_id!==impression || typeof p.found!=="boolean" || typeof p.observed_at!=="string") throw new Error("Invalid observation");
@@ -98,12 +144,17 @@ async function trade(event) {
       }
       fragment.append(item);
     }
-    byId("trade-evidence").append(fragment); status("trade-status","Persisted evidence observed.","ok");
-  } catch (_) {byId("trade-time").textContent=""; status("trade-status","Evidence unavailable. No trade state can be reported.","error");}
-  finally {button.disabled=false;}
+    const summary=tradeSummary(p.journal), lifecycle=tradeLifecycle(p);
+    if(auctionInput.value!==auction||impressionInput.value!==impression)throw new Error("Query changed");
+    byId("trade-lifecycle").append(lifecycle); byId("trade-summary").append(summary); byId("trade-evidence").append(fragment); status("trade-status","Persisted evidence observed.","ok");
+  } catch (_) {clearTrade(); status("trade-status","Evidence unavailable. No trade state can be reported.","error");}
+  finally {button.disabled=false; auctionInput.disabled=false; impressionInput.disabled=false;}
 }
 byId("refresh").addEventListener("click",budget);
 byId("trade-form").addEventListener("submit",trade);
+for(const id of ["auction","impression"])byId(id).addEventListener("input",()=>{
+  clearTrade();status("trade-status","Enter an exact auction and impression ID.");
+});
 budget();
 
 const runtimeDigest = /^runtime-sha256:[0-9a-f]{64}$/;
@@ -225,3 +276,28 @@ async function campaign(event) {
 byId("campaign-view").addEventListener("change",resetCampaign);
 byId("campaign-version").addEventListener("input",()=>{byId("campaign-evidence").replaceChildren();status("campaign-status","Read the exact requested version.");});
 byId("campaign-form").addEventListener("submit",campaign);
+
+const opsLabels={reachable:"连接可达",unavailable:"连接不可用",not_enabled:"未启用"};
+const opsFields={"ops-source":"source_database","ops-config":"config_reader","ops-runtime":"runtime_reader"};
+function clearOperations(label){
+  for(const id of Object.keys(opsFields)) status(id,label,"ops-state");
+  byId("ops-time").textContent="";
+}
+async function operations(){
+  const button=byId("ops-refresh");button.disabled=true;
+  clearOperations("探测中");status("ops-status","正在探测受限连接…");
+  try{
+    const p=await read("/api/v1/operations");
+    if(!p||typeof p.observed_at!=="string"||!Number.isFinite(Date.parse(p.observed_at))||
+       !Object.values(opsFields).every(key=>Object.hasOwn(opsLabels,p[key]))||
+       p.source_database==="not_enabled")throw new Error("Invalid observation");
+    for(const [id,key] of Object.entries(opsFields)){
+      const s=p[key];status(id,opsLabels[s],"ops-state "+(s==="reachable"?"ok":s==="unavailable"?"error":""));
+    }
+    byId("ops-time").textContent="观察时间（UTC）："+p.observed_at;
+    status("ops-status","本次连接观察完成；不代表整体服务健康。");
+  }catch(_){
+    clearOperations("未知");status("ops-status","连接观察不可用；未保留旧状态。","error");
+  }finally{button.disabled=false;}
+}
+byId("ops-refresh").addEventListener("click",operations);

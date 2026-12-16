@@ -173,6 +173,7 @@ echo 'PASS: control/source projection gap denied valid HTTP request with zero DS
 
 docker compose --profile monitoring up -d --no-build prometheus
 client prometheus
+client showcase-metrics | python3 -c 'import json,sys; p=json.load(sys.stdin); assert p["scope"]=="synthetic-preview" and p["source"]=="private-prometheus"; m=p["metrics"]; assert len(m)==8; assert all(m[k]["status"]=="observed" and float(m[k]["value"])==1 for k in ("policy_up","reclaimer_up")); assert all(v["status"] in ("observed","no_sample","unavailable") for v in m.values())'
 grant=$(client authorize-race paid)
 client dsp-count 1
 [[ "$(sql "SELECT count(*) FROM adtech_budget.auction_admission_claim WHERE tenant_id='preview' AND auction_id='paid' AND generation=1 AND worker_id='preview-worker'")" == 1 ]]

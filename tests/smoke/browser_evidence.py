@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 
-STATES = ("initial", "reserved", "consumed", "released", "unavailable", "recovered")
+STATES = ("initial", "reserved", "consumed", "released", "unavailable", "recovered", "config-unavailable", "config-recovered")
 CAMPAIGN_STATES = ("campaign-active", "campaign-diverged", "campaign-historical", "campaign-unavailable", "campaign-recovered")
 ALL_STATES = STATES + CAMPAIGN_STATES
 
