@@ -47,6 +47,18 @@ def main():
                     if "routes" in expected:
                         expect(page.locator("#campaign-evidence tbody tr")).to_have_count(len(expected["routes"]))
             expect(page.locator("#campaign-read")).to_be_enabled()
+        page.locator("#campaign-compare").click()
+        expect(page.locator("#campaign-compare")).to_be_enabled()
+        comparison=page.locator("#campaign-comparison")
+        expect(comparison.locator("article")).to_have_count(2)
+        if args.state=="unavailable":
+            expect(page.locator("#campaign-compare-status")).to_contain_text("不能比较")
+            expect(comparison).not_to_contain_text("snapshot-sha256:")
+        else:
+            expect(comparison.locator("article").nth(0)).to_contain_text(args.desired["snapshot_version"])
+            expect(comparison.locator("article").nth(1)).to_contain_text(args.effective["runtime_version"])
+            expect(page.locator("#campaign-compare-status")).to_contain_text("版本标识存在差异" if args.state=="diverged" else "版本标识一致")
+            expect(page.locator("#campaign-compare-status")).to_contain_text("非原子快照")
         if args.state=="unavailable":
             read("desired")
             read("effective")

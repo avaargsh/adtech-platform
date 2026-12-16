@@ -14,11 +14,13 @@ def main():
         errors=[]
         page.on("pageerror",lambda error:errors.append(str(error)))
         state={"status":200,"body":{"tenant_id":"preview","view":"desired","found":True,"generation":5,"snapshot_version":SNAPSHOT,"serving_verified":False}}
+        per_view={}
         def fixture(path):
             if path=="/api/v1/budget":
                 return {"status":200,"body":json.dumps({"scope":"synthetic-preview","tenant_id":"preview","observed_at":"2026-12-16T12:00:00Z","accounts":[],"truncated":False,"has_reconciliation_violations":False})}
             assert path.startswith("/api/v1/campaign/status?")
-            return {"status":state["status"],"body":json.dumps(state["body"])}
+            selected=per_view.get(path,state)
+            return {"status":selected["status"],"body":json.dumps(selected["body"])}
         page.set_content((ASSETS/"index.html").read_text().replace('<link rel="stylesheet" href="/assets/console.css">','').replace('<script defer src="/assets/console.js"></script>',''))
         page.expose_function("fixtureRead",fixture)
         page.evaluate("""() => {window.fetch=async path=>{const r=await window.fixtureRead(path);return {ok:r.status>=200&&r.status<300,status:r.status,json:async()=>JSON.parse(r.body)}}}""")
@@ -47,6 +49,29 @@ def main():
         page.locator("#campaign-read").click()
         expect(page.locator("#campaign-status")).to_contain_text("Configuration evidence unavailable")
         expect(page.locator("#campaign-evidence")).to_be_empty()
+        desired={"tenant_id":"preview","view":"desired","found":True,"generation":5,"snapshot_version":SNAPSHOT,"serving_verified":False}
+        effective={**desired,"view":"effective","generation":4,"runtime_version":VERSION,"worker_ids":["worker-1"]}
+        per_view["/api/v1/campaign/status?view=desired"]={"status":200,"body":desired}
+        per_view["/api/v1/campaign/status?view=effective"]={"status":200,"body":effective}
+        comparison=page.locator("#campaign-comparison")
+        def compare(message):
+            page.locator("#campaign-compare").click()
+            expect(page.locator("#campaign-compare")).to_be_enabled()
+            expect(page.locator("#campaign-compare-status")).to_contain_text(message)
+            expect(comparison.locator("article")).to_have_count(2)
+        compare("版本标识存在差异")
+        expect(comparison).to_contain_text(VERSION)
+        effective["generation"]=5
+        compare("版本标识一致")
+        effective["serving_verified"]=True
+        compare("不能比较")
+        expect(comparison).not_to_contain_text(VERSION)
+        per_view["/api/v1/campaign/status?view=desired"]={"status":503,"body":{}}
+        per_view["/api/v1/campaign/status?view=effective"]={"status":200,"body":{"tenant_id":"preview","view":"effective","found":False,"serving_verified":False}}
+        compare("不能比较")
+        expect(comparison).not_to_contain_text(SNAPSHOT)
+        expect(comparison).to_contain_text("证据不可用")
+        expect(comparison).to_contain_text("未观察到记录")
         assert not errors,errors
         browser.close()
     print("PASS: Campaign fixture DOM observation, absence, stale clearing, historical route and serving rejection")
