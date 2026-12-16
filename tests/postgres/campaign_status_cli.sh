@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Runs after TestPostgresActivationPublicationWait on a disposable registry.
-# Read-only: never use a production DSN.
+# Extends the disposable activation fixture with one publication intent.
+# Never use a production DSN.
 set -euo pipefail
 [[ ${ADTECH_ACTIVATION_PUBLICATION_WAIT_TEST:-} == 1 ]]
-: "${ADTECH_CONFIG_READER_DSN:?}" "${ADTECH_RUNTIME_READER_DSN:?}"
+: "${ADTECH_CONFIG_READER_DSN:?}" "${ADTECH_RUNTIME_READER_DSN:?}" "${ADTECH_CONFIG_PUBLISHER_DSN:?}"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 go build -o "$tmp/status" ./cmd/adtech-campaign-status
+go build -o "$tmp/publish" ./cmd/adtech-campaign-request-publication
 
 observe() {
   local tenant=$1 view=$2 prefix=$3
@@ -36,9 +38,10 @@ if rows:
     expected.update(json.loads(rows[0]))
 assert actual == expected, (actual, expected)
 # Assert fixture outcomes independently; matching two empty reads isn't success.
-generation = {'active-desired': 4, 'active-effective': 4, 'pending-desired': 1}.get(prefix)
+generation = {'active-desired': 4, 'active-effective': 4, 'pending-desired': 1,
+              'advanced-desired': 5, 'stale-effective': 4}.get(prefix)
 assert actual.get('generation') == generation, actual
-if prefix == 'active-effective':
+if prefix in ('active-effective', 'stale-effective'):
     assert actual['worker_ids'] == ['worker-a.boot-1'], actual
 PY
 }
@@ -59,4 +62,33 @@ reject() {
 }
 reject desired env ADTECH_CONFIG_READER_DSN="$ADTECH_RUNTIME_READER_DSN"
 reject effective env ADTECH_RUNTIME_READER_DSN="$ADTECH_CONFIG_READER_DSN"
-echo 'PASS: Campaign status CLI exact database readback, active/pending/absent observations and denied cross-role reads'
+# Advance only desired, using the existing immutable snapshot and CAS path.
+# No source database, worker ACK, activation or lease operation is invoked.
+snapshot=$(python3 - "$tmp/active-desired.actual" <<'PY'
+import json, sys
+with open(sys.argv[1]) as f:
+    print(json.load(f)['snapshot_version'])
+PY
+)
+"$tmp/publish" -tenant activation-first-fence -version "$snapshot" \
+  -operation campaign-status-advance-five -expected-generation 4 > "$tmp/published"
+observe activation-first-fence desired advanced-desired
+observe activation-first-fence effective stale-effective
+python3 - "$tmp" <<'PY'
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1])
+def read(name):
+    return json.loads((p / name).read_text())
+old_d = read('active-desired.actual')
+new_d = read('advanced-desired.actual')
+old_e = read('active-effective.actual')
+new_e = read('stale-effective.actual')
+assert new_d == dict(old_d, generation=5)
+assert new_e == old_e
+assert read('published') == {
+    'tenant_id': 'activation-first-fence', 'snapshot_version': old_d['snapshot_version'],
+    'operation_id': 'campaign-status-advance-five', 'expected_generation': 4,
+    'requested_generation': 5,
+}
+PY
+echo 'PASS: Campaign status CLI exact readback, active/pending/absent, denied cross-role reads and desired/effective generation divergence'
