@@ -1,0 +1,85 @@
+#!/bin/bash
+# Real signed HTTP trade and read-only evidence in a fresh disposable project.
+set -euo pipefail
+: "${COMPOSE_PROJECT_NAME:?fresh disposable project required}"
+[[ "$COMPOSE_PROJECT_NAME" == adtech-ci-evidence-* || "$COMPOSE_PROJECT_NAME" == adtech-preview-test-evidence-* ]]
+require_empty(){
+  local found
+  found=$(docker "$@" --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")
+  [[ -z "$found" ]] || { echo 'refusing existing Compose resources' >&2; exit 1; }
+}
+require_empty ps -aq
+require_empty volume ls -q
+require_empty network ls -q
+cleanup(){
+  local status=$? cleanup_status=0
+  trap - EXIT
+  docker compose down -v --remove-orphans || cleanup_status=$?
+  if (( status != 0 )); then exit "$status"; fi
+  exit "$cleanup_status"
+}
+trap cleanup EXIT
+client(){ docker compose run --rm -T --no-deps client "$@"; }
+evidence(){ docker compose run --rm -T --no-deps evidence "$@"; }
+sql(){ docker compose exec -T db psql -X -U postgres -d adtech -v ON_ERROR_STOP=1 -qAt -c "$1"; }
+
+budget(){
+  evidence budget | python3 -c '
+import json,sys
+p=json.load(sys.stdin)
+assert p["scope"]=="synthetic-preview" and p["tenant_id"]=="preview"
+assert p["observed_at"] and not p["truncated"] and not p["has_reconciliation_violations"]
+assert len(p["accounts"])==1
+a=p["accounts"][0]
+assert a["campaign_id"]=="c" and a["currency"]=="USD" and a["limit_nano"]=="100000"
+assert (a["reserved_nano"],a["consumed_nano"],a["available_nano"])==tuple(sys.argv[1:])
+' "$@"
+}
+trade(){
+  evidence trade "$1" i | python3 -c '
+import json,sys
+p=json.load(sys.stdin)
+assert p["scope"]=="synthetic-preview" and p["tenant_id"]=="preview"
+assert p["auction_id"]==sys.argv[1] and p["impression_id"]=="i" and p["observed_at"]
+assert not any(k in json.dumps(p) for k in ("authorization_id","token_digest","payload_sha256"))
+state=sys.argv[2]
+if state=="missing":
+    assert not p["found"] and all(p[k] is None for k in ("claim","resolution","decision","reservation","authorization","impression","journal"))
+else:
+    assert p["found"] and p["claim"]["generation"]=="1"
+    assert p["decision"]["price_micro_cpm"]=="101" and p["decision"]["currency"]=="USD"
+    assert p["reservation"]["state"]==state and p["reservation"]["amount_nano"]=="101"
+    assert p["authorization"]["config_version"]==p["decision"]["config_version"]
+    assert p["resolution"] is None
+    if state=="consumed":
+        assert p["impression"]["event_id"]=="event-"+sys.argv[1]
+        j=p["journal"]
+        assert (j["amount_nano"],j["fee_nano"],j["publisher_nano"])==("101","15","86")
+        assert j["event_id"]==p["impression"]["event_id"] and j["publisher_id"]=="pub"
+    else:
+        assert p["impression"] is None and p["journal"] is None
+' "$1" "$2"
+}
+
+docker compose build dsp
+docker compose up -d --wait --wait-timeout 120 --no-build db config dsp policy reclaimer
+docker compose run --rm -T --no-deps configure
+client ready
+budget 0 0 100000
+trade evidence-paid missing
+grant=$(client authorize-race evidence-paid)
+[[ "$grant" =~ ^[a-f0-9-]{36}$ ]]
+budget 101 0 99899
+trade evidence-paid reserved
+occurred=$(sql "SELECT to_char(issued_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US') FROM adtech_budget.delivery_authorization WHERE tenant_id='preview' AND auction_id='evidence-paid'")
+occurred=$(python3 -c 'import sys; a,b=sys.argv[1].split("."); b=b.rstrip("0"); print(a+("."+b if b else "")+"Z")' "$occurred")
+client bill "$grant" "$occurred" evidence-paid
+budget 0 101 99899
+trade evidence-paid consumed
+docker compose restart policy
+client ready
+budget 0 101 99899
+trade evidence-paid consumed
+[[ "$(sql "SELECT count(*) FROM adtech_budget.journal WHERE tenant_id='preview'")" == 1 ]]
+[[ "$(sql "SELECT count(*) FROM adtech_budget.reconciliation_violations WHERE tenant_id='preview'")" == 0 ]]
+echo 'PASS: real signed synthetic trade, read-only budget and trade evidence, exact replay and policy restart'

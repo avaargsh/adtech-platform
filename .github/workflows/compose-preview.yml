@@ -20,3 +20,14 @@ jobs:
         env:
           COMPOSE_PROJECT_NAME: adtech-ci-${{ github.run_id }}-${{ github.run_attempt }}
         run: bash tests/smoke/compose_preview.sh
+  evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate disposable credentials
+        run: sh ops/preview/init-env.sh
+      - name: Verify signed trade through read-only evidence CLI
+        env:
+          COMPOSE_PROJECT_NAME: adtech-ci-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+        run: bash tests/smoke/compose_evidence.sh
