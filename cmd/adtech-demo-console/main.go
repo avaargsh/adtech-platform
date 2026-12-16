@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/avaargsh/adtech-platform/internal/campaignstatus"
 	"github.com/avaargsh/adtech-platform/internal/demoview"
 	"github.com/avaargsh/adtech-platform/internal/demoweb"
 	_ "github.com/lib/pq"
@@ -30,6 +31,38 @@ func run(ctx context.Context) error {
 	defer db.Close()
 	db.SetMaxOpenConns(4)
 	db.SetMaxIdleConns(4)
+	// Both control-plane capabilities must be explicitly configured. The
+	// existing Compose overlay does not pass either credential by default.
+	configDSN, runtimeDSN := os.Getenv("ADTECH_CONFIG_READER_DSN"), os.Getenv("ADTECH_RUNTIME_READER_DSN")
+	var campaign demoweb.CampaignReader
+	if configDSN != "" || runtimeDSN != "" {
+		if configDSN == "" || runtimeDSN == "" || configDSN == runtimeDSN || configDSN == dsn || runtimeDSN == dsn {
+			return errors.New("distinct configuration read capabilities required")
+		}
+		configDB, err := sql.Open("postgres", configDSN)
+		if err != nil {
+			return errors.New("configuration reader unavailable")
+		}
+		defer configDB.Close()
+		configDB.SetMaxOpenConns(2)
+		configDB.SetMaxIdleConns(2)
+		runtimeDB, err := sql.Open("postgres", runtimeDSN)
+		if err != nil {
+			return errors.New("runtime reader unavailable")
+		}
+		defer runtimeDB.Close()
+		runtimeDB.SetMaxOpenConns(2)
+		runtimeDB.SetMaxIdleConns(2)
+		campaign = func(parent context.Context, view, version string) (campaignstatus.Observation, error) {
+			ctx, cancel := context.WithTimeout(parent, 2*time.Second)
+			defer cancel()
+			readerDB := configDB
+			if view == "effective" || view == "historical" {
+				readerDB = runtimeDB
+			}
+			return campaignstatus.Read(ctx, readerDB, "preview", view, version)
+		}
+	}
 	address := demoweb.Host
 	// Explicit opt-in for the dedicated Compose bridge and loopback-published port.
 	if os.Getenv("ADTECH_DEMO_CONSOLE_CONTAINER") == "1" {
@@ -40,13 +73,14 @@ func run(ctx context.Context) error {
 		return errors.New("local preview listener unavailable")
 	}
 	defer listener.Close()
-	handler := demoweb.NewHandler(
+	handler := demoweb.NewHandlerWithCampaign(
 		func(ctx context.Context) (demoview.BudgetSnapshot, error) {
 			return demoview.ReadPreviewBudget(ctx, db)
 		},
 		func(ctx context.Context, auctionID, impressionID string) (demoview.TradeSnapshot, error) {
 			return demoview.ReadPreviewTrade(ctx, db, auctionID, impressionID)
 		},
+		campaign,
 	)
 	server := &http.Server{
 		Handler: handler, ReadHeaderTimeout: 3 * time.Second,

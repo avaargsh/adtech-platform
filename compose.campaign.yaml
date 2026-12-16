@@ -1,0 +1,14 @@
+# Optional Campaign observation, layered on compose.yaml + compose.console.yaml.
+# Only the existing local console gains the two restricted read capabilities.
+services:
+  config:
+    networks:
+      default: {}
+      console_private: {}
+  console:
+    depends_on:
+      config:
+        condition: service_healthy
+    environment:
+      ADTECH_CONFIG_READER_DSN: postgres://preview_reader:${ADTECH_READER_PASSWORD:?missing preview password}@config:5432/adtech_config?sslmode=disable
+      ADTECH_RUNTIME_READER_DSN: postgres://preview_runtime_reader:${ADTECH_RUNTIME_READER_PASSWORD:?missing preview password}@config:5432/adtech_config?sslmode=disable

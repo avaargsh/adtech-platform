@@ -34,12 +34,10 @@ For a canonical private trade, pass the recorded `decision.config_version`
 (runtime manifest digest, not the snapshot or contract version):
 
 ```sh
-ADTECH_RUNTIME_READER_DSN="$RUNTIME_READER_DSN" \\
-  go run ./cmd/adtech-campaign-status -tenant preview -view historical \\
-    -runtime-version runtime-sha256:<64-lowercase-hex-digits>
+ADTECH_RUNTIME_READER_DSN="$RUNTIME_READER_DSN" go run ./cmd/adtech-campaign-status -tenant preview -view historical -runtime-version "$RECORDED_RUNTIME_VERSION"
 ```
 
-Replace the placeholder with the exact recorded digest (do not include angle brackets).
+Set RECORDED_RUNTIME_VERSION to the exact recorded runtime-sha256 digest before running.
 Uses only RuntimeRegistryReader.Get and its immutable manifest/snapshot restore.
 Found results include runtime_version, snapshot_version and canonical route
 metadata (bidder, campaign, contract, currency, publisher, creative, fee, TTL).

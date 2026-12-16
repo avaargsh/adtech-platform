@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/avaargsh/adtech-platform/internal/campaignstatus"
 )
 
 // Host is the only supported local browser origin. Do not publish or proxy it.
@@ -30,6 +32,15 @@ func validKey(s string) bool {
 // The typed callbacks must be the existing preview readers in the executable.
 // Loopback is a trusted local operator boundary, not authentication.
 func NewHandler[B, T any](budget func(context.Context) (B, error), trade func(context.Context, string, string) (T, error)) http.Handler {
+	return NewHandlerWithCampaign(budget, trade, nil)
+}
+
+// CampaignReader is bound to the trusted preview tenant by the executable.
+type CampaignReader func(context.Context, string, string) (campaignstatus.Observation, error)
+
+// NewHandlerWithCampaign adds an opt-in read-only configuration observation.
+// The default handler exposes only budget and trade evidence.
+func NewHandlerWithCampaign[B, T any](budget func(context.Context) (B, error), trade func(context.Context, string, string) (T, error), campaign CampaignReader) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
@@ -69,6 +80,30 @@ func NewHandler[B, T any](budget func(context.Context) (B, error), trade func(co
 				return
 			}
 			report, err = trade(r.Context(), q.Get("auction_id"), q.Get("impression_id"))
+		case "/api/v1/campaign/status":
+			if campaign == nil {
+				fail(404, "not_found")
+				return
+			}
+			q, parseErr := url.ParseQuery(r.URL.RawQuery)
+			view, version := q.Get("view"), q.Get("runtime_version")
+			expected := 1
+			if view == "historical" {
+				expected = 2
+			}
+			if parseErr != nil || len(q) != expected || len(q["view"]) != 1 ||
+				(view == "historical" && len(q["runtime_version"]) != 1) ||
+				(view != "historical" && q.Has("runtime_version")) ||
+				!campaignstatus.ValidQuery(view, version) {
+				fail(400, "invalid_query")
+				return
+			}
+			o, readErr := campaign(r.Context(), view, version)
+			if readErr != nil || o.TenantID != "preview" || o.View != view || o.ServingVerified || o.RequestedRuntimeVersion != version {
+				fail(503, "evidence_unavailable")
+				return
+			}
+			report = o
 		default:
 			fail(404, "not_found")
 			return
