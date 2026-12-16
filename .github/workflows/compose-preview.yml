@@ -26,8 +26,6 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Generate disposable credentials
-        run: sh ops/preview/init-env.sh
       - name: Install isolated Chromium test runtime
         run: |
           python3 -m pip install 'playwright==1.51.0'
@@ -36,6 +34,35 @@ jobs:
         run: python3 tests/smoke/console_contract_test.py
       - name: Verify signed trade through read-only evidence CLI and Chromium
         env:
-          ADTECH_BROWSER_TEST: '1'
-          COMPOSE_PROJECT_NAME: adtech-ci-evidence-${{ github.run_id }}-${{ github.run_attempt }}
-        run: bash tests/smoke/compose_evidence.sh
+          COMPOSE_PROJECT_NAME: adtech-preview-test-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+        run: make demo-test
+  delivery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      COMPOSE_PROJECT_NAME: adtech-demo-ci-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate one-command operator lifecycle
+        shell: bash
+        run: |
+          set -euo pipefail
+          make demo-up
+          make demo-seed
+          for _ in $(seq 1 30); do
+            if curl --fail --silent --max-time 2 http://127.0.0.1:8787/api/v1/budget >/dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail --silent --show-error --max-time 5 http://127.0.0.1:8787/api/v1/budget | python3 -c 'import json,sys; p=json.load(sys.stdin); assert p["scope"]=="synthetic-preview" and p["tenant_id"]=="preview" and not p["has_reconciliation_violations"] and not p["truncated"]; assert len(p["accounts"])==1; a=p["accounts"][0]; assert (a["campaign_id"],a["currency"],a["limit_nano"],a["reserved_nano"],a["consumed_nano"],a["available_nano"])==("c","USD","100000","0","0","100000")'
+          receipt=$(make demo-run)
+          auction=$(printf '%s\n' "$receipt" | sed -n 's/^Query Auction ID: \(demo-[a-f0-9]*\) \/ Impression ID: i$/\1/p')
+          [[ "$auction" =~ ^demo-[a-f0-9]{32}$ ]]
+          curl --fail --silent --show-error --max-time 5 "http://127.0.0.1:8787/api/v1/trade?auction_id=$auction&impression_id=i" | python3 -c 'import json,sys; p=json.load(sys.stdin); assert p["found"] and p["auction_id"]==sys.argv[1] and p["impression_id"]=="i"; assert p["reservation"]["state"]=="consumed"; j=p["journal"]; assert (j["amount_nano"],j["fee_nano"],j["publisher_nano"])==("101","15","86")' "$auction"
+          curl --fail --silent --show-error --max-time 5 http://127.0.0.1:8787/api/v1/budget | python3 -c 'import json,sys; p=json.load(sys.stdin); assert not p["has_reconciliation_violations"] and len(p["accounts"])==1; a=p["accounts"][0]; assert (a["reserved_nano"],a["consumed_nano"],a["available_nano"])==("0","101","99899")'
+          volumes=$(docker volume ls -q --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")
+          [[ -n "$volumes" ]]
+          make demo-down
+          [[ -z "$(docker ps -q --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")" ]]
+          [[ "$volumes" == "$(docker volume ls -q --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")" ]]
+          test -f .env && test -f .adtech-demo-project
+          echo 'PASS: actual Make delivery, canonical billing, read-only evidence, stopped services and retained volumes'
