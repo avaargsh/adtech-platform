@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 
-STATES = ("initial", "reserved", "consumed", "released", "unavailable", "recovered")
+STATES = ("initial", "reserved", "consumed", "released", "unavailable", "recovered", "config-unavailable", "config-recovered")
 
 
 def capture(page, state):
