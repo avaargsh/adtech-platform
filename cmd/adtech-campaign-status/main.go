@@ -13,22 +13,11 @@ import (
 	"os/signal"
 	"time"
 
-	"github.com/avaargsh/adtech-platform/internal/configsnapshot"
+	"github.com/avaargsh/adtech-platform/internal/campaignstatus"
 	_ "github.com/lib/pq"
 )
 
-type observation struct {
-	TenantID        string   `json:"tenant_id"`
-	View            string   `json:"view"`
-	Found           bool     `json:"found"`
-	Generation      int64    `json:"generation,omitempty"`
-	SnapshotVersion string   `json:"snapshot_version,omitempty"`
-	RuntimeVersion  string   `json:"runtime_version,omitempty"`
-	WorkerIDs       []string `json:"worker_ids,omitempty"`
-	ServingVerified bool     `json:"serving_verified"`
-	RequestedRuntimeVersion string `json:"requested_runtime_version,omitempty"`
-	Routes []configsnapshot.Route `json:"routes,omitempty"`
-}
+type observation = campaignstatus.Observation
 
 type readerFunc func(context.Context, string, string, string, string) (observation, error)
 
@@ -39,43 +28,7 @@ func readObservation(ctx context.Context, view, tenant, dsn, runtimeVersion stri
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
-	switch view {
-	case "desired":
-		reader, err := configsnapshot.NewRegistryReader(db)
-		if err != nil {
-			return observation{}, err
-		}
-		generation, snapshot, found, err := reader.Desired(ctx, tenant)
-		if err != nil || !found {
-			return observation{}, err
-		}
-		return observation{Found: true, Generation: generation, SnapshotVersion: snapshot.Version()}, nil
-	case "effective":
-		reader, err := configsnapshot.NewRuntimeRegistryReader(db)
-		if err != nil {
-			return observation{}, err
-		}
-		a, _, _, found, err := reader.EffectiveRuntime(ctx, tenant)
-		if err != nil || !found {
-			return observation{}, err
-		}
-		return observation{Found: true, Generation: a.Generation, SnapshotVersion: a.SnapshotVersion, RuntimeVersion: a.RuntimeVersion, WorkerIDs: a.WorkerIDs}, nil
-	case "historical":
-		reader, err := configsnapshot.NewRuntimeRegistryReader(db)
-		if err != nil {
-			return observation{}, err
-		}
-		manifest, snapshot, found, err := reader.Get(ctx, tenant, runtimeVersion)
-		if err != nil || !found {
-			return observation{}, err
-		}
-		if manifest == nil || snapshot == nil || manifest.TenantID() != tenant || snapshot.TenantID() != tenant || manifest.Version() != runtimeVersion {
-			return observation{}, fmt.Errorf("historical configuration identity mismatch")
-		}
-		return observation{Found: true, RuntimeVersion: manifest.Version(), SnapshotVersion: snapshot.Version(), Routes: snapshot.Routes()}, nil
-	default:
-		return observation{}, fmt.Errorf("invalid status view")
-	}
+	return campaignstatus.Read(ctx, db, tenant, view, runtimeVersion)
 }
 
 func run(parent context.Context, args []string, configDSN, runtimeDSN string, out, errOut io.Writer, read readerFunc) int {
