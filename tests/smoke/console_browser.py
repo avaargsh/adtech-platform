@@ -20,11 +20,15 @@ def main():
         page.on("response", lambda r: bad_responses.append((r.status, r.url)) if r.status >= 400 and not r.url.endswith("/favicon.ico") else None)
         page.goto(BASE + "/", wait_until="domcontentloaded", timeout=15000)
         expect(page.get_by_role("heading", name="Budget & Billing")).to_be_visible()
+        expect(page.locator("#overview-title")).to_be_visible()
+        expect(page.locator("nav a[href='#trade-title']")).to_be_visible()
         expect(page.get_by_role("heading", name="Auction Explorer")).to_be_visible()
         if state == "unavailable":
             expect(page.locator("#budget-status")).to_have_text("Evidence unavailable. No balance can be reported.", timeout=10000)
             expect(page.locator("#budget-table tbody tr")).to_have_count(0)
             expect(page.locator("#budget-time")).to_be_empty()
+            expect(page.locator(".metric strong")).to_have_text(["—"]*4)
+            expect(page.locator("#overview-context")).to_be_empty()
         else:
             expect(page.locator("#budget-status")).to_have_text("No internal reconciliation violations observed.", timeout=10000)
             values = {
@@ -36,6 +40,8 @@ def main():
             expect(page.locator("#budget-table tbody tr")).to_have_count(1)
             expect(page.locator("#budget-table tbody td")).to_have_text(values)
             expect(page.locator("#budget-time")).to_contain_text("Observed:")
+            expect(page.locator(".metric strong")).to_have_text([values[2],values[5],values[3],values[4]])
+            expect(page.locator("#overview-context")).to_contain_text("nano USD")
         page.get_by_label("Auction ID").fill("expires" if state=="released" else "evidence-paid")
         page.get_by_label("Impression ID").fill("i")
         page.get_by_role("button", name="Find trade").click()

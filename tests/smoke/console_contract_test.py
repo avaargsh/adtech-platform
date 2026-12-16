@@ -33,11 +33,22 @@ def main():
         def check(label,fn):
             try: fn(); cases.append((label,True)); print("PASS",label)
             except AssertionError: cases.append((label,False)); print("FAIL",label)
+        def navigation_semantics():
+            expect(page.get_by_role("navigation", name="演示版导航")).to_have_attribute("lang", "zh-CN")
+            expect(page.get_by_role("heading", level=1)).to_have_count(1)
+            expect(page.locator("h1#overview-title")).to_be_visible()
+            expect(page.get_by_role("heading", name="Budget & Billing", level=2)).to_be_visible()
+        check("Chinese navigation and unique page heading", navigation_semantics)
         def budget(response, good):
             state["budget"]=response; page.locator("#refresh").click()
             expect(page.locator("#budget-status")).to_contain_text("No internal reconciliation" if good else "Evidence unavailable",timeout=1500)
-            if good: expect(page.locator("#budget-table")).to_contain_text("9223372036854775807")
-            else: expect(page.locator("#budget-table")).to_be_empty()
+            if good:
+                expect(page.locator("#budget-table")).to_contain_text("9223372036854775807")
+                expect(page.locator("#overview-limit")).to_have_text("9223372036854775807")
+            else:
+                expect(page.locator("#budget-table")).to_be_empty()
+                expect(page.locator(".metric strong")).to_have_text(["—"]*4)
+                expect(page.locator("#overview-context")).to_be_empty()
         def trade(response, good, code=200):
             state.update(trade=response,status=code)
             page.locator("#auction").fill("a"); page.locator("#impression").fill("i"); page.get_by_role("button",name="Find trade").click()
@@ -45,6 +56,15 @@ def main():
             if good: expect(page.locator("#trade-evidence")).to_contain_text("9223372036854775807")
             else: expect(page.locator("#trade-evidence")).to_be_empty()
         check("exact int64 budget",lambda:budget(BUDGET,True))
+        def no_overview(response):
+            state["budget"]=response; page.locator("#refresh").click()
+            expect(page.locator("#refresh")).to_be_enabled()
+            expect(page.locator(".metric strong")).to_have_text(["—"]*4)
+            expect(page.locator("#overview-context")).to_be_empty()
+        check("multiple currencies never aggregated",lambda:no_overview({**BUDGET,"accounts":[ACCOUNT,{**ACCOUNT,"currency":"EUR","campaign_id":"d"}]}))
+        check("truncated account observation withheld",lambda:no_overview({**BUDGET,"truncated":True}))
+        check("empty account observation withheld",lambda:no_overview({**BUDGET,"accounts":[]}))
+        check("restore exact account evidence",lambda:budget(BUDGET,True))
         check("exact int64 journal",lambda:trade(TRADE,True))
         bad=copy.deepcopy(TRADE); bad["journal"]["amount_nano"]=9223372036854775807
         check("reject JSON numeric journal",lambda:trade(bad,False))
