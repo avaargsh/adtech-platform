@@ -33,6 +33,12 @@ def main():
         def check(label,fn):
             try: fn(); cases.append((label,True)); print("PASS",label)
             except AssertionError: cases.append((label,False)); print("FAIL",label)
+        def navigation_semantics():
+            expect(page.get_by_role("navigation", name="演示版导航")).to_have_attribute("lang", "zh-CN")
+            expect(page.get_by_role("heading", level=1)).to_have_count(1)
+            expect(page.locator("h1#overview-title")).to_be_visible()
+            expect(page.get_by_role("heading", name="Budget & Billing", level=2)).to_be_visible()
+        check("Chinese navigation and unique page heading", navigation_semantics)
         def budget(response, good):
             state["budget"]=response; page.locator("#refresh").click()
             expect(page.locator("#budget-status")).to_contain_text("No internal reconciliation" if good else "Evidence unavailable",timeout=1500)
