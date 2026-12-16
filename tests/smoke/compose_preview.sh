@@ -22,6 +22,23 @@ require_empty_inventory containers ps -aq
 require_empty_inventory volumes volume ls -q
 require_empty_inventory networks network ls -q
 sql(){ docker compose exec -T db psql -X -U postgres -d adtech -v ON_ERROR_STOP=1 -qAt -c "$1"; }
+# Reuse the independent policy-evidence audit; do not duplicate its SQL.
+# Switch to the existing read-only auditor role inside a read-only transaction
+# on the disposable database. A failed query must never mean zero findings.
+assert_policy_evidence_clean(){
+  local phase=$1 findings
+  if ! findings=$(docker compose exec -T db psql -X -U postgres -d adtech -v ON_ERROR_STOP=1 -qAt \
+    -c 'BEGIN READ ONLY; SET LOCAL ROLE adtech_budget_auditor;' -f - -c 'COMMIT;' \
+    < ops/sql/policy_evidence_reconciliation.sql); then
+    printf 'Policy evidence audit failed: %s\n' "$phase" >&2
+    return 1
+  fi
+  if [[ -n "$findings" ]]; then
+    printf 'Policy evidence drift: %s\n%s\n' "$phase" "$findings" >&2
+    return 1
+  fi
+  printf 'PASS: independent policy evidence reconciliation (%s)\n' "$phase"
+}
 config_sql(){ docker compose exec -T config psql -X -U postgres -d adtech_config -v ON_ERROR_STOP=1 -qAt -c "$1"; }
 inbox(){ docker compose --profile delivery exec -T consumer psql -X -U postgres -d adtech_consumer -v ON_ERROR_STOP=1 -qAt -c "$1"; }
 client(){ docker compose run --rm -T --no-deps client "$@"; }
@@ -156,6 +173,7 @@ client metrics
 for table in impression_evidence journal billing_outbox; do
   [[ "$(sql "SELECT count(*) FROM adtech_budget.$table WHERE tenant_id='preview'")" == 1 ]]
 done
+assert_policy_evidence_clean initial-billing
 # Let the independent periodic worker reclaim an issued but unbilled grant.
 client expire
 client dsp-count 2
@@ -186,6 +204,7 @@ done
 [[ "$(sql "SELECT reserved_nano||':'||consumed_nano FROM adtech_budget.account WHERE tenant_id='preview'")" == 0:101 ]]
 [[ "$(sql "SELECT count(*) FROM adtech_budget.journal WHERE tenant_id='preview'")" == 1 ]]
 [[ "$(sql "SELECT count(*) FROM adtech_budget.reconciliation_violations")" == 0 ]]
+assert_policy_evidence_clean expiry-reclaim
 client worker-metrics
 client prometheus
 # Outbox is durable but no external publisher is enabled in this preview.
@@ -202,6 +221,7 @@ client ready
 [[ "$(sql "SELECT reserved_nano||':'||consumed_nano FROM adtech_budget.account WHERE tenant_id='preview'")" == 0:101 ]]
 [[ "$(sql "SELECT count(*) FROM adtech_budget.reconciliation_violations")" == 0 ]]
 [[ "$(sql "SELECT count(*) FROM adtech_budget.billing_outbox WHERE tenant_id='preview' AND acked_at IS NULL AND claim_token IS NULL AND attempts=0")" == 1 ]]
+assert_policy_evidence_clean database-restart
 # Start the optional delivery profile only after proving the source row is pending.
 # A mis-mounted source migration tree must be rejected without any DB
 # connection. This uses the actual consumer bootstrap in a networkless,
@@ -302,4 +322,5 @@ for table in impression_evidence journal billing_outbox; do
 done
 [[ "$(sql "SELECT reserved_nano||':'||consumed_nano FROM adtech_budget.account WHERE tenant_id='preview'")" == 0:202 ]]
 [[ "$(sql "SELECT count(*) FROM adtech_budget.reconciliation_violations")" == 0 ]]
+assert_policy_evidence_clean post-restart-redelivery
 echo 'PASS: Compose concurrent duplicate auction/billing, post-restart durable delivery and zero financial drift'
