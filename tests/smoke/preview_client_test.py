@@ -12,6 +12,40 @@ spec.loader.exec_module(client)
 
 
 class PreviewClientEvidenceTest(unittest.TestCase):
+    def test_showcase_metrics_distinguishes_zero_absent_and_invalid(self):
+        response = MagicMock()
+        response.status = 200
+        response.__enter__.return_value = response
+        def payload(result):
+            return client.json.dumps({"status": "success", "data": {
+                "resultType": "vector", "result": result}}).encode()
+        sample = {"metric": {}, "value": [1700000000, "0"]}
+        with patch.object(client.OPENER, "open", return_value=response) as get:
+            response.read.return_value = payload([sample])
+            self.assertEqual(client.showcase_metric("policy_up"), {
+                "status": "observed", "value": "0", "evaluation_timestamp_seconds": 1700000000})
+            self.assertEqual(get.call_args.kwargs, {"timeout": 3})
+            self.assertTrue(get.call_args.args[0].startswith("http://127.0.0.1:9090/api/v1/query?"))
+            response.read.return_value = payload([])
+            self.assertEqual(client.showcase_metric("policy_up"), {"status": "no_sample"})
+            for raw in (payload([sample, sample]), payload([{"value": [1700000000, "NaN"]}]),
+                        payload([{"value": [1700000000, "-1"]}]), b"not json", b"x" * 65537):
+                response.read.return_value = raw
+                self.assertEqual(client.showcase_metric("policy_up"), {"status": "unavailable"})
+            get.reset_mock()
+            with self.assertRaises(KeyError):
+                client.showcase_metric("arbitrary_query")
+            get.assert_not_called()
+        with patch.object(client.OPENER, "open", side_effect=OSError("private error")):
+            self.assertEqual(client.showcase_metric("policy_up"), {"status": "unavailable"})
+
+    def test_showcase_report_contains_only_fixed_queries(self):
+        with patch.object(client, "showcase_metric", return_value={"status": "no_sample"}) as query:
+            report = client.showcase_metrics()
+        self.assertEqual(report["scope"], "synthetic-preview")
+        self.assertEqual(set(report["metrics"]), set(client.SHOWCASE_QUERIES))
+        self.assertEqual(query.call_count, len(client.SHOWCASE_QUERIES))
+
     def test_unavailable_requires_http_503_for_valid_request(self):
         with patch.object(client, "post", return_value=(503, None)) as post:
             client.unavailable_auction("gap")

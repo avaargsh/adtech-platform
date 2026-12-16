@@ -2,12 +2,14 @@
 import hashlib
 import hmac
 import json
+import math
 import os
 import sys
 import threading
 import time
 import urllib.error
 import urllib.request
+import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
 BATCH_SIZE = 8
@@ -97,6 +99,60 @@ def concurrent_bill(event):
         raise RuntimeError("concurrent signed billing did not return all HTTP 200")
 
 
+# Fixed operator-only query names; never accept a URL or PromQL from the caller.
+SHOWCASE_QUERIES = {
+    "policy_up": 'up{job="policy"}',
+    "reclaimer_up": 'up{job="reclaimer"}',
+    "http_requests_per_second_5m": 'sum(rate(adtech_http_requests_total{job="policy"}[5m]) and on(job,instance) (up{job="policy"} == 1))',
+    "http_5xx_per_second_5m": 'sum(rate(adtech_http_requests_total{job="policy",outcome="5xx"}[5m]) and on(job,instance) (up{job="policy"} == 1))',
+    "http_p99_seconds_5m": 'histogram_quantile(0.99,sum by (le) (rate(adtech_http_request_duration_seconds_bucket{job="policy"}[5m]) and on(job,instance) (up{job="policy"} == 1)))',
+    "policy_db_in_use_connections": 'sum(adtech_db_in_use_connections{job="policy"} and on(job,instance) (up{job="policy"} == 1))',
+    "reclaimer_incomplete_per_second_5m": 'sum(rate(adtech_reclaim_sweeps_total{job="reclaimer",outcome="incomplete"}[5m]) and on(job,instance) (up{job="reclaimer"} == 1))',
+    "reclaimer_last_success_timestamp_seconds": 'adtech_reclaim_last_success_timestamp_seconds{job="reclaimer"} and on(job,instance) (up{job="reclaimer"} == 1)',
+}
+
+
+def showcase_metric(name):
+    query = SHOWCASE_QUERIES[name]
+    url = "http://127.0.0.1:9090/api/v1/query?" + urllib.parse.urlencode({"query": query})
+    try:
+        with OPENER.open(url, timeout=3) as response:
+            if response.status != 200:
+                raise ValueError("query failed")
+            raw = response.read(65537)
+        if len(raw) > 65536:
+            raise ValueError("response too large")
+        payload = json.loads(raw)
+        if payload["status"] != "success" or payload["data"]["resultType"] != "vector":
+            raise ValueError("invalid query result")
+        result = payload["data"]["result"]
+        if not isinstance(result, list):
+            raise ValueError("invalid vector")
+        if not result:
+            return {"status": "no_sample"}
+        if len(result) != 1:
+            raise ValueError("unexpected cardinality")
+        stamp, value = result[0]["value"]
+        if type(stamp) not in (int, float) or not math.isfinite(stamp) or stamp <= 0:
+            raise ValueError("invalid evaluation time")
+        if not isinstance(value, str) or not math.isfinite(float(value)) or float(value) < 0:
+            raise ValueError("invalid sample")
+        if name.endswith("_up") and float(value) not in (0, 1):
+            raise ValueError("invalid target status")
+        return {"status": "observed", "value": value, "evaluation_timestamp_seconds": stamp}
+    except (OSError, ValueError, KeyError, TypeError, IndexError, OverflowError):
+        return {"status": "unavailable"}
+
+
+def showcase_metrics():
+    # Independent instant queries; evaluation timestamps are not scrape times.
+    names = tuple(SHOWCASE_QUERIES)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(showcase_metric, names))
+    return {"scope": "synthetic-preview", "source": "private-prometheus",
+            "metrics": dict(zip(names, results))}
+
+
 def main():
     phase = sys.argv[1]
     if phase == "ready":
@@ -175,6 +231,10 @@ def main():
                 pass
             time.sleep(1)
         raise RuntimeError("Prometheus targets not healthy")
+    elif phase == "showcase-metrics":
+        if len(sys.argv) != 2:
+            raise ValueError("showcase metrics accepts no query arguments")
+        print(json.dumps(showcase_metrics(), sort_keys=True))
     elif phase == "expire":
         auction("expires")
     else:
