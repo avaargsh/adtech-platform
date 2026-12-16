@@ -59,20 +59,9 @@ func ReadPreviewBudget(parent context.Context, db *sql.DB) (BudgetSnapshot, erro
 		return BudgetSnapshot{}, err
 	}
 	defer tx.Rollback()
-	var observed time.Time
-	var eligible bool
-	err = tx.QueryRowContext(ctx, `SELECT transaction_timestamp(),
- (current_user=session_user AND current_user='preview_auditor' AND r.rolcanlogin AND NOT r.rolsuper
- AND NOT r.rolcreatedb AND NOT r.rolcreaterole AND NOT r.rolreplication AND NOT r.rolbypassrls
- AND pg_has_role(r.oid,'adtech_budget_auditor'::regrole,'USAGE')
- AND NOT EXISTS (SELECT 1 FROM pg_roles g WHERE left(g.rolname::text,14)='adtech_budget_'
- AND g.oid<>r.oid AND g.rolname<>'adtech_budget_auditor' AND pg_has_role(r.oid,g.oid,'MEMBER')))
- FROM pg_roles r WHERE r.rolname=current_user`).Scan(&observed, &eligible)
+	observed, err := previewAuditIdentity(ctx, tx)
 	if err != nil {
 		return BudgetSnapshot{}, err
-	}
-	if !eligible {
-		return BudgetSnapshot{}, errors.New("independent preview audit login required")
 	}
 	out := BudgetSnapshot{Scope: "synthetic-preview", TenantID: "preview", ObservedAt: observed.UTC(), Accounts: make([]BudgetAccount, 0)}
 	rows, err := tx.QueryContext(ctx, `SELECT campaign_id,currency,limit_nano,reserved_nano,consumed_nano
