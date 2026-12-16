@@ -69,7 +69,36 @@ const evidenceFields = {
   journal:["event_id","campaign_id","publisher_id","currency","amount_nano","fee_nano","publisher_nano"]
 };
 function clearTrade() {
-  byId("trade-summary").replaceChildren(); byId("trade-evidence").replaceChildren(); byId("trade-time").textContent="";
+  byId("trade-lifecycle").replaceChildren(); byId("trade-summary").replaceChildren(); byId("trade-evidence").replaceChildren(); byId("trade-time").textContent="";
+}
+function tradeLifecycle(p) {
+  const result=document.createDocumentFragment();
+  result.append(node("h3","交易生命周期 · 证据观察"));
+  const list=node("ol");list.className="trade-stages";
+  const stages=[
+    ["claim","交易认领","claimed_at","认领时间"],
+    ["resolution","认领处理","resolved_at","处理时间"],
+    ["decision","竞价决策",null,null],
+    ["reservation","资金预留",null,null],
+    ["authorization","交付授权","issued_at","签发时间"],
+    ["impression","展示证据","accepted_at","接收时间"],
+    ["journal","资金入账",null,null]
+  ];
+  for(const [key,label,timeField,timeLabel] of stages){
+    const item=node("li");item.dataset.stage=key;
+    const evidence=p[key],observed=evidence!==null;
+    const heading=node("strong",label);
+    const state=node("span",observed?"已观察":"未观察");state.className="stage-state"+(observed?" ok":"");
+    item.append(heading,state);
+    if(observed&&key==="reservation")item.append(node("p","记录状态："+String(evidence.state)));
+    if(observed&&timeField&&typeof evidence[timeField]==="string"&&Number.isFinite(Date.parse(evidence[timeField]))){
+      const time=node("time",evidence[timeField]);time.dateTime=evidence[timeField];
+      const detail=node("p",timeLabel+"：");detail.append(time);item.append(detail);
+    }
+    list.append(item);
+  }
+  const note=node("p","按业务环节排列，并非事件实际发生顺序；未观察不等于失败，未提供的时间不推算。");note.className="note";
+  result.append(list,note);return result;
 }
 function tradeSummary(journal) {
   const result=document.createDocumentFragment();
@@ -115,9 +144,9 @@ async function trade(event) {
       }
       fragment.append(item);
     }
-    const summary=tradeSummary(p.journal);
+    const summary=tradeSummary(p.journal), lifecycle=tradeLifecycle(p);
     if(auctionInput.value!==auction||impressionInput.value!==impression)throw new Error("Query changed");
-    byId("trade-summary").append(summary); byId("trade-evidence").append(fragment); status("trade-status","Persisted evidence observed.","ok");
+    byId("trade-lifecycle").append(lifecycle); byId("trade-summary").append(summary); byId("trade-evidence").append(fragment); status("trade-status","Persisted evidence observed.","ok");
   } catch (_) {clearTrade(); status("trade-status","Evidence unavailable. No trade state can be reported.","error");}
   finally {button.disabled=false; auctionInput.disabled=false; impressionInput.disabled=false;}
 }

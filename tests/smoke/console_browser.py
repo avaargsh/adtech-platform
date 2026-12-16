@@ -92,14 +92,19 @@ def main():
             expect(page.locator("#trade-evidence article")).to_have_count(0)
             expect(page.locator("#trade-time")).to_be_empty()
             expect(page.locator("#trade-summary")).to_be_empty()
+            expect(page.locator("#trade-lifecycle")).to_be_empty()
             assert len(bad_responses) == 2 and all(code == 503 and "/api/v1/" in url for code,url in bad_responses), bad_responses
         elif state == "initial":
             expect(page.locator("#trade-status")).to_have_text("No evidence observed for this exact key.")
             expect(page.locator("#trade-evidence article")).to_have_count(0)
             expect(page.locator("#trade-summary")).to_be_empty()
+            expect(page.locator("#trade-lifecycle")).to_be_empty()
         else:
             expect(page.locator("#trade-status")).to_have_text("Persisted evidence observed.")
             expect(page.locator("#trade-evidence article")).to_have_count(7)
+            expect(page.locator("#trade-lifecycle li")).to_have_count(7)
+            expect(page.locator("#trade-lifecycle li[data-stage=reservation] .stage-state")).to_have_text("已观察")
+            expect(page.locator("#trade-lifecycle li[data-stage=journal] .stage-state")).to_have_text("已观察" if state == "consumed" else "未观察")
             reservation = page.locator("article").filter(has=page.get_by_role("heading", name="reservation", exact=True))
             expect(reservation.locator("dd").first).to_have_text(state)
             journal = page.locator("article").filter(has=page.get_by_role("heading", name="journal", exact=True))
