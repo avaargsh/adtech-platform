@@ -68,13 +68,30 @@ const evidenceFields = {
   impression:["event_id","publisher_id","occurred_at","accepted_at"],
   journal:["event_id","campaign_id","publisher_id","currency","amount_nano","fee_nano","publisher_nano"]
 };
+function clearTrade() {
+  byId("trade-summary").replaceChildren(); byId("trade-evidence").replaceChildren(); byId("trade-time").textContent="";
+}
+function tradeSummary(journal) {
+  const result=document.createDocumentFragment();
+  result.append(node("h3","单笔资金流转"));
+  if(journal===null){result.append(node("p","未观察到账本，不报告扣费或分成金额。"));return result;}
+  if(typeof journal.currency!=="string"||!/^[A-Z]{3}$/.test(journal.currency))throw new Error("Invalid journal currency");
+  const grid=node("dl");grid.className="trade-split";
+  for(const [label,field] of [["账本扣费","amount_nano"],["平台费用","fee_nano"],["媒体分成","publisher_nano"]]){
+    const card=node("div");card.append(node("dt",label),node("dd",exact(journal[field])+" nano "+journal.currency));grid.append(card);
+  }
+  const note=node("p","仅展示该笔合成交易的已观察账本金额，不代表真实收入或外部结算。");note.className="note";
+  result.append(grid,note);return result;
+}
 async function trade(event) {
   event.preventDefault();
   const form=byId("trade-form"),button=form.querySelector("button");
-  button.disabled=true; byId("trade-evidence").replaceChildren(); byId("trade-time").textContent="";
+  if(button.disabled)return;
+  const auctionInput=byId("auction"), impressionInput=byId("impression");
+  button.disabled=true; auctionInput.disabled=true; impressionInput.disabled=true; clearTrade();
   status("trade-status","Reading exact trade evidence…");
   try {
-    const auction=byId("auction").value, impression=byId("impression").value;
+    const auction=auctionInput.value, impression=impressionInput.value;
     const query=new URLSearchParams({auction_id:auction, impression_id:impression});
     const p=await read("/api/v1/trade?"+query.toString());
     if(p.scope!=="synthetic-preview" || p.tenant_id!=="preview" || p.auction_id!==auction || p.impression_id!==impression || typeof p.found!=="boolean" || typeof p.observed_at!=="string") throw new Error("Invalid observation");
@@ -98,12 +115,17 @@ async function trade(event) {
       }
       fragment.append(item);
     }
-    byId("trade-evidence").append(fragment); status("trade-status","Persisted evidence observed.","ok");
-  } catch (_) {byId("trade-time").textContent=""; status("trade-status","Evidence unavailable. No trade state can be reported.","error");}
-  finally {button.disabled=false;}
+    const summary=tradeSummary(p.journal);
+    if(auctionInput.value!==auction||impressionInput.value!==impression)throw new Error("Query changed");
+    byId("trade-summary").append(summary); byId("trade-evidence").append(fragment); status("trade-status","Persisted evidence observed.","ok");
+  } catch (_) {clearTrade(); status("trade-status","Evidence unavailable. No trade state can be reported.","error");}
+  finally {button.disabled=false; auctionInput.disabled=false; impressionInput.disabled=false;}
 }
 byId("refresh").addEventListener("click",budget);
 byId("trade-form").addEventListener("submit",trade);
+for(const id of ["auction","impression"])byId(id).addEventListener("input",()=>{
+  clearTrade();status("trade-status","Enter an exact auction and impression ID.");
+});
 budget();
 
 const runtimeDigest = /^runtime-sha256:[0-9a-f]{64}$/;

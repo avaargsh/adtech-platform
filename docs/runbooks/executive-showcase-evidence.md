@@ -13,3 +13,5 @@ Baseline: 28357d44a04eebe2d9001b2806a9dec80f3f4ef3. Five exact-main workflows su
 | CI and browser artifacts | Exact SHA Actions and screenshot receipts | Historical tests, not live state | Inspect actual artifacts before release |
 
 No new routes or permissions in this slice. Preserve loopback, GET-only, CSP and existing reader ownership. Business flow is conceptual, not an observed transaction. Demo guide links to existing Make workflow; it does not execute commands. Full runtime acceptance and independent review required before merge.
+
+Process 02 first slice: the transaction summary uses only the exact-key canonical journal from the existing trade API, validates integer conservation and currency, and displays charge/fee/publisher amounts as exact decimal nano-currency strings. Missing journal does not imply zero; editing either key clears prior summary, timestamp and raw evidence. No new endpoints, ledger, settlement claims, or aggregate KPIs. Real Compose assertions must cover the committed 101/15/86 split and withhold amounts on absent or unavailable evidence.

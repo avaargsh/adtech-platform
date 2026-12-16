@@ -91,10 +91,12 @@ def main():
             expect(page.locator("#trade-status")).to_have_text("Evidence unavailable. No trade state can be reported.", timeout=10000)
             expect(page.locator("#trade-evidence article")).to_have_count(0)
             expect(page.locator("#trade-time")).to_be_empty()
+            expect(page.locator("#trade-summary")).to_be_empty()
             assert len(bad_responses) == 2 and all(code == 503 and "/api/v1/" in url for code,url in bad_responses), bad_responses
         elif state == "initial":
             expect(page.locator("#trade-status")).to_have_text("No evidence observed for this exact key.")
             expect(page.locator("#trade-evidence article")).to_have_count(0)
+            expect(page.locator("#trade-summary")).to_be_empty()
         else:
             expect(page.locator("#trade-status")).to_have_text("Persisted evidence observed.")
             expect(page.locator("#trade-evidence article")).to_have_count(7)
@@ -103,8 +105,11 @@ def main():
             journal = page.locator("article").filter(has=page.get_by_role("heading", name="journal", exact=True))
             if state == "consumed":
                 expect(journal.locator("dd")).to_have_text(["event-evidence-paid","c","pub","USD","101","15","86"])
+                expect(page.locator("#trade-summary .trade-split dd")).to_have_text(["101 nano USD","15 nano USD","86 nano USD"])
             else:
                 expect(journal).to_contain_text("Not observed")
+                expect(page.locator("#trade-summary")).to_contain_text("未观察到账本")
+                expect(page.locator("#trade-summary .trade-split")).to_have_count(0)
             expect(page.locator("#trade-time")).to_contain_text("Observed:")
         if state != "unavailable":
             assert not bad_responses, bad_responses

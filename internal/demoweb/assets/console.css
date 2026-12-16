@@ -25,3 +25,7 @@ main{max-width:1360px;margin:auto;padding:28px;display:grid;gap:20px}section{bac
 .ops-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:12px}
 .ops-state{font-size:1.25rem;font-weight:700;margin:8px 0;line-height:1.4}
 #operations h3{margin-top:18px}#operations .evidence h3{margin:0 0 8px}
+
+/* Canonical single-trade journal summary; no aggregate financial inference. */
+#trade-summary:not(:empty){border:1px solid var(--line);border-radius:12px;padding:16px;margin:12px 0;background:var(--panel-raised)}
+#trade-summary h3{margin:0 0 12px}.trade-split{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));gap:12px}.trade-split>div{padding:12px;border:1px solid var(--line);border-radius:8px;min-width:0}.trade-split dt{margin:0}.trade-split dd{font-weight:700;color:var(--text);font-size:1.1rem}.trade-split>div:first-child dd{color:var(--cyan)}
