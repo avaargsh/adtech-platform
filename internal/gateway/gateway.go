@@ -9,7 +9,6 @@ import (
  "io"
  "mime"
  "net/http"
- "strings"
 
  "github.com/avaargsh/adtech-platform/internal/auction"
  "github.com/avaargsh/adtech-platform/internal/demand"
@@ -139,5 +138,3 @@ func decodeRequest(body io.Reader)(demand.Request,error){
  return req,nil
 }
 
-// Reject NUL before routing: PostgreSQL text and impression evidence cannot represent it.
-func validID(s string)bool{return len(s)>0&&len(s)<=128&&strings.TrimSpace(s)==s&&!strings.ContainsRune(s,0)}

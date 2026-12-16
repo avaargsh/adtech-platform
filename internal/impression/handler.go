@@ -20,6 +20,7 @@ import (
 
  "github.com/avaargsh/adtech-platform/internal/policyservice"
  "github.com/avaargsh/adtech-platform/internal/producerkey"
+ "github.com/avaargsh/adtech-platform/internal/wireidentity"
 )
 
 const MaxBody = 16 << 10
@@ -35,7 +36,7 @@ type Handler struct {
 }
 var uuidPattern=regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 var hexPattern=regexp.MustCompile("^[0-9a-f]{64}$")
-func validID(s string)bool{return len(s)>0&&len(s)<=128&&utf8.ValidString(s)&&strings.TrimSpace(s)==s&&!strings.ContainsRune(s,0)}
+func validID(s string)bool{return wireidentity.Valid(s)}
 func New(p Poster,credentials map[string]Credential,limit int,timeout time.Duration)(*Handler,error){
  if p==nil||len(credentials)==0||len(credentials)>MaxCredentials||limit<1||limit>4096||timeout<=0||timeout>5*time.Second{return nil,errors.New("invalid impression configuration")}
  snapshot:=make(map[string]Credential,len(credentials))
@@ -78,9 +79,10 @@ func decode(raw []byte)(policyservice.Impression,error){
   k,ok:=token.(string);if !ok{return e,invalid}
   switch k{case "tenant_id","auction_id","impression_id","authorization_id","event_id","creative_id","occurred_at":default:return e,invalid}
   if _,exists:=fields[k];exists{return e,invalid}
-  var v *string
-  if err:=d.Decode(&v);err!=nil||v==nil||!validID(*v){return e,invalid}
-  fields[k]=*v
+  var v json.RawMessage
+  if err:=d.Decode(&v);err!=nil{return e,invalid}
+  decoded,ok:=wireidentity.Decode(v);if !ok{return e,invalid}
+  fields[k]=decoded
  }
  token,err=d.Token();if err!=nil||token!=json.Delim('}')||len(fields)!=7{return e,invalid}
  if _,err=d.Token();err!=io.EOF{return e,invalid}
