@@ -36,8 +36,13 @@ def main():
         def budget(response, good):
             state["budget"]=response; page.locator("#refresh").click()
             expect(page.locator("#budget-status")).to_contain_text("No internal reconciliation" if good else "Evidence unavailable",timeout=1500)
-            if good: expect(page.locator("#budget-table")).to_contain_text("9223372036854775807")
-            else: expect(page.locator("#budget-table")).to_be_empty()
+            if good:
+                expect(page.locator("#budget-table")).to_contain_text("9223372036854775807")
+                expect(page.locator("#overview-limit")).to_have_text("9223372036854775807")
+            else:
+                expect(page.locator("#budget-table")).to_be_empty()
+                expect(page.locator(".metric strong")).to_have_text(["—"]*4)
+                expect(page.locator("#overview-context")).to_be_empty()
         def trade(response, good, code=200):
             state.update(trade=response,status=code)
             page.locator("#auction").fill("a"); page.locator("#impression").fill("i"); page.get_by_role("button",name="Find trade").click()
@@ -45,6 +50,15 @@ def main():
             if good: expect(page.locator("#trade-evidence")).to_contain_text("9223372036854775807")
             else: expect(page.locator("#trade-evidence")).to_be_empty()
         check("exact int64 budget",lambda:budget(BUDGET,True))
+        def no_overview(response):
+            state["budget"]=response; page.locator("#refresh").click()
+            expect(page.locator("#refresh")).to_be_enabled()
+            expect(page.locator(".metric strong")).to_have_text(["—"]*4)
+            expect(page.locator("#overview-context")).to_be_empty()
+        check("multiple currencies never aggregated",lambda:no_overview({**BUDGET,"accounts":[ACCOUNT,{**ACCOUNT,"currency":"EUR","campaign_id":"d"}]}))
+        check("truncated account observation withheld",lambda:no_overview({**BUDGET,"truncated":True}))
+        check("empty account observation withheld",lambda:no_overview({**BUDGET,"accounts":[]}))
+        check("restore exact account evidence",lambda:budget(BUDGET,True))
         check("exact int64 journal",lambda:trade(TRADE,True))
         bad=copy.deepcopy(TRADE); bad["journal"]["amount_nano"]=9223372036854775807
         check("reject JSON numeric journal",lambda:trade(bad,False))

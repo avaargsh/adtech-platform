@@ -1,0 +1,15 @@
+# Executive Showcase — Process 00 evidence contract
+
+Baseline: 28357d44a04eebe2d9001b2806a9dec80f3f4ef3. Five exact-main workflows succeeded before this change. This does not certify any showcase commit.
+
+| Display | Authority | Scope/unit/time | Failure/limit |
+|---|---|---|---|
+| Overview limit, available, reserved, consumed | GET /api/v1/budget, demoview.ReadPreviewBudget | One complete preview account; decimal string nano-currency, observed_at | Clear values during refresh, invalid data, empty/multiple accounts or truncated response; never aggregate currencies |
+| Internal reconciliation | Same read-only snapshot, reconciliation_violations EXISTS | Preview tenant; boolean at observed_at; not a count | No external settlement claim; unknown on failed read |
+| Trade evidence, simulated fee and publisher split | GET /api/v1/trade, canonical journal | Exact auction/impression, decimal string nano-currency; observed_at | Missing is not zero; no aggregate revenue |
+| Campaign desired/effective/historical | GET /api/v1/campaign/status, optional distinct control/runtime readers | Fixed preview tenant; separate observations | 404 disabled, 503 unavailable; effective receipt does not prove live serving |
+| Runtime request rates, latency, reclaimer | Existing private metrics and optional Prometheus profile | Process counters reset on restart; private namespace | Not yet exposed in Web; no implied health |
+| CPU/memory/container health, global trade count | No verified existing console API | Not implemented | Do not render fake KPIs |
+| CI and browser artifacts | Exact SHA Actions and screenshot receipts | Historical tests, not live state | Inspect actual artifacts before release |
+
+No new routes or permissions in this slice. Preserve loopback, GET-only, CSP and existing reader ownership. Business flow is conceptual, not an observed transaction. Demo guide links to existing Make workflow; it does not execute commands. Full runtime acceptance and independent review required before merge.

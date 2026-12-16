@@ -17,10 +17,28 @@ function exact(value) {
   if (typeof value !== "string" || !/^(0|[1-9][0-9]{0,18})$/.test(value) || BigInt(value) > 9223372036854775807n) throw new Error("Invalid exact amount");
   return value;
 }
+const overviewFields = {limit:"limit_nano",available:"available_nano",reserved:"reserved_nano",consumed:"consumed_nano"};
+function clearOverview(message, kind = "") {
+  for (const key of Object.keys(overviewFields)) byId("overview-"+key).textContent = "—";
+  byId("overview-context").textContent = "";
+  status("overview-status",message,kind);
+}
+function showOverview(p) {
+  if (p.truncated || p.accounts.length !== 1) {
+    clearOverview(p.accounts.length === 0 && !p.truncated ? "尚无账户证据。" : "非单一完整账户；请查看下方账户明细。",p.has_reconciliation_violations?"error":"");
+    return;
+  }
+  const a = p.accounts[0];
+  if(typeof a.campaign_id!=="string"||!a.campaign_id||typeof a.currency!=="string"||!/^[A-Z]{3}$/.test(a.currency)||!Number.isFinite(Date.parse(p.observed_at))) throw new Error("Invalid account identity");
+  for (const [key,field] of Object.entries(overviewFields)) byId("overview-"+key).textContent = exact(a[field]);
+  byId("overview-context").textContent = "账户 "+a.campaign_id+" · nano "+a.currency+" · 观察时间 "+p.observed_at;
+  status("overview-status",p.has_reconciliation_violations?"检测到内部对账异常。":"未观察到内部对账异常。",p.has_reconciliation_violations?"error":"ok");
+}
 async function budget() {
   const button = byId("refresh"); button.disabled = true;
   byId("budget-table").replaceChildren(); byId("budget-time").textContent = "";
   status("budget-status", "Reading PostgreSQL…");
+  clearOverview("正在读取账户证据。");
   try {
     const p = await read("/api/v1/budget");
     if (p.scope !== "synthetic-preview" || p.tenant_id !== "preview" || !Array.isArray(p.accounts) || typeof p.has_reconciliation_violations !== "boolean" || typeof p.truncated !== "boolean" || typeof p.observed_at !== "string") throw new Error("Invalid observation");
@@ -33,11 +51,12 @@ async function budget() {
       for (const value of [a.campaign_id,a.currency,exact(a.limit_nano),exact(a.reserved_nano),exact(a.consumed_nano),exact(a.available_nano)]) row.append(node("td",value));
       body.append(row);
     }
+    showOverview(p);
     if (p.accounts.length) byId("budget-table").append(table);
     byId("budget-time").textContent = "Observed: " + p.observed_at;
     const coverage = p.truncated ? " · Limited to 100 accounts." : "";
     status("budget-status",(p.accounts.length ? "" : "No accounts. ") + (p.has_reconciliation_violations ? "Internal reconciliation violations detected." : "No internal reconciliation violations observed.") + coverage,p.has_reconciliation_violations?"error":"ok");
-  } catch (_) {status("budget-status","Evidence unavailable. No balance can be reported.","error");}
+  } catch (_) {clearOverview("账户证据不可用，不能报告余额。","error"); status("budget-status","Evidence unavailable. No balance can be reported.","error");}
   finally {button.disabled=false;}
 }
 const evidenceFields = {
