@@ -6,3 +6,18 @@ main{max-width:1360px;margin:auto;padding:28px;display:grid;gap:20px}section{bac
 @media(max-width:900px){.hero{grid-template-columns:1fr}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.environment{margin-left:0}}
 @media(max-width:600px){main,.header-inner{padding:12px}section{padding:16px}.section-head{align-items:start;flex-direction:column}form button{width:100%}.hero{gap:14px}.metric-grid{gap:8px}.metric{padding:10px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+
+/* Campaign presentation only; uses shared Executive Showcase tokens. */
+.campaign-intro{color:var(--muted);margin:0 0 14px}
+.campaign-flow,.campaign-comparison{display:grid;gap:12px;grid-template-columns:repeat(3,minmax(0,1fr));padding:0;margin:12px 0;list-style:none}
+.campaign-flow li,.campaign-comparison article{background:var(--panel-raised);border:1px solid var(--line);border-radius:10px;padding:16px;min-width:0}
+.campaign-flow li{border-top:2px solid var(--blue)}
+.campaign-flow span{font-size:.72rem;font-weight:700;color:var(--muted);letter-spacing:.08em;display:block}
+.campaign-flow strong{display:block;margin:6px 0;font-size:1.05rem}
+.campaign-flow small{color:var(--muted);overflow-wrap:anywhere}
+.campaign-comparison{grid-template-columns:repeat(2,minmax(0,1fr))}
+.campaign-comparison h4{margin:0 0 8px;font-size:1rem}
+.campaign-comparison dd{overflow-wrap:anywhere}
+.campaign-overview h3{margin:10px 0;font-size:1.15rem}
+.campaign-overview{border-bottom:1px solid var(--line);padding-bottom:16px;margin-bottom:20px}
+@media(max-width:760px){.campaign-flow,.campaign-comparison{grid-template-columns:1fr}}

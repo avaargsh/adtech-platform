@@ -13,6 +13,16 @@
 <form id="trade-form"><label>Auction ID<input id="auction" name="auction_id" required maxlength="128" autocomplete="off"></label><label>Impression ID<input id="impression" name="impression_id" required maxlength="128" autocomplete="off"></label><button type="submit">Find trade</button></form>
 <p id="trade-status" role="status">Enter an exact auction and impression ID.</p><p id="trade-time"></p><div id="trade-evidence"></div><p class="note">Missing evidence is not zero or proof of failure. A committed charge is not proof of genuine external ad delivery.</p></section>
 <section aria-labelledby="campaign-title"><p class="eyebrow">03 / CONFIGURATION</p><h2 id="campaign-title">Campaign Management</h2>
+<div class="campaign-overview" lang="zh-CN">
+<p class="campaign-intro">投放配置观察 · 查看期望版本与有效激活记录之间的差异，不修改任何投放策略。</p>
+<ol class="campaign-flow" aria-label="配置概念生命周期"><li><span>01 / DESIRED</span><strong>期望配置</strong><small>控制面记录的发布意图</small></li><li><span>02 / EFFECTIVE</span><strong>有效激活记录</strong><small>已记录的版本与 Worker 标识</small></li><li><span>03 / HISTORICAL</span><strong>历史运行清单</strong><small>按不可变摘要精确查询，并非激活历史</small></li></ol>
+<p class="note">概念关系，不代表已完成发布、正在服务或历史版本必然经过激活。</p>
+<div class="section-head"><h3>版本比较</h3><button id="campaign-compare" type="button">读取并比较配置</button></div>
+<p id="campaign-compare-status" role="status">尚未读取；两个视图独立观察，不是原子快照。</p>
+<div id="campaign-comparison" class="campaign-comparison"></div>
+<p class="note">来源：PostgreSQL 配置注册表 / Runtime Registry 的受限只读接口。时间为浏览器读取完成时间，源配置更新时间未接入。仅比较 generation 和 snapshot 标识，不代表字段级差异或实时流量验证。</p>
+</div>
+<h3>Exact configuration evidence</h3>
 <form id="campaign-form"><label>Configuration view<select id="campaign-view"><option value="desired">Desired</option><option value="effective">Effective activation</option><option value="historical">Historical runtime</option></select></label><label>Exact runtime digest<input id="campaign-version" maxlength="79" autocomplete="off" disabled></label><button id="campaign-read" type="submit">Read configuration</button></form>
 <p id="campaign-status" role="status">Select one configuration view. Optional local reader capability required.</p><div id="campaign-evidence"></div><p class="note">Separate observations, not atomic. An effective activation receipt is not evidence of current serving or worker liveness. Historical routes do not establish activation or spend. No write controls.</p></section><section id="demo-guide" aria-labelledby="demo-guide-title" lang="zh-CN"><p class="eyebrow">LOCAL OPERATOR / DEMO GUIDE</p><h2 id="demo-guide-title">五分钟演示入口</h2><p>仅在可信本地、全新演示环境中执行现有 Make 命令；本页面不执行命令。</p><ol class="demo-steps"><li><code>make demo-up</code> — 启动服务（先设置唯一 COMPOSE_PROJECT_NAME）。</li><li><code>make demo-seed</code> — 初始化合成预算。</li><li><code>make demo-run</code> — 执行一笔新的合成交易，记下 Auction ID。</li><li><a href="#trade-title">查询交易</a> — 使用输出的 Auction ID 和 impression ID <code>i</code>；再刷新预算。</li><li><code>make demo-down</code> — 停止服务，保留数据卷。</li></ol><p class="note">不自动重试、不重置资金、不承诺当前服务健康。异常时先核验交易证据。完整演示与恢复步骤参见仓库 runbook。</p></section></main>
 <footer>ADX V0.5 candidate · Observations only · No write operations</footer></body></html>

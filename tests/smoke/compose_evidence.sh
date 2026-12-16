@@ -87,7 +87,7 @@ SQL
   compose stop config
   python3 tests/smoke/campaign_browser.py unavailable
   compose up -d --wait --wait-timeout 120 --no-build config
-  campaign_observe diverged
+  campaign_observe recovered
   [[ "$(sql "SELECT count(*) FROM adtech_budget.reconciliation_violations WHERE tenant_id='preview'")" == 0 ]]
   [[ "$(sql "SELECT count(*) FROM adtech_budget.journal WHERE tenant_id='preview'")" == 1 ]]
   echo 'PASS: Campaign exact restricted readback, desired/effective divergence, historical absence, unavailable and recovery, unchanged financial evidence'

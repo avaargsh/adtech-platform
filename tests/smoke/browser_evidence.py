@@ -6,26 +6,31 @@ from pathlib import Path
 import subprocess
 
 STATES = ("initial", "reserved", "consumed", "released", "unavailable", "recovered")
+CAMPAIGN_STATES = ("campaign-active", "campaign-diverged", "campaign-historical", "campaign-unavailable", "campaign-recovered")
+ALL_STATES = STATES + CAMPAIGN_STATES
 
 
-def capture(page, state):
+def capture(page, state, selector=None):
     destination = os.environ.get("ADTECH_SCREENSHOT_DIR")
     if not destination:
         return
-    if state not in STATES:
+    if state not in ALL_STATES:
         raise ValueError("unknown browser observation")
     root = Path(destination)
     root.mkdir(parents=True, exist_ok=True)
     path = root / (state + ".png")
     if path.exists():
         raise ValueError("duplicate browser observation")
-    page.screenshot(path=str(path), full_page=True, animations="disabled", timeout=10000)
+    if selector is None:
+        page.screenshot(path=str(path), full_page=True, animations="disabled", timeout=10000)
+    else:
+        page.locator(selector).screenshot(path=str(path), animations="disabled", timeout=10000)
 
 
 def manifest(root):
     root = Path(root)
     images = []
-    for state in STATES:
+    for state in ALL_STATES:
         path = root / (state + ".png")
         data = path.read_bytes()
         if not data.startswith(b"\x89PNG\r\n\x1a\n") or len(data) < 32:
