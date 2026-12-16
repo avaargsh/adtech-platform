@@ -24,3 +24,26 @@ Open http://127.0.0.1:8787/ and use actual identifiers from the trusted CLI clie
 Both GET routes directly reuse the existing read-only PostgreSQL projections. Unknown trade keys return a successful observation with found=false; missing data is not an inferred zero. Currency and exact monetary strings follow demoview. Error responses use a stable error code, without database diagnostics. Non-GET methods, unexpected query parameters, cross-origin and cross-site requests are rejected. HTTP 503 means evidence is unavailable, not an empty successful result.
 
 Unit tests exercise the HTTP boundary using test callbacks; the real database, server wiring and browser integration remain separate validation gates.
+
+
+## Optional Campaign configuration observation API (local operator)
+
+The default Compose console remains budget/trade only. For a trusted local
+operator running the executable with existing restricted control database
+access, explicitly set both `ADTECH_CONFIG_READER_DSN` and
+`ADTECH_RUNTIME_READER_DSN` in addition to `ADTECH_DEMO_EVIDENCE_DSN`.
+Use separate existing restricted roles, never an administrator or publisher
+credential. Do not expose these DSNs to the browser or publish control DB ports.
+No change to the default Compose network or environment is included in this
+slice.
+
+GET `/api/v1/campaign/status?view=desired` or `?view=effective`.
+For historical use `?view=historical&runtime_version=runtime-sha256:...`
+with the exact recorded digest. The tenant is fixed to preview. Unknown or
+duplicate parameters and invalid versions return 400; absent data is
+200 with found:false; errors return 503 without driver details. The route
+is absent (404) unless both capabilities are configured. A successful read
+does not verify serving, lease or liveness and the views are not atomic.
+No publish, pause, resume, rollback, or commercial financial authorization.
+This API slice does not yet include the Campaign browser panel or Compose
+control-reader wiring; those require separate real integration acceptance.
