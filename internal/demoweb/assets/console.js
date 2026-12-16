@@ -14,7 +14,7 @@ async function read(path) {
   return res.json();
 }
 function exact(value) {
-  if (typeof value !== "string" || !/^[0-9]+$/.test(value)) throw new Error("Invalid exact amount");
+  if (typeof value !== "string" || !/^(0|[1-9][0-9]{0,18})$/.test(value) || BigInt(value) > 9223372036854775807n) throw new Error("Invalid exact amount");
   return value;
 }
 async function budget() {
@@ -28,6 +28,7 @@ async function budget() {
     for (const label of ["Campaign","Currency","Limit","Reserved","Consumed","Available"]) hr.append(node("th",label));
     head.append(hr); table.append(head,body);
     for (const a of p.accounts) {
+      if (BigInt(exact(a.reserved_nano)) + BigInt(exact(a.consumed_nano)) + BigInt(exact(a.available_nano)) !== BigInt(exact(a.limit_nano))) throw new Error("Invalid budget conservation");
       const row = node("tr");
       for (const value of [a.campaign_id,a.currency,exact(a.limit_nano),exact(a.reserved_nano),exact(a.consumed_nano),exact(a.available_nano)]) row.append(node("td",value));
       body.append(row);
@@ -66,6 +67,12 @@ async function trade(event) {
       if(p[key]===null){item.append(node("p","Not observed"));}
       else {
         if(!p[key] || typeof p[key]!=="object") throw new Error("Invalid evidence");
+        if (key === "decision") {
+          exact(p[key].floor_micro_cpm);
+          if (p[key].price_micro_cpm !== null) exact(p[key].price_micro_cpm);
+        }
+        if (key === "reservation") exact(p[key].amount_nano);
+        if (key === "journal" && BigInt(exact(p[key].fee_nano)) + BigInt(exact(p[key].publisher_nano)) !== BigInt(exact(p[key].amount_nano))) throw new Error("Invalid journal conservation");
         const dl=node("dl");
         for(const field of fields){const v=p[key][field];dl.append(node("dt",field.replaceAll("_"," ")),node("dd",v===null||v===undefined?"Not observed":v));}
         item.append(dl);
