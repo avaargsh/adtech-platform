@@ -35,6 +35,7 @@ func run(ctx context.Context) error {
 	// existing Compose overlay does not pass either credential by default.
 	configDSN, runtimeDSN := os.Getenv("ADTECH_CONFIG_READER_DSN"), os.Getenv("ADTECH_RUNTIME_READER_DSN")
 	var campaign demoweb.CampaignReader
+	var configProbe, runtimeProbe demoweb.Probe
 	if configDSN != "" || runtimeDSN != "" {
 		if configDSN == "" || runtimeDSN == "" || configDSN == runtimeDSN || configDSN == dsn || runtimeDSN == dsn {
 			return errors.New("distinct configuration read capabilities required")
@@ -53,6 +54,8 @@ func run(ctx context.Context) error {
 		defer runtimeDB.Close()
 		runtimeDB.SetMaxOpenConns(2)
 		runtimeDB.SetMaxIdleConns(2)
+		configProbe = configDB.PingContext
+		runtimeProbe = runtimeDB.PingContext
 		campaign = func(parent context.Context, view, version string) (campaignstatus.Observation, error) {
 			ctx, cancel := context.WithTimeout(parent, 2*time.Second)
 			defer cancel()
@@ -73,7 +76,7 @@ func run(ctx context.Context) error {
 		return errors.New("local preview listener unavailable")
 	}
 	defer listener.Close()
-	handler := demoweb.NewHandlerWithCampaign(
+	handler := demoweb.NewHandlerWithOperations(
 		func(ctx context.Context) (demoview.BudgetSnapshot, error) {
 			return demoview.ReadPreviewBudget(ctx, db)
 		},
@@ -81,6 +84,9 @@ func run(ctx context.Context) error {
 			return demoview.ReadPreviewTrade(ctx, db, auctionID, impressionID)
 		},
 		campaign,
+		func(ctx context.Context) demoweb.OperationsObservation {
+			return demoweb.ObserveOperations(ctx, db.PingContext, configProbe, runtimeProbe)
+		},
 	)
 	server := &http.Server{
 		Handler: handler, ReadHeaderTimeout: 3 * time.Second,
