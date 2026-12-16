@@ -42,3 +42,20 @@ starting the auction deadline; external stream timeouts are out of scope.
 ### Model-backed fixture scenario (synthetic only)
 
 The Go fixture also accepts a `Scenario.Model` configured with a value-copy of an existing `predict.RTBCalibratedArtifact`, a trusted synthetic `Device`, a bid ID and bounded conversion-value, bid-cap, budget-snapshot and shading inputs. It is mutually exclusive with a fixed quote or wire override. USD and the existing banner-only profile are required. The request floor is taken from the normalized auction, while device is explicit fixture configuration, not inferred from an unrecognized wire field. The same Platt-calibrated RTB scoring and integer bid policy are reused; no training happens inside the bidder. Non-eligible proposals become no-bid, and eligible proposals pass through the existing response codec and demand engine. Model fingerprints check consistency, not authenticity. This is not the calibration-selection gate, an artifact-loading CLI, or financial authorization. The sample CLI remains fixed-price. Run `go test -v ./algorithms/addecision ./internal/openrtbdemo` to exercise the model scenario.
+
+
+### Observed auction trace (opt-in)
+
+Run the same fixture once with `go run ./cmd/openrtb-demo -sample -trace`.
+The versionless legacy result remains the default. The trace includes the
+normalized floor, eligible quotes observed by the existing demand engine in
+adapter-ID order, the actual clearing result, and elapsed in-process
+nanoseconds. Prices remain integer micro-CPM, not billable amounts.
+
+Reasons are FIRST_PRICE_WINNER, NO_ELIGIBLE_BID_OBSERVED,
+PARTIAL_TIMEOUT_WINNER or PARTIAL_TIMEOUT_NO_ELIGIBLE_BID. An omitted quote
+does not prove an explicit no-bid, below-floor response, or bidder error;
+per-adapter rejection details are not retained by the demand engine.
+Request/parent cancellation yields an error rather than trace evidence.
+The trace is synthetic, non-billable, and must never be joined to a ledger
+as proof of an actual financial trade. No persistent history is added.

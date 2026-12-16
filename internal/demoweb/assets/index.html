@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>ADX | Synthetic Evidence Workbench</title><link rel="stylesheet" href="/assets/console.css"><script defer src="/assets/console.js"></script></head>
+<body><header><div class="brand">ADX <span> / PRODUCT WORKBENCH</span></div><p>Synthetic preview · Read-only · Local operator</p></header>
+<main><section aria-labelledby="budget-title"><div class="section-head"><div><p class="eyebrow">01 / FINANCE</p><h1 id="budget-title">Budget &amp; Billing</h1></div><button id="refresh">Refresh budget</button></div>
+<p id="budget-status" role="status">Waiting for source data.</p><p id="budget-time"></p><div id="budget-table"></div><p class="note">Source: PostgreSQL account and internal reconciliation view. Amounts are exact integer nano-currency units. Internal reconciliation does not prove external settlement.</p></section>
+<section aria-labelledby="trade-title"><p class="eyebrow">02 / TRANSACTIONS</p><h2 id="trade-title">Auction Explorer</h2>
+<form id="trade-form"><label>Auction ID<input id="auction" name="auction_id" required maxlength="128" autocomplete="off"></label><label>Impression ID<input id="impression" name="impression_id" required maxlength="128" autocomplete="off"></label><button type="submit">Find trade</button></form>
+<p id="trade-status" role="status">Enter an exact auction and impression ID.</p><p id="trade-time"></p><div id="trade-evidence"></div><p class="note">Missing evidence is not zero or proof of failure. A committed charge is not proof of genuine external ad delivery.</p></section></main>
+<footer>ADX V0.5 candidate · Observations only · No write operations</footer></body></html>

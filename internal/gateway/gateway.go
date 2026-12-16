@@ -9,7 +9,6 @@ import (
  "io"
  "mime"
  "net/http"
- "strings"
 
  "github.com/avaargsh/adtech-platform/internal/auction"
  "github.com/avaargsh/adtech-platform/internal/demand"
@@ -126,10 +125,12 @@ func decodeRequest(body io.Reader)(demand.Request,error){
  if err!=nil{return req,err}
  if token!=json.Delim('}')||len(fields)!=4{return req,invalid}
  if _,err=d.Token();err!=io.EOF{if err!=nil{return req,err};return req,invalid}
- if json.Unmarshal(fields["auction_id"],&req.AuctionID)!=nil||
- json.Unmarshal(fields["impression_id"],&req.ImpressionID)!=nil||
- json.Unmarshal(fields["currency"],&req.Auction.Currency)!=nil||
- !validID(req.AuctionID)||!validID(req.ImpressionID){return req,invalid}
+ var ok bool
+ req.AuctionID,ok=decodeIdentity(fields["auction_id"])
+ if !ok{return req,invalid}
+ req.ImpressionID,ok=decodeIdentity(fields["impression_id"])
+ if !ok{return req,invalid}
+ if json.Unmarshal(fields["currency"],&req.Auction.Currency)!=nil{return req,invalid}
  price,err:=rtbprice.ParseCPM(fields["floor"])
  if err!=nil{return req,err}
  req.Auction.Floor=auction.Price(price)
@@ -137,4 +138,3 @@ func decodeRequest(body io.Reader)(demand.Request,error){
  return req,nil
 }
 
-func validID(s string)bool{return len(s)>0&&len(s)<=128&&strings.TrimSpace(s)==s}

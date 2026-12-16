@@ -185,6 +185,30 @@ func (d *mockDSP) Bid(ctx context.Context,r demand.Request)(demand.Quote,bool,er
 // An expired parent/request deadline never produces a candidate; a shorter
 // engine timeout may return observed bids marked TimedOut.
 func (f *Fixture) Run(parent context.Context,data []byte)(Result,error) {
+	return f.run(parent, data, nil)
+}
+
+// AuctionTrace contains only eligible quotes observed by the existing demand
+// engine. Omitted bids are not evidence of an explicit no-bid or its cause.
+// This trace is synthetic and cannot authorize delivery or billing.
+type AuctionTrace struct {
+	Auction Result `json:"auction"`
+	FloorMicroCPM auction.Price `json:"floor_micro_cpm"`
+	EligibleBids []Candidate `json:"eligible_bids"`
+	Reason string `json:"reason"`
+	ElapsedNanos int64 `json:"elapsed_nanos"`
+}
+
+// RunWithTrace collects evidence from the same invocation, never a replay.
+func (f *Fixture) RunWithTrace(ctx context.Context, data []byte) (AuctionTrace, error) {
+	var trace AuctionTrace
+	r, err := f.run(ctx, data, &trace)
+	if err != nil { return AuctionTrace{}, err }
+	trace.Auction = r
+	return trace, nil
+}
+
+func (f *Fixture) run(parent context.Context,data []byte, trace *AuctionTrace)(Result,error) {
 	start:=time.Now()
 	if err:=parent.Err(); err!=nil { return Result{},err }
 	select {
@@ -207,6 +231,26 @@ func (f *Fixture) Run(parent context.Context,data []byte)(Result,error) {
 	if found {
 		r.Status="CANDIDATE"
 		r.Winner=&Candidate{AdapterID:win.BidderID,BidID:win.BidID,PriceMicroCPM:win.Price}
+	}
+	if trace != nil {
+		trace.FloorMicroCPM = n.Request.Auction.Floor
+		trace.EligibleBids = make([]Candidate, 0, len(bids.Bids))
+		for _, bid := range bids.Bids {
+			trace.EligibleBids = append(trace.EligibleBids, Candidate{
+				AdapterID: bid.BidderID, BidID: bid.BidID, PriceMicroCPM: bid.Price,
+			})
+		}
+		switch {
+		case bids.TimedOut && found:
+			trace.Reason = "PARTIAL_TIMEOUT_WINNER"
+		case bids.TimedOut:
+			trace.Reason = "PARTIAL_TIMEOUT_NO_ELIGIBLE_BID"
+		case found:
+			trace.Reason = "FIRST_PRICE_WINNER"
+		default:
+			trace.Reason = "NO_ELIGIBLE_BID_OBSERVED"
+		}
+		trace.ElapsedNanos = time.Since(start).Nanoseconds()
 	}
 	if err:=ctx.Err(); err!=nil { return Result{},err }
 	return r,nil

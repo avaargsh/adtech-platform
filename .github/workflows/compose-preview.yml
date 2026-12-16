@@ -20,3 +20,22 @@ jobs:
         env:
           COMPOSE_PROJECT_NAME: adtech-ci-${{ github.run_id }}-${{ github.run_attempt }}
         run: bash tests/smoke/compose_preview.sh
+  evidence:
+    # Playwright 1.51 supports Ubuntu 24.04, not the rolling 26.04 runner.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate disposable credentials
+        run: sh ops/preview/init-env.sh
+      - name: Install isolated Chromium test runtime
+        run: |
+          python3 -m pip install 'playwright==1.51.0'
+          python3 -m playwright install --with-deps chromium
+      - name: Validate browser contract with isolated fixture responses
+        run: python3 tests/smoke/console_contract_test.py
+      - name: Verify signed trade through read-only evidence CLI and Chromium
+        env:
+          ADTECH_BROWSER_TEST: '1'
+          COMPOSE_PROJECT_NAME: adtech-ci-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+        run: bash tests/smoke/compose_evidence.sh

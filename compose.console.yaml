@@ -1,0 +1,23 @@
+# Explicit local-only console overlay; keep the default preview portless.
+services:
+  db:
+    networks:
+      default: {}
+      console_private: {}
+  console:
+    profiles: ["console"]
+    image: adtech-preview:local
+    depends_on:
+      db:
+        condition: service_healthy
+    entrypoint: ["/usr/local/bin/adtech-demo-console"]
+    environment:
+      ADTECH_DEMO_CONSOLE_CONTAINER: "1"
+      ADTECH_DEMO_EVIDENCE_DSN: postgres://preview_auditor:${ADTECH_AUDITOR_PASSWORD:?missing preview password}@db:5432/adtech?sslmode=disable
+    networks:
+      console_private: {}
+    ports:
+      - "127.0.0.1:8787:8787"
+    restart: "no"
+networks:
+  console_private: {}

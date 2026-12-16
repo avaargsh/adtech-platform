@@ -116,6 +116,7 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f migrations/config/0007_effective_runtime_activation.sql
           psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE adtech_runtime_activator_test LOGIN PASSWORD 'test-only' IN ROLE adtech_config_runtime_activator"
           go test -count=1 -v ./internal/configsnapshot -run '^TestPostgresActivationPublicationWait$'
+          bash tests/postgres/campaign_status_cli.sh
 
       - name: Verify Campaign draft registration through restricted registry
         env:
