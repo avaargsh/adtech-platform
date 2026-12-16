@@ -19,6 +19,10 @@ import (
 const sample = `{"id":"auction-1","test":1,"at":1,"imp":[{"id":"imp-1","banner":{"w":300,"h":250},"bidfloor":1}],"tmax":500}`
 
 func run(ctx context.Context, input io.Reader, output io.Writer) error {
+	return runMode(ctx, input, output, false)
+}
+
+func runMode(ctx context.Context, input io.Reader, output io.Writer, trace bool) error {
 	f, err := openrtbdemo.New(openrtbdemo.Config{
 		Currency: "USD", Width: 300, Height: 250,
 		MaxInFlight: 1, MaxConcurrentBids: 3,
@@ -36,6 +40,11 @@ func run(ctx context.Context, input io.Reader, output io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if trace {
+		result, err := f.RunWithTrace(ctx, data)
+		if err != nil { return err }
+		return json.NewEncoder(output).Encode(result)
+	}
 	result, err := f.Run(ctx, data)
 	if err != nil {
 		return err
@@ -45,6 +54,7 @@ func run(ctx context.Context, input io.Reader, output io.Writer) error {
 
 func main() {
 	useSample := flag.Bool("sample", false, "run built-in synthetic request instead of reading stdin")
+	trace := flag.Bool("trace", false, "include observed eligible bids and non-billable clearing evidence")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		fmt.Fprintln(os.Stderr, "unexpected arguments")
@@ -54,7 +64,7 @@ func main() {
 	if *useSample {
 		input = strings.NewReader(sample)
 	}
-	if err := run(context.Background(), input, os.Stdout); err != nil {
+	if err := runMode(context.Background(), input, os.Stdout, *trace); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

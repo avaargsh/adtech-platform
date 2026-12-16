@@ -489,6 +489,17 @@ jobs:
           for seed in 811 812 813; do
             python3 -B ops/research/market_trace.py "${RUNNER_TEMP}/adtech-research-evidence/frozen-stress-${seed}.json" > "${RUNNER_TEMP}/adtech-market-trace/market-trace-${seed}.json"
           done
+      - name: Verify paired real research evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="${RUNNER_TEMP}/adtech-research-evidence"
+          diagnostics="${RUNNER_TEMP}/adtech-market-trace"
+          # This is a same-job consistency check, not independent attestation.
+          expected_commit="$(git rev-parse HEAD)"
+          expected_digest="$(sha256sum "$evidence/manifest.json" | cut -d' ' -f1)"
+          python3 -B ops/research/verify_market_evidence.py "$evidence" "$diagnostics" \
+            --expected-commit "$expected_commit" --expected-manifest-sha256 "$expected_digest"
       - name: Publish completed evidence
         uses: actions/upload-artifact@v4
         with:
