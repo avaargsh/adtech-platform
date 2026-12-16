@@ -28,14 +28,13 @@ Unit tests exercise the HTTP boundary using test callbacks; the real database, s
 
 ## Optional Campaign configuration observation API (local operator)
 
-The default Compose console remains budget/trade only. For a trusted local
+The default Compose console has no Campaign database capability. For a trusted local
 operator running the executable with existing restricted control database
 access, explicitly set both `ADTECH_CONFIG_READER_DSN` and
 `ADTECH_RUNTIME_READER_DSN` in addition to `ADTECH_DEMO_EVIDENCE_DSN`.
 Use separate existing restricted roles, never an administrator or publisher
 credential. Do not expose these DSNs to the browser or publish control DB ports.
-No change to the default Compose network or environment is included in this
-slice.
+The default Compose network and environment remain unchanged.
 
 GET `/api/v1/campaign/status?view=desired` or `?view=effective`.
 For historical use `?view=historical&runtime_version=runtime-sha256:...`
@@ -45,5 +44,18 @@ duplicate parameters and invalid versions return 400; absent data is
 is absent (404) unless both capabilities are configured. A successful read
 does not verify serving, lease or liveness and the views are not atomic.
 No publish, pause, resume, rollback, or commercial financial authorization.
-This API slice does not yet include the Campaign browser panel or Compose
-control-reader wiring; those require separate real integration acceptance.
+For a disposable, already configured preview, explicitly opt in using
+`docker compose -f compose.yaml -f compose.console.yaml -f compose.campaign.yaml up -d --no-build console`
+after building the current preview image and initializing the same project
+with the three files. The optional overlay joins config to the existing
+console_private network (no published database port) and passes only the
+two restricted reader credentials to the console. The browser panel queries
+one exact view on demand, clears stale evidence on errors and rejects
+generations outside JavaScript's safe integer range instead of rounding.
+The default overlay remains unchanged. Do not switch overlays on live data.
+
+Browser CI exercises the three-file disposable Compose stack, compares
+responses to restricted PostgreSQL queries, advances desired only after
+trade completion, tests historical absence, database stop/recovery and
+unchanged financial evidence. These are intended acceptance checks;
+consult exact-head CI logs for actual results.
