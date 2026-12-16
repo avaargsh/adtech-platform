@@ -103,7 +103,8 @@ def execute(action, project):
         invoke(['bash', 'tests/smoke/compose_evidence.sh'], env=env)
     elif action == 'down':
         # Never delete containers, networks, credentials, or volumes here.
-        compose(project, 'stop')
+        # Explicitly target the profiled console as well as the default services.
+        compose(project, 'stop', 'console', 'policy', 'reclaimer', 'config', 'dsp', 'db')
     else:
         raise ValueError('unsupported action')
 

@@ -50,10 +50,10 @@ class DeliveryTest(unittest.TestCase):
                 owner.chmod(0o644)
                 with self.assertRaises(ValueError): delivery.require_env("adtech-demo-local")
 
-    def test_stop_never_removes_volumes(self):
+    def test_stop_includes_profile_console_and_never_removes_volumes(self):
         with patch.object(delivery, 'compose') as compose, patch.object(delivery, 'require_env'):
             delivery.execute('down', 'adtech-demo-local')
-            compose.assert_called_once_with('adtech-demo-local', 'stop')
+            compose.assert_called_once_with('adtech-demo-local', 'stop', 'console', 'policy', 'reclaimer', 'config', 'dsp', 'db')
 
     def test_run_uses_existing_signed_client_and_exact_query(self):
         snapshot = {'scope':'synthetic-preview','tenant_id':'preview','found':True,'auction_id':'demo-a','impression_id':'i','reservation':{'state':'reserved'},'authorization':{'issued_at':'2026-12-16T13:00:00.100000+00:00'}}
