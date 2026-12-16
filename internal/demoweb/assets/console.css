@@ -32,3 +32,6 @@ main{max-width:1360px;margin:auto;padding:28px;display:grid;gap:20px}section{bac
 
 /* Lifecycle stages show evidence presence, not inferred success or chronology. */
 #trade-lifecycle:not(:empty){border:1px solid var(--line);border-radius:12px;padding:16px;margin:12px 0;background:var(--panel-raised)}#trade-lifecycle h3{margin:0 0 12px}.trade-stages{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));list-style:none;padding:0;gap:8px;margin:0}.trade-stages li{border:1px solid var(--line);border-radius:8px;padding:12px;min-width:0;overflow-wrap:anywhere}.trade-stages strong,.stage-state{display:block}.stage-state{font-size:.8rem;margin-top:5px;color:var(--muted)}.stage-state.ok{color:var(--success)}.trade-stages p{font-size:.78rem;margin:6px 0 0;color:var(--muted)}
+
+/* Engineering evidence is a historical index, not a live CI dashboard. */
+.engineering-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:12px}.engineering-grid h4{margin:0 0 8px;font-size:1rem}.engineering-grid p{margin:6px 0}.engineering-receipt{background:var(--panel-raised);border:1px solid var(--line);border-radius:12px;padding:16px;overflow-wrap:anywhere}.engineering-receipt p{margin:6px 0}.engineering-links{display:flex;flex-wrap:wrap;gap:12px 20px}

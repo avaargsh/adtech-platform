@@ -36,6 +36,13 @@ def check_operator_landscape(browser):
         page.keyboard.press("Enter")
         expect(page).to_have_url(re.compile(r"#operations$"))
         expect(page.locator("#operations-title")).to_be_in_viewport()
+        engineering = page.get_by_role("navigation", name="演示版导航").get_by_role("link", name="工程证据", exact=True)
+        engineering.focus()
+        page.keyboard.press("Enter")
+        expect(page).to_have_url(re.compile(r"#engineering$"))
+        expect(page.locator("#engineering-title")).to_be_in_viewport()
+        expect(page.locator("#engineering-scope")).to_contain_text("历史验收记录")
+        assert page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1")
         print("PASS: real Chromium 1024x768 keyboard navigation and reduced motion")
     finally:
         page.close()

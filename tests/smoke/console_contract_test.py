@@ -39,6 +39,14 @@ def main():
             expect(page.locator("h1#overview-title")).to_be_visible()
             expect(page.get_by_role("heading", name="Budget & Billing", level=2)).to_be_visible()
         check("Chinese navigation and unique page heading", navigation_semantics)
+        def engineering_index():
+            expect(page.get_by_role("navigation", name="演示版导航").get_by_role("link", name="工程证据")).to_have_attribute("href", "#engineering")
+            expect(page.locator("#engineering-scope")).to_contain_text("历史验收记录")
+            expect(page.locator("#engineering-scope")).to_contain_text("当前运行二进制的提交身份未验证")
+            expect(page.locator("#engineering-historical-head")).to_have_text("65111354ba17ba528070e020da28324eeb95e9c0")
+            expect(page.locator("#engineering").get_by_role("link", name="查看历史 CI 运行")).to_have_attribute("href", "https://github.com/avaargsh/adtech-platform/actions/runs/49829739091")
+            expect(page.locator("#engineering button")).to_have_count(0)
+        check("historical evidence index is explicit and read-only", engineering_index)
         def budget(response, good):
             state["budget"]=response; page.locator("#refresh").click()
             expect(page.locator("#budget-status")).to_contain_text("No internal reconciliation" if good else "Evidence unavailable",timeout=1500)
