@@ -3,6 +3,7 @@ package openrtbdemo
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 func TestObservedAuctionTrace(t *testing.T) {
@@ -47,5 +48,17 @@ func TestObservedAuctionTraceNoFillAndInvalid(t *testing.T) {
 	cancel()
 	if bad, err := f.RunWithTrace(ctx, []byte(request)); err == nil || bad.EligibleBids != nil {
 		t.Fatal("cancelled request returned evidence")
+	}
+}
+
+func TestObservedAuctionTraceTimeout(t *testing.T) {
+	c := config(Scenario{AdapterID: "slow", Seat: "seat-slow", Quote: quote("slow1", 2000000), Delay: time.Second})
+	c.BidTimeout = 10 * time.Millisecond
+	f, err := New(c)
+	if err != nil { t.Fatal(err) }
+	got, err := f.RunWithTrace(context.Background(), []byte(request))
+	if err != nil || !got.Auction.TimedOut || got.Auction.Winner != nil ||
+		got.Reason != "PARTIAL_TIMEOUT_NO_ELIGIBLE_BID" || len(got.EligibleBids) != 0 {
+		t.Fatalf("unexpected timeout trace: %+v, %v", got, err)
 	}
 }
