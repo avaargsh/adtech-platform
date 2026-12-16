@@ -174,3 +174,28 @@ async function campaign(event) {
 byId("campaign-view").addEventListener("change",resetCampaign);
 byId("campaign-version").addEventListener("input",()=>{byId("campaign-evidence").replaceChildren();status("campaign-status","Read the exact requested version.");});
 byId("campaign-form").addEventListener("submit",campaign);
+
+const opsLabels={reachable:"连接可达",unavailable:"连接不可用",not_enabled:"未启用"};
+const opsFields={"ops-source":"source_database","ops-config":"config_reader","ops-runtime":"runtime_reader"};
+function clearOperations(label){
+  for(const id of Object.keys(opsFields)) status(id,label,"ops-state");
+  byId("ops-time").textContent="";
+}
+async function operations(){
+  const button=byId("ops-refresh");button.disabled=true;
+  clearOperations("探测中");status("ops-status","正在探测受限连接…");
+  try{
+    const p=await read("/api/v1/operations");
+    if(!p||typeof p.observed_at!=="string"||!Number.isFinite(Date.parse(p.observed_at))||
+       !Object.values(opsFields).every(key=>Object.hasOwn(opsLabels,p[key]))||
+       p.source_database==="not_enabled")throw new Error("Invalid observation");
+    for(const [id,key] of Object.entries(opsFields)){
+      const s=p[key];status(id,opsLabels[s],"ops-state "+(s==="reachable"?"ok":s==="unavailable"?"error":""));
+    }
+    byId("ops-time").textContent="观察时间（UTC）："+p.observed_at;
+    status("ops-status","本次连接观察完成；不代表整体服务健康。");
+  }catch(_){
+    clearOperations("未知");status("ops-status","连接观察不可用；未保留旧状态。","error");
+  }finally{button.disabled=false;}
+}
+byId("ops-refresh").addEventListener("click",operations);
