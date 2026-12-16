@@ -207,7 +207,7 @@ if [[ "${ADTECH_BROWSER_TEST:-0}" == 1 ]]; then
   compose stop db
   browser_check unavailable
   compose up -d --wait --wait-timeout 120 --no-build db
-  browser_check consumed
+  browser_check recovered
   campaign_check
 fi
 echo 'PASS: real signed synthetic trade, read-only budget and trade evidence, exact replay, automatic expiry release and policy/database restart'
