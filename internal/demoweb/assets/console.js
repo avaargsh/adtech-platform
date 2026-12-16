@@ -86,3 +86,72 @@ async function trade(event) {
 byId("refresh").addEventListener("click",budget);
 byId("trade-form").addEventListener("submit",trade);
 budget();
+
+const runtimeDigest = /^runtime-sha256:[0-9a-f]{64}$/;
+function resetCampaign() {
+  byId("campaign-evidence").replaceChildren();
+  const historical = byId("campaign-view").value === "historical";
+  byId("campaign-version").disabled = !historical;
+  byId("campaign-version").required = historical;
+  if (!historical) byId("campaign-version").value = "";
+  status("campaign-status","Select one configuration view. Optional local reader capability required.");
+}
+async function campaign(event) {
+  event.preventDefault();
+  const button=byId("campaign-read"), select=byId("campaign-view"), input=byId("campaign-version");
+  const view=select.value, version=view==="historical"?input.value:"";
+  byId("campaign-evidence").replaceChildren();
+  if (view==="historical"&&!runtimeDigest.test(version)) {
+    status("campaign-status","Enter the exact immutable runtime digest.","error"); return;
+  }
+  button.disabled=true; select.disabled=true; input.disabled=true;
+  status("campaign-status","Reading canonical configuration…");
+  try {
+    const query=new URLSearchParams({view});
+    if(view==="historical")query.set("runtime_version",version);
+    const res=await fetch("/api/v1/campaign/status?"+query.toString(),{cache:"no-store",credentials:"same-origin",headers:{Accept:"application/json"}});
+    if(res.status===404){status("campaign-status","Configuration observation is not enabled.");return;}
+    if(!res.ok)throw new Error("Unavailable");
+    const p=await res.json();
+    if(p.tenant_id!=="preview"||p.view!==view||typeof p.found!=="boolean"||p.serving_verified!==false||
+       (view==="historical"?p.requested_runtime_version!==version:p.requested_runtime_version!==undefined))throw new Error("Invalid observation");
+    if(!p.found){
+      if(["generation","snapshot_version","runtime_version","worker_ids","routes"].some(k=>p[k]!==undefined))throw new Error("Invalid absence");
+      status("campaign-status","No configuration observed for this exact view.");return;
+    }
+    if(typeof p.snapshot_version!=="string"||!p.snapshot_version)throw new Error("Missing snapshot");
+    const dl=node("dl");
+    const field=(key,value)=>dl.append(node("dt",key),node("dd",value));
+    field("View",view); field("Snapshot version",p.snapshot_version);
+    if(view==="historical"){
+      if(p.runtime_version!==version||p.generation!==undefined||p.worker_ids!==undefined||!Array.isArray(p.routes)||p.routes.length>32)throw new Error("Invalid historical observation");
+      field("Runtime version",p.runtime_version);
+    } else {
+      if(!Number.isSafeInteger(p.generation)||p.generation<1||p.routes!==undefined)throw new Error("Unsafe generation");
+      field("Generation",p.generation);
+      if(view==="effective"){
+        if(!runtimeDigest.test(p.runtime_version)||!Array.isArray(p.worker_ids)||!p.worker_ids.length||p.worker_ids.some(x=>typeof x!=="string"||!x))throw new Error("Invalid activation");
+        field("Runtime version",p.runtime_version);field("Recorded worker IDs",p.worker_ids.join(", "));
+      }else if(p.runtime_version!==undefined||p.worker_ids!==undefined)throw new Error("Invalid desired evidence");
+    }
+    field("Serving verified","No — observation only");
+    const fragment=document.createDocumentFragment();fragment.append(dl);
+    if(view==="historical"){
+      const wrap=node("div");wrap.className="route-table";
+      const table=node("table"),head=node("thead"),hr=node("tr"),body=node("tbody");
+      const keys=["bidder_id","campaign_id","publisher_id","creative_id","contract_version","currency","fee_bps","ttl_seconds"];
+      for(const key of keys)hr.append(node("th",key.replaceAll("_"," ")));
+      head.append(hr);table.append(head,body);
+      for(const route of p.routes){
+        if(!route||keys.slice(0,6).some(k=>typeof route[k]!=="string"||!route[k])||keys.slice(6).some(k=>!Number.isSafeInteger(route[k])||route[k]<0))throw new Error("Invalid route");
+        const row=node("tr");for(const key of keys)row.append(node("td",route[key]));body.append(row);
+      }
+      wrap.append(table);fragment.append(wrap);
+    }
+    byId("campaign-evidence").append(fragment);status("campaign-status","Persisted configuration observed.","ok");
+  }catch(_){byId("campaign-evidence").replaceChildren();status("campaign-status","Configuration evidence unavailable. No configuration state can be reported.","error");}
+  finally{button.disabled=false;select.disabled=false;input.disabled=view!=="historical";}
+}
+byId("campaign-view").addEventListener("change",resetCampaign);
+byId("campaign-version").addEventListener("input",()=>{byId("campaign-evidence").replaceChildren();status("campaign-status","Read the exact requested version.");});
+byId("campaign-form").addEventListener("submit",campaign);
