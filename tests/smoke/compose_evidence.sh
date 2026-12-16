@@ -11,17 +11,30 @@ require_empty(){
 require_empty ps -aq
 require_empty volume ls -q
 require_empty network ls -q
+# Browser mode uses the same disposable trading lifecycle and overlay.
+compose(){
+  if [[ "${ADTECH_BROWSER_TEST:-0}" == 1 ]]; then
+    docker compose -f compose.yaml -f compose.console.yaml "$@"
+  else
+    docker compose "$@"
+  fi
+}
+browser_check(){
+  if [[ "${ADTECH_BROWSER_TEST:-0}" == 1 ]]; then
+    python3 tests/smoke/console_browser.py "$@"
+  fi
+}
 cleanup(){
   local status=$? cleanup_status=0
   trap - EXIT
-  docker compose down -v --remove-orphans || cleanup_status=$?
+  compose down -v --remove-orphans || cleanup_status=$?
   if (( status != 0 )); then exit "$status"; fi
   exit "$cleanup_status"
 }
 trap cleanup EXIT
-client(){ docker compose run --rm -T --no-deps client "$@"; }
-evidence(){ docker compose run --rm -T --no-deps evidence "$@"; }
-sql(){ docker compose exec -T db psql -X -U postgres -d adtech -v ON_ERROR_STOP=1 -qAt -c "$1"; }
+client(){ compose run --rm -T --no-deps client "$@"; }
+evidence(){ compose run --rm -T --no-deps evidence "$@"; }
+sql(){ compose exec -T db psql -X -U postgres -d adtech -v ON_ERROR_STOP=1 -qAt -c "$1"; }
 
 budget(){
   evidence budget | python3 -c '
@@ -61,22 +74,41 @@ else:
 ' "$1" "$2"
 }
 
-docker compose build dsp
-docker compose up -d --wait --wait-timeout 120 --no-build db config dsp policy reclaimer
-docker compose run --rm -T --no-deps configure
+compose build dsp
+compose up -d --wait --wait-timeout 120 --no-build db config dsp policy reclaimer
+compose run --rm -T --no-deps configure
 client ready
+if [[ "${ADTECH_BROWSER_TEST:-0}" == 1 ]]; then
+  compose up -d --no-build console
+  # Query only network/port metadata; never dump container environments.
+  cid=$(compose ps -q console)
+  [[ -n "$cid" ]]
+  [[ "$(docker inspect --format '{{(index (index .NetworkSettings.Ports "8787/tcp") 0).HostIp}}' "$cid")" == 127.0.0.1 ]]
+  [[ "$(docker inspect --format '{{len .NetworkSettings.Networks}}' "$cid")" == 1 ]]
+  [[ "$(docker inspect --format '{{range $key,$value := .NetworkSettings.Networks}}{{$key}}{{end}}' "$cid")" == "${COMPOSE_PROJECT_NAME}_console_private" ]]
+  for service in db config dsp policy reclaimer; do
+    [[ -z "$(docker inspect --format '{{range $port,$bindings := .HostConfig.PortBindings}}{{range $bindings}}{{.HostPort}}{{end}}{{end}}' "$(compose ps -q "$service")")" ]]
+  done
+  for _ in $(seq 1 30); do
+    if curl --fail --silent --max-time 2 http://127.0.0.1:8787/ >/dev/null; then break; fi
+    sleep 1
+  done
+  browser_check initial
+fi
 budget 0 0 100000
 trade evidence-paid missing
 grant=$(client authorize-race evidence-paid)
 [[ "$grant" =~ ^[a-f0-9-]{36}$ ]]
 budget 101 0 99899
 trade evidence-paid reserved
+browser_check reserved
 occurred=$(sql "SELECT to_char(issued_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US') FROM adtech_budget.delivery_authorization WHERE tenant_id='preview' AND auction_id='evidence-paid'")
 occurred=$(python3 -c 'import sys; a,b=sys.argv[1].split("."); b=b.rstrip("0"); print(a+("."+b if b else "")+"Z")' "$occurred")
 client bill "$grant" "$occurred" evidence-paid
 budget 0 101 99899
 trade evidence-paid consumed
-docker compose restart policy
+browser_check consumed
+compose restart policy
 client ready
 budget 0 101 99899
 trade evidence-paid consumed
@@ -91,14 +123,21 @@ done
 [[ "$state" == released ]]
 budget 0 101 99899
 trade expires released
+browser_check released
 # Database restart must preserve both paid and released evidence.
-docker compose restart db
-docker compose up -d --wait --wait-timeout 120 --no-build db
-docker compose restart policy
+compose restart db
+compose up -d --wait --wait-timeout 120 --no-build db
+compose restart policy
 client ready
 budget 0 101 99899
 trade evidence-paid consumed
 trade expires released
 [[ "$(sql "SELECT count(*) FROM adtech_budget.journal WHERE tenant_id='preview'")" == 1 ]]
 [[ "$(sql "SELECT count(*) FROM adtech_budget.reconciliation_violations WHERE tenant_id='preview'")" == 0 ]]
+if [[ "${ADTECH_BROWSER_TEST:-0}" == 1 ]]; then
+  compose stop db
+  browser_check unavailable
+  compose up -d --wait --wait-timeout 120 --no-build db
+  browser_check consumed
+fi
 echo 'PASS: real signed synthetic trade, read-only budget and trade evidence, exact replay, automatic expiry release and policy/database restart'
