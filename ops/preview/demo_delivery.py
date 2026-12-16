@@ -30,7 +30,8 @@ def invoke(args, *, capture=False, env=None):
 
 def compose(project, *args, capture=False):
     return invoke(['docker', 'compose', '--project-name', project, '--env-file', str(ENV),
-                   '-f', 'compose.yaml', '-f', 'compose.console.yaml', *args], capture=capture)
+                   '-f', 'compose.yaml', '-f', 'compose.console.yaml', '-f', 'compose.campaign.yaml',
+                   *args], capture=capture)
 
 
 def fresh(project):

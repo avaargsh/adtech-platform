@@ -11,6 +11,15 @@ delivery = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(delivery)
 
 class DeliveryTest(unittest.TestCase):
+    def test_wrapper_uses_complete_showcase_overlay_for_all_commands(self):
+        with patch.object(delivery, 'invoke', return_value='') as run:
+            delivery.compose('adtech-demo-local', 'stop', 'console')
+            run.assert_called_once_with(
+                ['docker', 'compose', '--project-name', 'adtech-demo-local',
+                 '--env-file', str(delivery.ENV), '-f', 'compose.yaml',
+                 '-f', 'compose.console.yaml', '-f', 'compose.campaign.yaml',
+                 'stop', 'console'], capture=False)
+
     def test_project_boundaries(self):
         for bad in ('', 'prod', 'adtech-demo-', 'adtech-demo-a/b', 'adtech-demo-A', 'adtech-demo-'+'x'*80):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
