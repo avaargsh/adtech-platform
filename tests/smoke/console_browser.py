@@ -10,7 +10,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("state", choices=STATES)
     args = parser.parse_args()
-    state = "consumed" if args.state == "recovered" else args.state
+    state = "consumed" if args.state in ("recovered", "config-unavailable", "config-recovered") else args.state
+    config_state = "连接不可用" if args.state == "config-unavailable" else "连接可达"
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
         page = browser.new_page(viewport={"width": 1280, "height": 900})
@@ -45,8 +46,8 @@ def main():
         expect(page.locator("#operations-title")).to_be_visible()
         page.locator("#ops-refresh").click()
         expect(page.locator("#ops-source")).to_have_text("连接不可用" if state == "unavailable" else "连接可达", timeout=10000)
-        expect(page.locator("#ops-config")).to_have_text("连接可达")
-        expect(page.locator("#ops-runtime")).to_have_text("连接可达")
+        expect(page.locator("#ops-config")).to_have_text(config_state)
+        expect(page.locator("#ops-runtime")).to_have_text(config_state)
         expect(page.locator("#ops-time")).to_contain_text("UTC")
         page.get_by_label("Auction ID").fill("expires" if state=="released" else "evidence-paid")
         page.get_by_label("Impression ID").fill("i")
