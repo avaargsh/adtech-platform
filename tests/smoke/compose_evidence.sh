@@ -80,6 +80,25 @@ docker compose restart policy
 client ready
 budget 0 101 99899
 trade evidence-paid consumed
+# The independent reclaimer must release an unbilled authorization. Do not
+# alter its expiry or reservation in SQL; observe the actual worker outcome.
+client expire
+for _ in $(seq 1 90); do
+  state=$(sql "SELECT state FROM adtech_budget.reservation WHERE tenant_id='preview' AND auction_id='expires' AND impression_id='i'")
+  if [[ "$state" == released ]]; then break; fi
+  sleep 1
+done
+[[ "$state" == released ]]
+budget 0 101 99899
+trade expires released
+# Database restart must preserve both paid and released evidence.
+docker compose restart db
+docker compose up -d --wait --wait-timeout 120 --no-build db
+docker compose restart policy
+client ready
+budget 0 101 99899
+trade evidence-paid consumed
+trade expires released
 [[ "$(sql "SELECT count(*) FROM adtech_budget.journal WHERE tenant_id='preview'")" == 1 ]]
 [[ "$(sql "SELECT count(*) FROM adtech_budget.reconciliation_violations WHERE tenant_id='preview'")" == 0 ]]
-echo 'PASS: real signed synthetic trade, read-only budget and trade evidence, exact replay and policy restart'
+echo 'PASS: real signed synthetic trade, read-only budget and trade evidence, exact replay, automatic expiry release and policy/database restart'
