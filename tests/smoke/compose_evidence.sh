@@ -88,7 +88,7 @@ SQL
   python3 tests/smoke/campaign_browser.py unavailable
   browser_check config-unavailable
   compose up -d --wait --wait-timeout 120 --no-build config
-  campaign_observe diverged
+  campaign_observe recovered
   browser_check config-recovered
   [[ "$(sql "SELECT count(*) FROM adtech_budget.reconciliation_violations WHERE tenant_id='preview'")" == 0 ]]
   [[ "$(sql "SELECT count(*) FROM adtech_budget.journal WHERE tenant_id='preview'")" == 1 ]]

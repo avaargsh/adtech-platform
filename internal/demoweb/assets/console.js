@@ -107,6 +107,70 @@ byId("trade-form").addEventListener("submit",trade);
 budget();
 
 const runtimeDigest = /^runtime-sha256:[0-9a-f]{64}$/;
+async function readCampaignObservation(view, version="") {
+  const query=new URLSearchParams({view});
+  if(view==="historical")query.set("runtime_version",version);
+  const res=await fetch("/api/v1/campaign/status?"+query.toString(),{cache:"no-store",credentials:"same-origin",headers:{Accept:"application/json"}});
+  if(res.status===404)return null;
+  if(!res.ok)throw new Error("Unavailable");
+  const p=await res.json();
+  if(p.tenant_id!=="preview"||p.view!==view||typeof p.found!=="boolean"||p.serving_verified!==false||
+     (view==="historical"?p.requested_runtime_version!==version:p.requested_runtime_version!==undefined))throw new Error("Invalid observation");
+  if(!p.found){
+    if(["generation","snapshot_version","runtime_version","worker_ids","routes"].some(k=>p[k]!==undefined))throw new Error("Invalid absence");
+    return p;
+  }
+  if(typeof p.snapshot_version!=="string"||!p.snapshot_version)throw new Error("Missing snapshot");
+  if(view==="historical"){
+    if(p.runtime_version!==version||p.generation!==undefined||p.worker_ids!==undefined||!Array.isArray(p.routes)||p.routes.length>32)throw new Error("Invalid historical observation");
+  }else{
+    if(!Number.isSafeInteger(p.generation)||p.generation<1||p.routes!==undefined)throw new Error("Unsafe generation");
+    if(view==="effective"){
+      if(!runtimeDigest.test(p.runtime_version)||!Array.isArray(p.worker_ids)||!p.worker_ids.length||p.worker_ids.some(x=>typeof x!=="string"||!x))throw new Error("Invalid activation");
+    }else if(p.runtime_version!==undefined||p.worker_ids!==undefined)throw new Error("Invalid desired evidence");
+  }
+  return p;
+}
+async function compareCampaign() {
+  const button=byId("campaign-compare"), output=byId("campaign-comparison");
+  if(button.disabled)return;
+  button.disabled=true; output.replaceChildren();
+  status("campaign-compare-status","正在独立读取两个配置视图…");
+  try {
+    const views=["desired","effective"];
+    const observations=await Promise.all(views.map(async view=>{
+      try{
+        const data=await readCampaignObservation(view);
+        return {data,at:new Date().toISOString(),state:data===null?"disabled":data.found?"found":"absent"};
+      }catch(_){return {state:"unavailable",at:new Date().toISOString()};}
+    }));
+    const labels=["期望配置 / Desired","有效激活记录 / Effective"];
+    for(let i=0;i<views.length;i++){
+      const entry=observations[i], card=node("article");
+      card.append(node("h4",labels[i]));
+      const dl=node("dl"), field=(k,v)=>dl.append(node("dt",k),node("dd",v));
+      field("读取结果",({found:"已观察",absent:"未观察到记录",disabled:"未启用只读查询",unavailable:"证据不可用"})[entry.state]);
+      field("浏览器读取完成时间",entry.at);
+      if(entry.state==="found"){
+        field("Generation",entry.data.generation);field("Snapshot version",entry.data.snapshot_version);
+        if(i===1){field("Runtime version",entry.data.runtime_version);field("记录的 Worker IDs",entry.data.worker_ids.join(", "));}
+        field("实时服务验证","未验证");
+      }
+      card.append(dl);output.append(card);
+    }
+    const [d,e]=observations;
+    if(d.state!=="found"||e.state!=="found"){
+      status("campaign-compare-status","不能比较：至少一个视图没有可用记录。独立观察，非原子快照。","error");
+    }else{
+      const generationEqual=d.data.generation===e.data.generation;
+      const snapshotEqual=d.data.snapshot_version===e.data.snapshot_version;
+      status("campaign-compare-status",
+        (generationEqual&&snapshotEqual?"版本标识一致":"版本标识存在差异")+
+        " · Generation "+(generationEqual?"相同":"不同")+" · Snapshot "+(snapshotEqual?"相同":"不同")+"。独立观察，非原子快照；未验证实时服务。");
+    }
+  }finally{button.disabled=false;}
+}
+byId("campaign-compare").addEventListener("click",compareCampaign);
 function resetCampaign() {
   byId("campaign-evidence").replaceChildren();
   const historical = byId("campaign-view").value === "historical";
@@ -126,32 +190,19 @@ async function campaign(event) {
   button.disabled=true; select.disabled=true; input.disabled=true;
   status("campaign-status","Reading canonical configuration…");
   try {
-    const query=new URLSearchParams({view});
-    if(view==="historical")query.set("runtime_version",version);
-    const res=await fetch("/api/v1/campaign/status?"+query.toString(),{cache:"no-store",credentials:"same-origin",headers:{Accept:"application/json"}});
-    if(res.status===404){status("campaign-status","Configuration observation is not enabled.");return;}
-    if(!res.ok)throw new Error("Unavailable");
-    const p=await res.json();
-    if(p.tenant_id!=="preview"||p.view!==view||typeof p.found!=="boolean"||p.serving_verified!==false||
-       (view==="historical"?p.requested_runtime_version!==version:p.requested_runtime_version!==undefined))throw new Error("Invalid observation");
-    if(!p.found){
-      if(["generation","snapshot_version","runtime_version","worker_ids","routes"].some(k=>p[k]!==undefined))throw new Error("Invalid absence");
-      status("campaign-status","No configuration observed for this exact view.");return;
-    }
-    if(typeof p.snapshot_version!=="string"||!p.snapshot_version)throw new Error("Missing snapshot");
+    const p=await readCampaignObservation(view,version);
+    if(p===null){status("campaign-status","Configuration observation is not enabled.");return;}
+    if(!p.found){status("campaign-status","No configuration observed for this exact view.");return;}
     const dl=node("dl");
     const field=(key,value)=>dl.append(node("dt",key),node("dd",value));
     field("View",view); field("Snapshot version",p.snapshot_version);
     if(view==="historical"){
-      if(p.runtime_version!==version||p.generation!==undefined||p.worker_ids!==undefined||!Array.isArray(p.routes)||p.routes.length>32)throw new Error("Invalid historical observation");
       field("Runtime version",p.runtime_version);
     } else {
-      if(!Number.isSafeInteger(p.generation)||p.generation<1||p.routes!==undefined)throw new Error("Unsafe generation");
       field("Generation",p.generation);
       if(view==="effective"){
-        if(!runtimeDigest.test(p.runtime_version)||!Array.isArray(p.worker_ids)||!p.worker_ids.length||p.worker_ids.some(x=>typeof x!=="string"||!x))throw new Error("Invalid activation");
         field("Runtime version",p.runtime_version);field("Recorded worker IDs",p.worker_ids.join(", "));
-      }else if(p.runtime_version!==undefined||p.worker_ids!==undefined)throw new Error("Invalid desired evidence");
+      }
     }
     field("Serving verified","No — observation only");
     const fragment=document.createDocumentFragment();fragment.append(dl);
