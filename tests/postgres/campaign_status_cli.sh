@@ -92,3 +92,33 @@ assert read('published') == {
 }
 PY
 echo 'PASS: Campaign status CLI exact readback, active/pending/absent, denied cross-role reads and desired/effective generation divergence'
+
+# Historical runtime is independent of the current desired generation.
+version=$(python3 - "$tmp/active-effective.actual" <<'PY'
+import json, sys
+with open(sys.argv[1]) as f:
+    print(json.load(f)['runtime_version'])
+PY
+)
+"$tmp/status" -tenant activation-first-fence -view historical -runtime-version "$version" > "$tmp/historical.actual"
+missing="runtime-sha256:$(printf '%064d' 0)"
+"$tmp/status" -tenant activation-first-fence -view historical -runtime-version "$missing" > "$tmp/historical-missing.actual"
+python3 - "$tmp" "$version" "$missing" <<'PY'
+import json, pathlib, sys
+p, version, missing = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+actual = json.loads((p / 'historical.actual').read_text())
+old = json.loads((p / 'active-effective.actual').read_text())
+assert actual['found'] is True and actual['runtime_version'] == version
+assert actual['snapshot_version'] == old['snapshot_version'] and actual['routes']
+assert actual['requested_runtime_version'] == version and actual['serving_verified'] is False
+assert 'generation' not in actual and 'worker_ids' not in actual
+assert json.loads((p / 'historical-missing.actual').read_text()) == {
+    'tenant_id': 'activation-first-fence', 'view': 'historical', 'found': False,
+    'requested_runtime_version': missing, 'serving_verified': False,
+}
+PY
+rc=0
+ADTECH_RUNTIME_READER_DSN="$ADTECH_CONFIG_READER_DSN" "$tmp/status" -tenant activation-first-fence -view historical -runtime-version "$version" > "$tmp/denied.out" 2> "$tmp/denied.err" || rc=$?
+[[ $rc == 1 && ! -s "$tmp/denied.out" ]]
+grep -qx 'configuration status read failed' "$tmp/denied.err"
+echo 'PASS: exact historical runtime lookup, absence, no generation inference, denied cross-role read'

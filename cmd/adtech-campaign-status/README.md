@@ -27,3 +27,24 @@ do not print driver details. This command is operator-only, not tenant
 authorization or a public HTTP interface. Do not expose reader DSNs to
 the browser. No source DB, writes, new roles, migrations or deployment
 changes. Full PG15/16 and Compose acceptance remains required.
+
+## Exact historical runtime lookup
+
+For a canonical private trade, pass the recorded `decision.config_version`
+(runtime manifest digest, not the snapshot or contract version):
+
+```sh
+ADTECH_RUNTIME_READER_DSN="$RUNTIME_READER_DSN" \\
+  go run ./cmd/adtech-campaign-status -tenant preview -view historical \\
+    -runtime-version runtime-sha256:<64-lowercase-hex-digits>
+```
+
+Replace the placeholder with the exact recorded digest (do not include angle brackets).
+Uses only RuntimeRegistryReader.Get and its immutable manifest/snapshot restore.
+Found results include runtime_version, snapshot_version and canonical route
+metadata (bidder, campaign, contract, currency, publisher, creative, fee, TTL).
+Absent results retain requested_runtime_version and found:false, never fall back
+to desired/effective or fabricate routes, worker IDs or generation. This is
+historical configuration evidence, not proof of activation, serving, spend,
+or advertiser ownership. It is a separate operator read, not a cross-DB
+atomic snapshot. No manifest bytes, endpoint or credential material are emitted.
