@@ -30,7 +30,12 @@ func run(ctx context.Context) error {
 	defer db.Close()
 	db.SetMaxOpenConns(4)
 	db.SetMaxIdleConns(4)
-	listener, err := net.Listen("tcp4", demoweb.Host)
+	address := demoweb.Host
+	// Explicit opt-in for the dedicated Compose bridge and loopback-published port.
+	if os.Getenv("ADTECH_DEMO_CONSOLE_CONTAINER") == "1" {
+		address = "0.0.0.0:8787"
+	}
+	listener, err := net.Listen("tcp4", address)
 	if err != nil {
 		return errors.New("local preview listener unavailable")
 	}

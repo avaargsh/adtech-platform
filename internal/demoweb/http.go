@@ -50,6 +50,9 @@ func NewHandler[B, T any](budget func(context.Context) (B, error), trade func(co
 			fail(400, "invalid_query")
 			return
 		}
+		if serveAsset(w, r) {
+			return
+		}
 		var report any
 		var err error
 		switch r.URL.Path {
