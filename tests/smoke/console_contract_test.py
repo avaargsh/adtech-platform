@@ -16,7 +16,7 @@ def main():
     parser.add_argument("--assets", type=Path, default=Path(__file__).resolve().parents[2]/"internal/demoweb/assets")
     parser.add_argument("--chromium", default=os.environ.get("CHROMIUM_EXECUTABLE"))
     args=parser.parse_args()
-    html=(args.assets/"index.html").read_text(); js=(args.assets/"console.js").read_text()
+    html=(args.assets/"index.html").read_text(); js=(args.assets/"console.js").read_text(); css=(args.assets/"console.css").read_text()
     cases=[]
     with sync_playwright() as p:
         browser=p.chromium.launch(executable_path=args.chromium, args=["--no-sandbox"] if os.geteuid()==0 else [])
@@ -26,6 +26,7 @@ def main():
         state={"budget":BUDGET,"trade":TRADE,"status":200}
         # In-memory DOM and synthetic fetch responses only. No navigation or network.
         page.set_content(html.replace('<link rel="stylesheet" href="/assets/console.css">','').replace('<script defer src="/assets/console.js"></script>',''))
+        page.add_style_tag(content=css)
         page.expose_function("fixtureRead", lambda path: {"status":200,"body":json.dumps(state["budget"])} if path=="/api/v1/budget" else {"status":state["status"],"body":json.dumps(state["trade"])})
         page.evaluate("""() => {window.fetch=async path=>{const r=await window.fixtureRead(path);return {ok:r.status>=200&&r.status<300,json:async()=>JSON.parse(r.body)}}}""")
         page.add_script_tag(content=js)
@@ -39,6 +40,13 @@ def main():
             expect(page.locator("h1#overview-title")).to_be_visible()
             expect(page.get_by_role("heading", name="Budget & Billing", level=2)).to_be_visible()
         check("Chinese navigation and unique page heading", navigation_semantics)
+        def readable_font_stack():
+            heading=page.locator("#overview-title")
+            family=heading.evaluate("(e) => getComputedStyle(e).fontFamily")
+            assert "Noto Sans CJK SC" in family and "DejaVu Sans" in family
+            assert heading.evaluate("(e) => e.getBoundingClientRect().height") > 20
+            assert "让广告交易可理解" in heading.inner_text()
+        check("Chinese heading uses explicit readable fallback and actual layout",readable_font_stack)
         def engineering_index():
             expect(page.get_by_role("navigation", name="演示版导航").get_by_role("link", name="工程证据")).to_have_attribute("href", "#engineering")
             expect(page.locator("#engineering-scope")).to_contain_text("历史验收记录")
